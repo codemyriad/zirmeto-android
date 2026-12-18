@@ -746,6 +746,138 @@ class VoiceRepositoryTest : VoiceRepositoryFixture() {
 
 @RunWith(RobolectricTestRunner::class)
 class VoiceBindingTest : VoiceRepositoryFixture() {
+    private val source = print(1, Match(luca.id, 0.9f, Match.State.CONFIRMED))
+    private val other = print(2, Match(anna.id, 0.8f, Match.State.CONFIRMED))
+
+    private fun transfer(to: SpeakerPrint) = listOf(
+        VoiceBinding("S1", source, null),
+        VoiceBinding("S2", to, source.match),
+    )
+
+    @Test fun anEarlierSoleRemovalScrubbedTheRecipientBeforeTheMoveAndUndoRestoresIt() = runTest {
+        val recipient = print(3, Match(anna.id, 0.8f, Match.State.AUTO))
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient, "v1/S3" to other))
+        val rollback = checkNotNull(voices.unenrolWithRollback(sealedId, "v1", "S3").second)
+        assertNull(sealedPrints().getValue("v1/S2").match)
+        val move = transfer(recipient)
+        val applied = checkNotNull(voices.moveEnrolments(sealedId, "v1", move))
+        assertNull(applied.single { it.speakerId == "S2" }.before.match)
+        assertEquals(source.match, sealedPrints().getValue("v1/S2").match)
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", applied.map { it.reversed() })?.size)
+        assertNull(sealedPrints().getValue("v1/S2").match)
+        assertTrue(voices.restoreUnenrol(rollback))
+        val prints = sealedPrints()
+        assertEquals(source.match, prints.getValue("v1/S1").match)
+        assertEquals(recipient.match, prints.getValue("v1/S2").match)
+        assertEquals(other.match, prints.getValue("v1/S3").match)
+    }
+
+    @Test fun undoStillMovesTheLivePersonWhenTheOldSuggestionWasForgotten() = runTest {
+        val recipient = print(3, Match(anna.id, 0.8f, Match.State.SUGGESTED))
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient))
+        val move = transfer(recipient)
+        val applied = checkNotNull(voices.moveEnrolments(sealedId, "v1", move))
+        assertEquals(VoiceEdit.Done, voices.forget(anna.id))
+        val reversed = checkNotNull(voices.moveEnrolments(sealedId, "v1", applied.map { it.reversed() }))
+        assertNull(reversed.single { it.speakerId == "S2" }.after)
+        assertEquals(source.match, sealedPrints().getValue("v1/S1").match)
+        assertNull(sealedPrints().getValue("v1/S2").match)
+        assertEquals(listOf(luca.id), newRepository().people().first().voices.map { it.id })
+    }
+
+    @Test fun aSwapAfterOnePersonWasForgottenMovesOnlyTheSurvivor() = runTest {
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to other))
+        val swap = listOf(VoiceBinding("S1", source, other.match), VoiceBinding("S2", other, source.match))
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        val applied = checkNotNull(voices.moveEnrolments(sealedId, "v1", swap))
+        assertNull(applied.single { it.speakerId == "S1" }.before.match)
+        assertNull(applied.single { it.speakerId == "S2" }.after)
+        assertEquals(mapOf("v1/S1" to anna.id, "v1/S2" to null), links(sealedId))
+        assertArrayEquals(source.embedding, people().voices.single().voice.mean, 0.00001f)
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", applied.map { it.reversed() })?.size)
+        assertEquals(mapOf("v1/S1" to null, "v1/S2" to anna.id), links(sealedId))
+        assertEquals(listOf(anna.id), newRepository().people().first().voices.map { it.id })
+    }
+
+    @Test fun aFullyScrubbedMoveSucceedsWithoutWritingOrBlockingANewPerson() = runTest {
+        val recipient = print(3, Match(anna.id, 0.8f, Match.State.REJECTED))
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient))
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        val before = sealedFile().readText()
+        assertEquals(emptyList<VoiceBinding>(), voices.moveEnrolments(sealedId, "v1", transfer(recipient)))
+        assertEquals(before, sealedFile().readText())
+        val newPerson = checkNotNull(voices.enrol(sealedId, "v1", "S1", null, "Marco"))
+        assertEquals(newPerson.id, sealedPrints().getValue("v1/S1").match?.voiceId)
+        assertEquals(setOf(anna.id, newPerson.id), people().voices.map { it.id }.toSet())
+    }
+
+    @Test fun onlyChangedSlotsAreRecordedWhenOneTransferOutOfTwoWasScrubbed() = runTest {
+        val recipient = print(3, Match(anna.id, 0.7f, Match.State.REJECTED))
+        val target = print(4)
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient, "v1/S3" to other, "v1/S4" to target))
+        val moves = transfer(recipient) + listOf(
+            VoiceBinding("S3", other, null),
+            VoiceBinding("S4", target, other.match),
+        )
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        val applied = checkNotNull(voices.moveEnrolments(sealedId, "v1", moves))
+        assertEquals(listOf("S3", "S4"), applied.map { it.speakerId })
+        assertEquals(recipient.match, sealedPrints().getValue("v1/S2").match)
+        assertEquals(other.match, sealedPrints().getValue("v1/S4").match)
+        val newer = checkNotNull(voices.enrol(sealedId, "v1", "S1", null, "Marco"))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", applied.map { it.reversed() })?.size)
+        assertEquals(newer.id, sealedPrints().getValue("v1/S1").match?.voiceId)
+        assertEquals(other.match, sealedPrints().getValue("v1/S3").match)
+    }
+
+    @Test fun aScrubbedMoveStillRequiresBalancedDistinctBindingsAndUnchangedPrints() = runTest {
+        val recipient = print(3)
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient, "v1/S3" to recipient))
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        val move = transfer(recipient)
+        val (from, to) = move
+        val before = sealedFile().readText()
+        val invalid = listOf(
+            emptyList(),
+            listOf(from),
+            listOf(to),
+            move + to,
+            move + to.copy(speakerId = "S3"),
+            move + from.copy(speakerId = "S3", before = recipient.copy(match = source.match)),
+            listOf(from, to.copy(speakerId = "missing")),
+            listOf(from, to.copy(after = other.match)),
+            listOf(from, to.copy(before = recipient.copy(seconds = 5.0))),
+            listOf(from.copy(before = print(5, source.match)), to),
+        )
+        for (request in invalid) assertNull(voices.moveEnrolments(sealedId, "v1", request))
+        assertEquals(before, sealedFile().readText())
+        val newer = checkNotNull(voices.enrol(sealedId, "v1", "S1", anna.id, anna.name))
+        assertNull(voices.moveEnrolments(sealedId, "v1", move))
+        assertEquals(newer.id, sealedPrints().getValue("v1/S1").match?.voiceId)
+        assertEquals(2, people().voices.single().voice.count)
+    }
+
+    @Test fun anUnreleasedSourceOrAClearedLiveSuggestionCannotBeMistakenForForget() = runTest {
+        val recipient = print(3, Match(anna.id, 0.8f, Match.State.SUGGESTED))
+        writePeople(anna)
+        writeSealed(sealedId, mapOf("v1/S1" to source, "v1/S2" to recipient))
+        assertNull(voices.moveEnrolments(sealedId, "v1", transfer(recipient)))
+        assertEquals(source.match, sealedPrints().getValue("v1/S1").match)
+
+        writePeople(luca, anna)
+        voices = newRepository()
+        assertTrue(voices.setMatch(sealedId, "v1", "S2", null))
+        assertNull(voices.moveEnrolments(sealedId, "v1", transfer(recipient)))
+        assertNull(sealedPrints().getValue("v1/S2").match)
+        assertEquals(source.match, sealedPrints().getValue("v1/S1").match)
+    }
+
     @Test fun confirmingAnotherSpeakerDoesNotUndoAnExplicitRenameOfTheSamePerson() = runTest {
         writePeople(luca)
         writeSealed(sealedId, mapOf("v1/S2" to print(2)))
@@ -777,7 +909,7 @@ class VoiceBindingTest : VoiceRepositoryFixture() {
         writeSealed(sealedId, mapOf("v1/S1" to first, "v1/S2" to second, "v2/S1" to print(3, other)))
         checkpoints.names.mutate(draftId) { it.confirm("S1", luca.id, "Luca", 0, 0.8f) }
         val swap = listOf(VoiceBinding("S1", first, second.match), VoiceBinding("S2", second, first.match))
-        assertTrue(voices.moveEnrolments(sealedId, "v1", swap))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", swap)?.size)
         assertEquals(mapOf("v1/S1" to anna.id, "v1/S2" to luca.id, "v2/S1" to luca.id), links(sealedId))
         val saved = people().voices.associate { it.id to it.voice }
         assertEquals(4, saved.getValue(luca.id).colourIndex)
@@ -787,8 +919,8 @@ class VoiceBindingTest : VoiceRepositoryFixture() {
         assertArrayEquals(first.embedding, saved.getValue(anna.id).mean, 0.00001f)
         assertEquals(other, sealedPrints().getValue("v2/S1").match)
         assertEquals(luca.id, checkpoints.names.current(draftId).remembered["S1"])
-        assertFalse("a stale source is no longer confirmed", voices.moveEnrolments(sealedId, "v1", swap))
-        assertTrue(voices.moveEnrolments(sealedId, "v1", swap.map { it.reversed() }))
+        assertNull("a stale source is no longer confirmed", voices.moveEnrolments(sealedId, "v1", swap))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", swap.map { it.reversed() })?.size)
         assertEquals(first.match, sealedPrints().getValue("v1/S1").match)
         assertEquals(second.match, sealedPrints().getValue("v1/S2").match)
         assertArrayEquals(first.embedding, people().voices.single { it.id == luca.id }.voice.mean, 0.00001f)
@@ -802,13 +934,13 @@ class VoiceBindingTest : VoiceRepositoryFixture() {
         val original = checkNotNull(voices.enrol(sealedId, "v1", "S1", luca.id, luca.name))
         val enrolled = sealedPrints().getValue("v1/S1")
         val transfer = listOf(VoiceBinding("S1", enrolled, null), VoiceBinding("S2", second, enrolled.match))
-        assertTrue(voices.moveEnrolments(sealedId, "v1", transfer))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", transfer)?.size)
         val actual = people().voices.single().voice
         val expected = VoiceCodec.enrol(listOf(luca), luca.id, luca.name, model, second.embedding, second.seconds, 1)
         assertEquals(2, actual.count)
         assertEquals(luca.seconds + second.seconds, actual.seconds, 0.00001)
         assertArrayEquals(expected.second.mean, actual.mean, 0.00001f)
-        assertTrue(voices.moveEnrolments(sealedId, "v1", transfer.map { it.reversed() }))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", transfer.map { it.reversed() })?.size)
         val restored = people().voices.single().voice
         assertEquals(original.seconds, restored.seconds, 0.00001)
         assertArrayEquals(original.mean, restored.mean, 0.00001f)
@@ -822,20 +954,20 @@ class VoiceBindingTest : VoiceRepositoryFixture() {
         voices.syncLinks()
         val transfer = listOf(VoiceBinding("S1", first, null), VoiceBinding("S2", second, first.match))
         val stale = transfer.first().copy(before = print(3, first.match))
-        assertFalse(voices.moveEnrolments(sealedId, "v1", listOf(stale, transfer.last())))
+        assertNull(voices.moveEnrolments(sealedId, "v1", listOf(stale, transfer.last())))
         val directory = checkNotNull(h.paths.people.parentFile)
         assertTrue(directory.setWritable(false))
         try {
-            assertFalse(voices.moveEnrolments(sealedId, "v1", transfer))
+            assertNull(voices.moveEnrolments(sealedId, "v1", transfer))
         } finally {
             directory.setWritable(true)
         }
         assertEquals(mapOf("v1/S1" to luca.id, "v1/S2" to null), links(sealedId))
         assertEquals(first.match, sealedPrints().getValue("v1/S1").match)
         assertNull(sealedPrints().getValue("v1/S2").match)
-        assertTrue(voices.moveEnrolments(sealedId, "v1", transfer))
+        assertEquals(2, voices.moveEnrolments(sealedId, "v1", transfer)?.size)
         assertEquals(VoiceEdit.Done, voices.forget(luca.id))
-        assertFalse(voices.moveEnrolments(sealedId, "v1", transfer.map { it.reversed() }))
+        assertEquals(emptyList<VoiceBinding>(), voices.moveEnrolments(sealedId, "v1", transfer.map { it.reversed() }))
         assertTrue(people().voices.isEmpty())
         assertTrue(sealedPrints().values.all { it.match == null })
     }

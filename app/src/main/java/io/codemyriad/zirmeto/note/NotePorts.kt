@@ -211,7 +211,8 @@ interface NotePorts {
 
     suspend fun enrol(id: String, variantId: String, speakerId: String, voiceId: String?, name: String): Voice?
 
-    suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): Boolean
+    /** The changes actually made, empty if the people were already forgotten, or null if the move failed. */
+    suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): List<VoiceBinding>?
 
     suspend fun unenrol(id: String, variantId: String, speakerId: String): UnenrolOutcome
 

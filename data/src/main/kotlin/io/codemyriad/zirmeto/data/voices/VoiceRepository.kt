@@ -315,12 +315,13 @@ class VoiceRepository(
 
     /**
      * Move one confirmed print per person to another speaker of the same variant. Read every source before
-     * changing any match, including when two speakers exchange people. No person is created, forgotten or scrubbed.
+     * changing any match, including when two speakers exchange people. Returns the changes for Undo, an empty
+     * list if all moves were already scrubbed, or null if the request was stale or could not be saved.
      */
-    suspend fun moveEnrolments(noteId: String, variantId: String, bindings: List<VoiceBinding>): Boolean {
+    suspend fun moveEnrolments(noteId: String, variantId: String, bindings: List<VoiceBinding>): List<VoiceBinding>? {
         val file = notesFile(noteId)
         val prefix = NoteVoiceCodec.prefix(variantId)
-        return writing(false) {
+        return writing(null) {
             locked(paths.people) { locked(file) { moveEnrolmentsLocked(noteId, prefix, bindings) } }
         }
     }
@@ -610,15 +611,15 @@ class VoiceRepository(
         return next to Match(voiceId, score, Match.State.CONFIRMED)
     }
 
-    private fun moveEnrolmentsLocked(noteId: String, prefix: String, bindings: List<VoiceBinding>): Boolean {
+    private fun moveEnrolmentsLocked(noteId: String, prefix: String, bindings: List<VoiceBinding>): List<VoiceBinding>? {
         val people = peopleLocked()
         val read = (files.readNote(notesFile(noteId)) as? FileRead.Loaded)?.value
-        if (people.readOnly || read == null || read.model != MODEL) return false
-        val prints = bindings.movedPrints(read.prints, prefix)
-        val voices = bindings.movedVoices(people.voices, clock())
-        val valid = prints != null && voices != null
-        if (valid) saveBindingsLocked(noteId, read, prints, voices, people.nextColourIndex)
-        return valid
+        if (people.readOnly || read == null || read.model != MODEL) return null
+        val moved = bindings.resolveMoves(read.prints, people.voices, clock(), prefix)
+        if (moved != null && moved.bindings.isNotEmpty()) {
+            saveBindingsLocked(noteId, read, moved.prints, moved.voices, people.nextColourIndex)
+        }
+        return moved?.bindings
     }
 
     private fun enrolLocked(noteId: String, key: String, voiceId: String?, name: String): Voice? {

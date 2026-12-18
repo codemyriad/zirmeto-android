@@ -30,6 +30,7 @@ import io.codemyriad.zirmeto.data.voices.UnenrolOutcome
 import io.codemyriad.zirmeto.data.voices.UnenrolRollback
 import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.data.voices.VoiceEdit
+import io.codemyriad.zirmeto.data.voices.resolveMoves
 import io.codemyriad.zirmeto.engine.job.JobPhase
 import io.codemyriad.zirmeto.library.daysAgo
 import io.codemyriad.zirmeto.notices.NoticeFacts
@@ -386,12 +387,18 @@ internal open class FakeNotePorts : NotePorts {
         return true
     }
 
-    override suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): Boolean {
+    override suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): List<VoiceBinding>? {
         voiceOps += "moveEnrolments:$variantId"
-        val prints = printRows.value
-        if (bindings.any { prints[it.speakerId]?.match != it.before.match }) return false
-        printRows.value = prints + bindings.associate { it.speakerId to prints.getValue(it.speakerId).copy(match = it.after) }
-        return true
+        val people = saved.value
+        val moved = if (people.readOnly) {
+            null
+        } else {
+            bindings.resolveMoves(printRows.value, people.voices.map { it.voice }, now = 1L)
+        }
+        if (moved == null) return null
+        printRows.value = moved.prints
+        saved.value = people.copy(voices = people.voices.zip(moved.voices) { old, voice -> old.copy(voice = voice) })
+        return moved.bindings
     }
 
     override suspend fun setMatch(id: String, variantId: String, speakerId: String, match: Match?): Boolean {

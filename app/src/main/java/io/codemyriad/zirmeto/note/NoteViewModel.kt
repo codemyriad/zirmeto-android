@@ -1614,9 +1614,9 @@ class NoteViewModel(
         for (effect in effects) {
             val savedEffect = if (effect is NamingEffect.MoveEnrolments) {
                 // Later enrolments depend on the source having been released by this move.
-                val moved = variant != null && ports.moveEnrolments(noteId, variant, effect.bindings)
-                if (moved) recorder?.onMoved(effect.bindings)
-                moved
+                val moved = variant?.let { ports.moveEnrolments(noteId, it, effect.bindings) }
+                if (moved != null) recorder?.onMoved(effect.bindings, moved)
+                moved != null
             } else {
                 val refused = applyEffect(effect, details, variant, draft, recorder)
                 if (refused != null) showReadOnly(refused)

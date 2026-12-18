@@ -11,35 +11,55 @@ import io.codemyriad.zirmeto.core.speakers.Voiceprints
 data class VoiceBinding(val speakerId: String, val before: SpeakerPrint, val after: Match?) {
     fun reversed() = VoiceBinding(speakerId, before.copy(match = after), before.match)
 
-    internal fun matches(print: SpeakerPrint?): Boolean =
-        print != null && print.match == before.match && print.seconds == before.seconds &&
-            print.embedding.contentEquals(before.embedding)
+    internal fun resolve(print: SpeakerPrint?, available: Set<String>): VoiceBinding? {
+        if (print == null || print.seconds != before.seconds || !print.embedding.contentEquals(before.embedding)) return null
+        val expected = before.match
+        val current = print.match
+        // A sole-print removal earlier in this Save, or Forget in Settings, can already have scrubbed this slot.
+        val valid = when {
+            current == null -> expected == null || expected.voiceId !in available
+            current != expected -> false
+            else -> current.state != Match.State.CONFIRMED || current.voiceId in available
+        }
+        return if (valid) VoiceBinding(speakerId, print, after?.takeIf { it.voiceId in available }) else null
+    }
 }
 
-internal fun List<VoiceBinding>.movedPrints(prints: Map<String, SpeakerPrint>, prefix: String): Map<String, SpeakerPrint>? {
-    val byKey = associateBy { prefix + it.speakerId }
-    if (byKey.size != size || byKey.any { (key, binding) -> !binding.matches(prints[key]) }) return null
-    return prints + byKey.mapValues { (key, binding) -> prints.getValue(key).copy(match = binding.after) }
-}
+/** The actual changes to invert on Undo, and the two files after applying them. */
+data class VoiceMoves(val bindings: List<VoiceBinding>, val prints: Map<String, SpeakerPrint>, val voices: List<Voice>)
+
+private val Match?.confirmedId: String? get() = this?.takeIf { it.state == Match.State.CONFIRMED }?.voiceId
 
 /** Pair exactly one confirmed print out and one in for every person. AUTO matches never count as consent. */
 private fun List<VoiceBinding>.confirmed(match: (VoiceBinding) -> Match?): Map<String, SpeakerPrint> {
     val rows = mapNotNull { binding ->
-        match(binding)?.takeIf { it.state == Match.State.CONFIRMED }?.let { it.voiceId to binding.before }
+        match(binding).confirmedId?.let { it to binding.before }
     }
     return rows.toMap().takeIf { it.size == rows.size }.orEmpty()
 }
 
-internal fun List<VoiceBinding>.movedVoices(voices: List<Voice>, now: Long): List<Voice>? {
+/** Validate the original pairs before filtering missing people, even if the whole move has been scrubbed. */
+fun List<VoiceBinding>.resolveMoves(
+    prints: Map<String, SpeakerPrint>,
+    voices: List<Voice>,
+    now: Long,
+    prefix: String = "",
+): VoiceMoves? {
     val from = confirmed { it.before.match }
     val to = confirmed { it.after }
     val available = voices.map { it.id }.toSet()
-    if (from.isEmpty() || from.keys != to.keys || !available.containsAll(mapNotNull { it.after?.voiceId })) return null
+    val unique = available.size == voices.size && distinctBy { it.speakerId }.size == size
+    val balanced = from.isNotEmpty() && from.keys == to.keys && all { it.before.match.confirmedId != it.after.confirmedId }
+    val current = mapNotNull { it.resolve(prints[prefix + it.speakerId], available) }
+    if (!unique || !balanced || current.size != size) return null
+    // Both ends of a missing person's move fall out together. A surviving half of a swap still moves.
+    val applied = current.filter { it.before.match.confirmedId != it.after.confirmedId }
+    val updates = applied.associate { prefix + it.speakerId to it.before.copy(match = it.after) }
     val moved = voices.mapNotNull { voice ->
         val prior = from[voice.id] ?: return@mapNotNull voice
         voice.withReplacement(prior, to.getValue(voice.id), now)
     }
-    return moved.takeIf { it.size == voices.size }
+    return if (moved.size == voices.size) VoiceMoves(applied, prints + updates, moved) else null
 }
 
 private fun Voice.withReplacement(prior: SpeakerPrint, incoming: SpeakerPrint, now: Long): Voice? {

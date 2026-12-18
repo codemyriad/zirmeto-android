@@ -64,9 +64,16 @@ data class SpeakerUndo(
             matches[speakerId] = null
         }
 
-        fun onMoved(bindings: List<VoiceBinding>) {
-            ops += VoiceUndoOp.MoveEnrolments(bindings.map { it.reversed() })
-            bindings.forEach { matches[it.speakerId] = it.after }
+        fun onMoved(requested: List<VoiceBinding>, applied: List<VoiceBinding>) {
+            // A forgotten source was already released. A subsequent Remember on that
+            // speaker must not record a stale confirmed match for Undo to put back.
+            requested.forEach {
+                if (it.before.match?.state == Match.State.CONFIRMED) matches[it.speakerId] = null
+            }
+            if (applied.isNotEmpty()) {
+                ops += VoiceUndoOp.MoveEnrolments(applied.map { it.reversed() })
+                applied.forEach { matches[it.speakerId] = it.after }
+            }
         }
 
         fun onClearedMatch(speakerId: String) {
