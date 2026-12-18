@@ -238,21 +238,17 @@ class NoteViewModel(
         details.map { loaded -> loaded?.details?.let { NoteMapping.selected(it)?.variantId } }.distinctUntilChanged(),
         printsVersion,
     ) { variant, _ -> variant }
-        .mapLatest { variant ->
-            if (variant == null) {
-                emptyMap()
-            } else {
-                try {
-                    ports.prints(noteId, variant)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-                    Log.w(TAG, "Voiceprints cannot be read", error)
-                    emptyMap()
-                }
-            }
-        }
+        .mapLatest(::readPrints)
         .onStart { emit(emptyMap()) }
+
+    private suspend fun readPrints(variant: String?): Map<String, SpeakerPrint> = try {
+        if (variant == null) emptyMap() else ports.prints(noteId, variant)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+        Log.w(TAG, "Voiceprints cannot be read", error)
+        emptyMap()
+    }
 
     private val sealedTranscript: Flow<SealedShown?> = combine(
         sealedWords,
@@ -337,6 +333,7 @@ class NoteViewModel(
         launch { loadActionsBytes() }
         launch { askVoicesQuestion() }
         launch { followNamingModel() }
+        launch { followNamingVoices() }
         key.start?.takeIf { saved.get<Boolean>(KEY_STARTED) != true }?.let { row ->
             saved[KEY_STARTED] = true
             launch { startRow(row) }
@@ -1332,6 +1329,25 @@ class NoteViewModel(
     }
 
     // Naming. --------------------------------------------------------------------------------------------------------
+
+    /** Settings can forget a person or erase every print while the form is still open. */
+    private suspend fun followNamingVoices() {
+        local.map { it.naming != null }.distinctUntilChanged().collectLatest { open ->
+            if (!open) return@collectLatest
+            people.map { saved -> saved.voices.map { it.voice } to saved.readOnly }.distinctUntilChanged()
+                .collect { (voices, readOnly) ->
+                    val session = local.value.naming ?: return@collect
+                    val removed = session.forms.values.asSequence().flatMap { it.input.voices }
+                        .map { it.id }.toSet() - voices.map { it.id }.toSet()
+                    local.update { it.copy(naming = it.naming?.withSavedVoices(voices, readOnly, removed)) }
+                    // Forgetting the last person keeps the note's prints. Forget everyone deletes them.
+                    if (removed.isNotEmpty() && session.forms.values.any { it.input.print != null }) {
+                        val prints = readPrints(details.value?.details?.let(NoteMapping::selected)?.variantId)
+                        local.update { it.copy(naming = it.naming?.retainingPrints(prints)) }
+                    }
+                }
+        }
+    }
 
     /**
      * The name sheet stays open in the ViewModel while Settings covers the note. A model download can finish

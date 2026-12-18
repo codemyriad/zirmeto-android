@@ -1357,6 +1357,137 @@ class NoteViewModelTest {
         assertTrue(ports.voiceOps.isEmpty())
     }
 
+    @Test fun forgettingEveryoneInSettingsRemovesSavedVoicesAndPrintsFromEveryOpenForm() = runTest(dispatcher) {
+        ports.voiceModelReady.value = false
+        ports.printRows.value += "c" to ports.printRows.value.getValue("b")
+        val vm = viewModel()
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(
+            vm,
+            NoteEvent.SpeakerTap("c"),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marta")),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("b")),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.OpenSettings),
+        )
+        assertEquals(NoteEffect.OpenSettings, effects.last())
+        assertEquals(RememberReason.NO_MODEL, sheet().rememberReason)
+        assertEquals("Anna Ricci", sheet().voices.single().name)
+        vm.onVisible(false)
+        advanceUntilIdle()
+        // Forget everyone removes the note prints before publishing the empty saved voices list.
+        ports.printRows.value = emptyMap()
+        ports.saved.value = SavedVoices(emptyList(), null)
+        ports.voiceModelReady.value = true
+        vm.onVisible(true)
+        vm.onResume()
+        advanceUntilIdle()
+
+        assertEquals("Luca", sheet().name)
+        assertTrue(sheet().voices.isEmpty())
+        assertFalse(sheet().rememberEnabled)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")))
+        assertEquals("Marta", sheet().name)
+        assertEquals(RememberReason.NO_PRINT, sheet().rememberReason)
+        assertFalse(sheet().rememberEnabled)
+        assertTrue(sheet().voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Luca", "c" to "Marta")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAPickedVoiceDoesNotTurnItsConsentIntoANewEnrolment() = runTest(dispatcher) {
+        val reading = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val source = object : NotePorts by ports {
+            override suspend fun prints(id: String, variantId: String): Map<String, SpeakerPrint> {
+                if (ports.saved.value.voices.isEmpty()) {
+                    reading.complete(Unit)
+                    resume.await()
+                }
+                return ports.printRows.value
+            }
+        }
+        val vm = viewModel(notePorts = source)
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        assertTrue(sheet().remember)
+        // Forgetting a single person leaves the speaker's own print intact.
+        ports.saved.value = SavedVoices(emptyList(), null)
+        advanceUntilIdle()
+
+        assertTrue(reading.isCompleted)
+        assertEquals("Anna Ricci", sheet().name)
+        assertFalse(sheet().remember)
+        assertTrue(sheet().voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.NameChanged("Anna R.")))
+        resume.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Anna R.", sheet().name)
+        assertTrue(sheet().rememberEnabled)
+        assertFalse(sheet().remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Anna R.")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingThePersonInAnUnansweredQuestionDoesNotChooseSomeoneElse() = runTest(dispatcher) {
+        val vm = viewModel()
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Anna")))
+        assertEquals("Anna Ricci", (vm.now().sheet as NoteSheet.NameSpeaker).ui.samePerson)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        advanceUntilIdle()
+        val sheet = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        assertNull(sheet.samePerson)
+        assertFalse(sheet.remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Anna")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAConfirmedVoiceInSettingsClearsItsRenameQuestionButKeepsTheName() = runTest(dispatcher) {
+        ports.voiceModelReady.value = false
+        val print = ports.printRows.value.getValue("b")
+        ports.printRows.value = mapOf("b" to print.copy(match = Match("anna", 0.9f, Match.State.CONFIRMED)))
+        val vm = viewModel()
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")))
+        assertEquals("Anna Ricci", sheet().renameSaved)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.OpenSettings))
+        vm.onVisible(false)
+        advanceUntilIdle()
+        ports.printRows.value = mapOf("b" to print)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        ports.voiceModelReady.value = true
+        vm.onVisible(true)
+        vm.onResume()
+        advanceUntilIdle()
+
+        assertEquals("Luca", sheet().name)
+        assertNull(sheet().renameSaved)
+        assertNull(sheet().notName)
+        assertTrue(sheet().rememberEnabled)
+        assertFalse(sheet().remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Luca")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAnUnrelatedPersonKeepsThePickedVoiceAndItsConsent() = runTest(dispatcher) {
+        val anna = ports.saved.value
+        ports.saved.value = SavedVoices(anna.voices + SavedVoice(voice("other", "Other"), 1, false), null)
+        val vm = viewModel()
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        ports.saved.value = anna
+        advanceUntilIdle()
+
+        val sheet = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        assertEquals("anna", sheet.voices.single().id)
+        assertTrue(sheet.remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf("enrol:v1:b:anna:Anna Ricci"), ports.voiceOps)
+    }
+
     @Test fun removingTheVoiceModelBeforeSavePreventsEnrolmentButStillSavesTheName() = runTest(dispatcher) {
         val vm = viewModel()
         send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marta")))

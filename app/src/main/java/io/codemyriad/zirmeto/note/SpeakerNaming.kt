@@ -5,6 +5,7 @@ import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.NameMatch
 import io.codemyriad.zirmeto.core.speakers.SampleWindow
+import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.SpeakerTint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceStaleness
@@ -137,6 +138,43 @@ data class NamingSession(
                 willHavePrint = state.input.draft && ready && canMatch,
             )
             state.copy(input = input)
+        },
+    )
+
+    /** Forget removes the binding, never the typed name. Consent to one person cannot create another. */
+    fun withSavedVoices(voices: List<Voice>, readOnly: Boolean, removed: Set<String>): NamingSession = copy(
+        forms = forms.mapValues { (_, state) ->
+            val input = state.input
+            val match = input.match?.takeUnless { it.voiceId in removed }
+            val lost = when {
+                removed.isEmpty() -> false
+                state.boundVoiceId != null -> state.boundVoiceId in removed
+                else -> state.initialBound in removed || match != input.match || SpeakerNaming.samePerson(state)?.id in removed
+            }
+            state.copy(
+                input = input.copy(voices = voices, voicesReadOnly = readOnly, match = match),
+                boundVoiceId = state.boundVoiceId?.takeUnless { it in removed },
+                initialBound = state.initialBound?.takeUnless { it in removed },
+                remember = state.remember && !lost,
+                initialRemember = state.initialRemember && !lost,
+                renameAnswer = state.renameAnswer.takeIf { match != null },
+            )
+        },
+    )
+
+    /** A later read can invalidate a print, but must never substitute another speaker's print. */
+    fun retainingPrints(prints: Map<String, SpeakerPrint>): NamingSession = copy(
+        forms = forms.mapValues { (id, state) ->
+            val print = state.input.print
+            if (print == null || print.contentEquals(prints[id]?.embedding)) {
+                state
+            } else {
+                state.copy(
+                    input = state.input.copy(print = null, printSeconds = 0.0, match = null),
+                    remember = false,
+                    initialRemember = false,
+                )
+            }
         },
     )
 
