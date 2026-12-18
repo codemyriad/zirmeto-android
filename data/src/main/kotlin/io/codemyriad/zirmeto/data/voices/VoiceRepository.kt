@@ -314,6 +314,18 @@ class VoiceRepository(
     }
 
     /**
+     * Move one confirmed print per person to another speaker of the same variant. Read every source before
+     * changing any match, including when two speakers exchange people. No person is created, forgotten or scrubbed.
+     */
+    suspend fun moveEnrolments(noteId: String, variantId: String, bindings: List<VoiceBinding>): Boolean {
+        val file = notesFile(noteId)
+        val prefix = NoteVoiceCodec.prefix(variantId)
+        return writing(false) {
+            locked(paths.people) { locked(file) { moveEnrolmentsLocked(noteId, prefix, bindings) } }
+        }
+    }
+
+    /**
      * Takes back the enrolment of a CONFIRMED print ("Not this person" on a confirmed name) and clears its match. A
      * person with only this print is forgotten everywhere, as [forget] does.
      */
@@ -581,7 +593,8 @@ class VoiceRepository(
             VoiceCodec.enrol(
                 voices,
                 previous?.id,
-                name,
+                // Another form or Settings may have renamed the person since this label was chosen.
+                previous?.name ?: name,
                 MODEL,
                 print.embedding,
                 print.seconds,
@@ -597,6 +610,17 @@ class VoiceRepository(
         return next to Match(voiceId, score, Match.State.CONFIRMED)
     }
 
+    private fun moveEnrolmentsLocked(noteId: String, prefix: String, bindings: List<VoiceBinding>): Boolean {
+        val people = peopleLocked()
+        val read = (files.readNote(notesFile(noteId)) as? FileRead.Loaded)?.value
+        if (people.readOnly || read == null || read.model != MODEL) return false
+        val prints = bindings.movedPrints(read.prints, prefix)
+        val voices = bindings.movedVoices(people.voices, clock())
+        val valid = prints != null && voices != null
+        if (valid) saveBindingsLocked(noteId, read, prints, voices, people.nextColourIndex)
+        return valid
+    }
+
     private fun enrolLocked(noteId: String, key: String, voiceId: String?, name: String): Voice? {
         val people = peopleLocked()
         // Forget can win the lock before the open name sheet observes the change.
@@ -610,19 +634,28 @@ class VoiceRepository(
             null
         }
         if (result != null && read != null && print != null) {
-            // The match first: when the people.json write fails after it, the match is put back, so the note never
-            // shows a CONFIRMED match that people.json does not count ("Not this person" would then take back a print
-            // that was never added). A retry enrols the print once.
-            writeNoteLocked(noteId, read.model, read.prints + (key to print.copy(match = result.second)))
-            try {
-                val next = VoiceCodec.advanceColourIndex(people.nextColourIndex, people.voices.none { it.id == target })
-                savePeopleLocked(result.first, next)
-            } catch (error: IOException) {
-                writeNoteLocked(noteId, read.model, read.prints)
-                throw error
-            }
+            val next = VoiceCodec.advanceColourIndex(people.nextColourIndex, people.voices.none { it.id == target })
+            val prints = read.prints + (key to print.copy(match = result.second))
+            saveBindingsLocked(noteId, read, prints, result.first, next)
         }
         return result?.first?.firstOrNull { it.id == target }
+    }
+
+    /** Restore the old matches and links if people.json could not count the new prints. */
+    private fun saveBindingsLocked(
+        noteId: String,
+        read: NotePrints,
+        prints: Map<String, SpeakerPrint>,
+        voices: List<Voice>,
+        nextColourIndex: Long,
+    ) {
+        writeNoteLocked(noteId, read.model, prints)
+        try {
+            savePeopleLocked(voices, nextColourIndex)
+        } catch (error: IOException) {
+            writeNoteLocked(noteId, read.model, read.prints)
+            throw error
+        }
     }
 
     private class UnenrolStep(val outcome: UnenrolOutcome, val rollback: UnenrolRollback?)

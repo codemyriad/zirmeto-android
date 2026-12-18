@@ -1710,7 +1710,7 @@ class NoteViewModelTest {
 
         send(viewModel, NoteEvent.SnackbarUndo)
         assertEquals(
-            listOf("unenrol:v1:b", "restoreUnenrol:v1:b:bob", "unenrol:v1:a", "restoreUnenrol:v1:a:alice"),
+            listOf("unenrol:v1:b", "moveEnrolments:v1", "restoreUnenrol:v1:a:alice"),
             stateful.voiceOps,
         )
         assertEquals(1, stateful.voices["alice"]?.count)
@@ -1720,6 +1720,68 @@ class NoteViewModelTest {
         assertEquals(Match("bob", 0.9f, Match.State.CONFIRMED), stateful.printRows.value["b"]?.match)
         assertEquals(mapOf("c" to false), stateful.backgrounds.last())
         assertEquals(bobInOtherNote, stateful.otherNoteMatches["v1/s1"])
+    }
+
+    @Test fun transferringASolePrintKeepsThePersonAndUndoInEitherRowOrder() = runTest(dispatcher) {
+        checkRebinding("a", "b", swap = false)
+        checkRebinding("b", "a", swap = false)
+    }
+
+    @Test fun swappingTwoConfirmedSpeakersKeepsBothPeopleAndUndoInEitherRowOrder() = runTest(dispatcher) {
+        checkRebinding("a", "b", swap = true)
+        checkRebinding("b", "a", swap = true)
+    }
+
+    private fun TestScope.checkRebinding(source: String, receiver: String, swap: Boolean) {
+        val luca = voice("luca", "Luca").copy(colourIndex = 1)
+        val anna = voice("anna", "Anna").copy(colourIndex = 2)
+        val originals = if (swap) listOf(luca, anna) else listOf(luca)
+        val other = originals.associate { it.id to Match(it.id, 0.85f, Match.State.AUTO) }
+        val store = StatefulVoicePorts(originals, other.toMutableMap())
+        val owners = mapOf(source to luca, receiver to anna.takeIf { swap })
+        store.details.value = documentNote().copy(
+            speakers = SPEAKERS.map { row ->
+                owners[row.speakerId]?.let { row.copy(label = it.name, isPlaceholder = false) } ?: row
+            },
+        )
+        val prints = owners.mapValues { (id, person) ->
+            val unit = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[if (id == source) 0 else 1] = 1f }
+            SpeakerPrint(unit, 12.0, person?.let { Match(it.id, 0.9f, Match.State.CONFIRMED) })
+        }
+        store.printRows.value = prints
+        val vm = viewModel(notePorts = store)
+        send(vm, NoteEvent.SpeakerTap(source))
+        if (swap) {
+            send(vm, NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        } else {
+            send(
+                vm,
+                NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marco")),
+                NoteEvent.NameSheet(NameSheetEvent.SomeoneElse),
+            )
+        }
+        send(
+            vm,
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(receiver)),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.SamePerson),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")),
+            NoteEvent.NameSheet(NameSheetEvent.BackgroundChanged(true)),
+            NoteEvent.NameSheet(NameSheetEvent.Save),
+        )
+        assertNotNull(vm.now().snackbar)
+        assertEquals(1, store.voices["luca"]?.count)
+        assertEquals("luca", store.printRows.value[receiver]?.match?.voiceId)
+        val target = if (swap) "anna" else store.voices.values.single { it.name == "Marco" }.id
+        assertEquals(1, store.voices[target]?.count)
+        assertEquals(target, store.printRows.value[source]?.match?.voiceId)
+        assertTrue(store.printRows.value.values.all { it.match?.state == Match.State.CONFIRMED })
+        assertEquals(other, store.otherNoteMatches)
+        send(vm, NoteEvent.SnackbarUndo)
+        assertEquals(originals.associateBy { it.id }, store.voices)
+        assertEquals(prints, store.printRows.value)
+        assertEquals(other, store.otherNoteMatches)
+        assertEquals(mapOf("c" to false), store.backgrounds.last())
     }
 
     /** Round-1 review #4: Save -> switch transcript version -> Undo still rolls back the edited variant. */
@@ -2164,13 +2226,14 @@ class NoteViewModelTest {
             calls += "enrol:$speakerId:$voiceId:$name"
             voiceOps += "enrol:$variantId:$speakerId:$voiceId:$name"
             val target = voiceId?.let(voices::get)
+            val print = printRows.value[speakerId]
+            if (print == null || (voiceId != null && target == null)) return null
             val updated = if (target != null) {
                 target.copy(count = target.count + 1)
             } else {
                 voice("new-${nextId++}", name).copy(count = 1)
             }
             voices[updated.id] = updated
-            val print = printRows.value[speakerId] ?: return null
             printRows.value = printRows.value + (speakerId to print.copy(match = Match(updated.id, 1f, Match.State.CONFIRMED)))
             publishSaved()
             return updated

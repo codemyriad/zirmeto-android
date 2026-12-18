@@ -28,6 +28,7 @@ import io.codemyriad.zirmeto.data.voices.SavedVoice
 import io.codemyriad.zirmeto.data.voices.SavedVoices
 import io.codemyriad.zirmeto.data.voices.UnenrolOutcome
 import io.codemyriad.zirmeto.data.voices.UnenrolRollback
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.data.voices.VoiceEdit
 import io.codemyriad.zirmeto.engine.job.JobPhase
 import io.codemyriad.zirmeto.library.daysAgo
@@ -382,6 +383,14 @@ internal open class FakeNotePorts : NotePorts {
     override suspend fun restoreUnenrol(rollback: UnenrolRollback): Boolean {
         voiceOps += "restoreUnenrol:${rollback.variantId}:${rollback.speakerId}:${rollback.voice?.id}"
         restoredRollbacks += rollback
+        return true
+    }
+
+    override suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): Boolean {
+        voiceOps += "moveEnrolments:$variantId"
+        val prints = printRows.value
+        if (bindings.any { prints[it.speakerId]?.match != it.before.match }) return false
+        printRows.value = prints + bindings.associate { it.speakerId to prints.getValue(it.speakerId).copy(match = it.after) }
         return true
     }
 

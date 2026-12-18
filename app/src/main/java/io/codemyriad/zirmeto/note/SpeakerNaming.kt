@@ -10,6 +10,7 @@ import io.codemyriad.zirmeto.core.speakers.SpeakerTint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceStaleness
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.note.MergeTargetUi
 import io.codemyriad.zirmeto.ui.note.MergeUi
@@ -272,6 +273,9 @@ sealed interface NamingEffect {
     /** Sealed: take back the CONFIRMED enrolment of [speakerId] (it was confirmed as someone else). */
     data class Unenrol(val speakerId: String) : NamingEffect
 
+    /** Existing people losing and gaining a print in this same Save, including swaps. */
+    data class MoveEnrolments(val bindings: List<VoiceBinding>) : NamingEffect
+
     /**
      * "Not <name>": [voiceId] is rejected for [speakerId]; [unenrol] takes a CONFIRMED enrolment back first, and
      * [restorePlaceholder] returns a label equal to that name to "Speaker N". In a draft it is `DraftNames.reject`.
@@ -494,9 +498,35 @@ object SpeakerNaming {
             states.none { it.second == FormChange.READY } -> SessionResult(session)
             else -> {
                 val effects = states.filter { it.second == FormChange.READY }.flatMap { formEffects(it.first) }
-                SessionResult(null, effects + NamingEffect.Close)
+                SessionResult(null, moveEnrolments(session, effects) + NamingEffect.Close)
             }
         }
+    }
+
+    /**
+     * Pair one departure and arrival for each shared voice. Removing its last print first would forget the
+     * person, while enrolling first would overwrite the very match we need to remove in a swap.
+     */
+    private fun moveEnrolments(session: NamingSession, effects: List<NamingEffect>): List<NamingEffect> {
+        fun input(id: String) = session.forms.getValue(id).input
+        val leaving = effects.filterIsInstance<NamingEffect.Unenrol>()
+            .associateBy { input(it.speakerId).match?.voiceId }
+        val joining = effects.filterIsInstance<NamingEffect.RememberVoice>().associateBy { it.voiceId }
+        val shared = leaving.keys.intersect(joining.keys).filterNotNull()
+        if (shared.isEmpty()) return effects
+
+        val sources = shared.map { leaving.getValue(it) }.associateBy { it.speakerId }
+        val targets = shared.map { joining.getValue(it) }.associateBy { it.speakerId }
+        val rest = effects - sources.values.toSet() - targets.values.toSet()
+        // A recipient can leave a different, unpaired voice first. A source may join a new person afterwards.
+        val (removals, remaining) = rest.partition { it is NamingEffect.Unenrol }
+        val bindings = (sources.keys + targets.keys).map { id ->
+            val speaker = input(id)
+            val prior = speaker.match?.takeUnless { id !in sources && it.state == Match.State.CONFIRMED }
+            val target = targets[id]?.voiceId?.let { Match(it, scores(speaker)[it] ?: 1f, Match.State.CONFIRMED) }
+            VoiceBinding(id, SpeakerPrint(checkNotNull(speaker.print), speaker.printSeconds, prior), target)
+        }
+        return removals + NamingEffect.MoveEnrolments(bindings) + remaining
     }
 
     /**

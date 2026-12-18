@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.note
 
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.data.voices.UnenrolRollback
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.ui.components.SnackbarKind
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 
@@ -15,6 +16,8 @@ sealed interface VoiceUndoOp {
 
     /** Restores a confirmed enrolment taken back by Save via its captured [rollback] snapshot. */
     data class RestoreUnenrol(val rollback: UnenrolRollback) : VoiceUndoOp
+
+    data class MoveEnrolments(val bindings: List<VoiceBinding>) : VoiceUndoOp
 
     /** Restores a match cleared by Save (`ClearMatch`). */
     data class RestoreMatch(val speakerId: String, val match: Match) : VoiceUndoOp
@@ -59,6 +62,11 @@ data class SpeakerUndo(
         fun onEnrolled(speakerId: String) {
             ops += VoiceUndoOp.Unenrol(speakerId, matches[speakerId])
             matches[speakerId] = null
+        }
+
+        fun onMoved(bindings: List<VoiceBinding>) {
+            ops += VoiceUndoOp.MoveEnrolments(bindings.map { it.reversed() })
+            bindings.forEach { matches[it.speakerId] = it.after }
         }
 
         fun onClearedMatch(speakerId: String) {
