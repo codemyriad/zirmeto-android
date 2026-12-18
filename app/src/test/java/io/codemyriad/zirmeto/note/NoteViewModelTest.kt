@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -1356,6 +1357,50 @@ class NoteViewModelTest {
         send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
         assertEquals(listOf(mapOf("b" to "Marta")), ports.relabels)
         assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun anUnvisitedDocumentSpeakerCannotPickAVoiceForgottenInSettings() = runTest(dispatcher) {
+        forgetBeforeSelectingAnotherSpeaker(first = "c", next = "b")
+    }
+
+    @Test fun anUnvisitedDraftSpeakerCannotPickAVoiceForgottenInSettings() = runTest(dispatcher) {
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), namingDraft()))
+        forgetBeforeSelectingAnotherSpeaker(first = "s2", next = "s1")
+    }
+
+    private fun TestScope.forgetBeforeSelectingAnotherSpeaker(first: String, next: String) {
+        val vm = NoteViewModel(saved, NoteKey(NOTE), ports, CLOCK, dispatcher)
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        val route = backgroundScope.launch { vm.state.collect {} }
+        vm.onVisible(true)
+        runCurrent()
+        send(
+            vm,
+            NoteEvent.SpeakerTap(first),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.OpenSettings),
+        )
+        assertEquals("Anna Ricci", sheet().voices.single().name)
+        vm.onVisible(false)
+        route.cancel()
+        // The route, then its cached transcript, stop collecting after five seconds each.
+        advanceTimeBy(11_000)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        runCurrent()
+
+        vm.onVisible(true)
+        vm.onResume()
+        backgroundScope.launch { vm.state.collect {} }
+        // Select from the retained sheet before the transcript has rebuilt on the compute dispatcher.
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(next)))
+        val selected = sheet()
+        assertEquals(next, selected.speakerId)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        assertEquals(selected.name, sheet().name)
+        assertTrue(selected.voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(first)))
+        assertEquals("Luca", sheet().name)
+        assertTrue(sheet().voices.isEmpty())
     }
 
     @Test fun forgettingEveryoneInSettingsRemovesSavedVoicesAndPrintsFromEveryOpenForm() = runTest(dispatcher) {

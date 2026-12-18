@@ -1407,8 +1407,17 @@ class NoteViewModel(
         local.update { it.copy(sheet = SheetKind.NAME, naming = session) }
     }
 
-    private suspend fun namingInput(core: Core, details: NoteDetails, speakerId: String): NamingInput? =
-        if (NoteMapping.showsDraft(core.mode)) draftInput(core, speakerId) else sealedInput(core, details, speakerId)
+    private suspend fun namingInput(core: Core, details: NoteDetails, speakerId: String): NamingInput? {
+        val input = if (NoteMapping.showsDraft(core.mode)) {
+            draftInput(core, speakerId)
+        } else {
+            sealedInput(core, details, speakerId)
+        }
+        // Core can still contain the pre-Settings list. While the sheet is open, followNamingVoices keeps people
+        // live. Read it after all suspending work so a new form cannot miss a refresh during the switch.
+        val savedVoices = people.value
+        return input?.copy(voices = savedVoices.voices.map { it.voice }, voicesReadOnly = savedVoices.readOnly)
+    }
 
     /**
      * A chip of the speaker row (D112 / L-86): the form of [speakerId], kept as it was left, or a new one. The
@@ -1462,8 +1471,6 @@ class NoteViewModel(
             print = print?.embedding,
             printSeconds = print?.seconds ?: 0.0,
             match = print?.match,
-            voices = core.people.voices.map { it.voice },
-            voicesReadOnly = core.people.readOnly,
             voiceModelReady = ports.voiceModelReady.first(),
             rememberDefault = ports.rememberVoices.first(),
             mergeTargets = targets,
@@ -1493,8 +1500,6 @@ class NoteViewModel(
             draft = true,
             willHavePrint = modelReady && canMatchDraft(core.job),
             match = draft.live[speakerId],
-            voices = core.people.voices.map { it.voice },
-            voicesReadOnly = core.people.readOnly,
             voiceModelReady = modelReady,
             rememberDefault = ports.rememberVoices.first(),
             remembered = draft.rememberChoice(speakerId),
