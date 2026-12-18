@@ -496,6 +496,34 @@ class VoiceRepositoryTest {
         assertEquals(0, voices.enrol(sealedId, "v1", "S1", null, "Reset")!!.colourIndex)
     }
 
+    @Test fun aForgottenTargetNeverBecomesANewPersonOnSealedSave() = runTest {
+        writePeople(luca, anna)
+        writeSealed(sealedId, mapOf("v1/S1" to print(10)))
+        voices.syncLinks()
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+
+        assertNull(voices.enrol(sealedId, "v1", "S1", luca.id, "Luca"))
+        assertEquals(listOf(anna.id), people().voices.map { it.id })
+        assertNull(sealedPrints().getValue("v1/S1").match)
+        assertEquals(mapOf("v1/S1" to null), links(sealedId))
+
+        val fresh = checkNotNull(voices.enrol(sealedId, "v1", "S1", null, "Luca"))
+        assertTrue(fresh.id != luca.id)
+        assertEquals(setOf(anna.id, fresh.id), people().voices.map { it.id }.toSet())
+        assertEquals(fresh.id, sealedPrints().getValue("v1/S1").match?.voiceId)
+    }
+
+    @Test fun aLateDraftConfirmationOfAForgottenPersonIsIgnoredAtAdopt() = runTest {
+        writePeople(luca)
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        checkpoints.names.mutate(draftId) { it.confirm("S1", luca.id, "Luca", 0, 0.8f) }
+        offMain { voices.savePendingBlocking(draftId, mapOf("new/S1" to print(10)), 0) }
+        val outcome = voices.adoptPending(draftId) as PendingOutcome.Merged
+        assertTrue(outcome.enrolled.isEmpty())
+        assertTrue(people().voices.isEmpty())
+        assertNull(sealedPrints(draftId).getValue("new/S1").match)
+    }
+
     @Test fun sealedNoteEditsKeepFileAndLinksTogether() = runTest {
         writePeople(luca)
         writeSealed(sealedId, mapOf("v1/S1" to print(10), "v1/S2" to print(11)))

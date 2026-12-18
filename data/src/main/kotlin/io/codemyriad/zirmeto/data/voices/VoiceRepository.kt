@@ -301,9 +301,9 @@ class VoiceRepository(
     }
 
     /**
-     * "Remember this voice" on a sealed note: enrols the print of [speakerId] into [voiceId] (a new person when null
-     * or unknown) called [name], and marks the print CONFIRMED. Returns the saved person, or null when there is no
-     * print, `people.json` is read-only or a file could not be written.
+     * "Remember this voice" on a sealed note enrols the print of [speakerId] into [voiceId] and marks it CONFIRMED.
+     * Only a null [voiceId] asks to create a person called [name]. Returns null if the person or print is gone,
+     * `people.json` is read-only or a file could not be written.
      */
     suspend fun enrol(noteId: String, variantId: String, speakerId: String, voiceId: String?, name: String): Voice? {
         val file = notesFile(noteId)
@@ -599,9 +599,11 @@ class VoiceRepository(
 
     private fun enrolLocked(noteId: String, key: String, voiceId: String?, name: String): Voice? {
         val people = peopleLocked()
+        // Forget can win the lock before the open name sheet observes the change.
+        if (voiceId != null && people.voices.none { it.id == voiceId }) return null
         val read = (files.readNote(notesFile(noteId)) as? FileRead.Loaded)?.value?.takeUnless { people.readOnly }
         val print = read?.prints?.get(key)
-        val target = voiceId?.takeIf { id -> people.voices.any { it.id == id } } ?: newVoiceId()
+        val target = voiceId ?: newVoiceId()
         val result = if (read != null && print != null) {
             enrolOne(people.voices, target, name, print, people.nextColourIndex)
         } else {
