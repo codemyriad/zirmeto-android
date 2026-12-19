@@ -12,6 +12,13 @@ import java.io.File
 class OptionalOfferTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun titleDownloadRequiresExperimentalUnlockAndTitleMode() {
+        assertEquals(false, showTitleDownload(unlocked = false, summaryPreview = false))
+        assertEquals(true, showTitleDownload(unlocked = true, summaryPreview = false))
+        assertEquals(false, showTitleDownload(unlocked = true, summaryPreview = true))
+        assertEquals(false, showTitleDownload(unlocked = false, summaryPreview = true))
+    }
+
     @Test fun titleDeductsKeptBytesFromSpaceButSearchUsesTheFullPeak() {
         val title = ModelCatalog.TITLE_REFINEMENT
         val search = ModelCatalog.SEMANTIC_SEARCH

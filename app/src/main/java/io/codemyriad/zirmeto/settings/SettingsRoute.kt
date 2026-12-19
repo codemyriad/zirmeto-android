@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.codemyriad.zirmeto.R
 import io.codemyriad.zirmeto.ZirmetoApplication
 import io.codemyriad.zirmeto.library.notificationSettings
+import io.codemyriad.zirmeto.models.showTitleDownload
 import io.codemyriad.zirmeto.nav.OptionalDownloadKey
 import io.codemyriad.zirmeto.nav.RecorderKey
 import io.codemyriad.zirmeto.nav.ScreenNavigator
@@ -76,8 +77,11 @@ fun SettingsRoute(
             onExport = onExport,
             extraRow = recorderRow,
             summary = {
-                io.codemyriad.zirmeto.summary.SummarySettings(graph.summaries.models, graph.config.summaryPreview) {
-                    navigator.open(OptionalDownloadKey(OptionalModel.TITLE))
+                val preview = graph.config.summaryPreview
+                if (preview || showTitleDownload(state.experimentalUnlocked, preview)) {
+                    io.codemyriad.zirmeto.summary.SummarySettings(graph.summaries.models, preview) {
+                        navigator.open(OptionalDownloadKey(OptionalModel.TITLE))
+                    }
                 }
             },
             onExtraRow = { navigator.open(RecorderKey) },

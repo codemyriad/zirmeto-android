@@ -74,6 +74,7 @@ class GraphModelDownloadPortsTest {
             val before = ports.plan()
             val guide = graph.guide(pending = true).first()
             assertTrue(guide.pending)
+            assertEquals(null, guide.title)
             assertEquals(null, guide.whistle)
             assertEquals(before.missing.first().remainingBytes, guide.parakeet.remaining)
             assertEquals(before, ports.plan())

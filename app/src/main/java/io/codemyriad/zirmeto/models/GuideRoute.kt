@@ -3,6 +3,7 @@
 package io.codemyriad.zirmeto.models
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -76,10 +77,17 @@ internal fun AppGraph.guide(pending: Boolean) = combine(
         title = null,
         pending = pending,
     )
-}.combine(summaries.models.state) { guide, files ->
-    val title = if (config.summaryPreview) null else titleGuide(files.operation, files.percent)
+}.combine(summaries.models.state.combine(experimentalChoices) { files, choices ->
+    if (showTitleDownload(choices.unlocked, config.summaryPreview)) {
+        titleGuide(files.operation, files.percent)
+    } else {
+        null
+    }
+}) { guide, title ->
     guide.copy(title = title)
 }.flowOn(dispatchers.io)
+
+internal fun showTitleDownload(unlocked: Boolean, summaryPreview: Boolean) = unlocked && !summaryPreview
 
 private suspend fun AppGraph.titleGuide(operation: String?, percent: Int): GuideModel? {
     val tiers = summaries.models.tiers()
@@ -119,6 +127,14 @@ internal fun optionalOffer(model: OptionalModel, root: File): ModelDownloadUiSta
 
 @Composable
 internal fun OptionalDownloadRoute(graph: AppGraph, model: OptionalModel, navigator: ScreenNavigator) {
+    if (model == OptionalModel.TITLE) {
+        val choices by graph.experimentalChoices.collectAsStateWithLifecycle(null)
+        val unlocked = choices?.unlocked ?: return
+        if (!showTitleDownload(unlocked, graph.config.summaryPreview)) {
+            LaunchedEffect(Unit) { navigator.close() }
+            return
+        }
+    }
     val offer by produceState<ModelDownloadUiState?>(null, graph, model) {
         value = withContext(graph.dispatchers.io) { optionalOffer(model, graph.paths.modelRoot) }
         if (value == null) navigator.close()
