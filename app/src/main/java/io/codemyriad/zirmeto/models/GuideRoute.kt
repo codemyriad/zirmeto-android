@@ -77,15 +77,17 @@ internal fun AppGraph.guide(pending: Boolean) = combine(
         title = null,
         pending = pending,
     )
-}.combine(summaries.models.state.combine(experimentalChoices) { files, choices ->
+}.combine(titleOffer()) { guide, title ->
+    guide.copy(title = title)
+}.flowOn(dispatchers.io)
+
+private fun AppGraph.titleOffer() = summaries.models.state.combine(experimentalChoices) { files, choices ->
     if (showTitleDownload(choices.unlocked, config.summaryPreview)) {
         titleGuide(files.operation, files.percent)
     } else {
         null
     }
-}) { guide, title ->
-    guide.copy(title = title)
-}.flowOn(dispatchers.io)
+}
 
 internal fun showTitleDownload(unlocked: Boolean, summaryPreview: Boolean) = unlocked && !summaryPreview
 
@@ -129,9 +131,8 @@ internal fun optionalOffer(model: OptionalModel, root: File): ModelDownloadUiSta
 internal fun OptionalDownloadRoute(graph: AppGraph, model: OptionalModel, navigator: ScreenNavigator) {
     if (model == OptionalModel.TITLE) {
         val choices by graph.experimentalChoices.collectAsStateWithLifecycle(null)
-        val unlocked = choices?.unlocked ?: return
-        if (!showTitleDownload(unlocked, graph.config.summaryPreview)) {
-            LaunchedEffect(Unit) { navigator.close() }
+        if (!showTitleDownload(choices?.unlocked == true, graph.config.summaryPreview)) {
+            if (choices != null) LaunchedEffect(Unit) { navigator.close() }
             return
         }
     }
