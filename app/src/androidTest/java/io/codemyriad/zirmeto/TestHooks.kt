@@ -1,7 +1,6 @@
 package io.codemyriad.zirmeto
 
 import android.content.Context
-import android.os.Bundle
 import io.codemyriad.zirmeto.adapters.NetworkCheck
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
@@ -69,9 +68,7 @@ object TestHooks {
 
     @Volatile var enginesOverride: ((SpeechModel, JobEngines, Boolean) -> JobEngines)? = null
 
-    @Volatile var onWhistleFinish: ((Bundle) -> Unit)? = null
 
-    @Volatile var onWhistleSegment: ((Bundle, Boolean) -> Unit)? = null
 
     @Volatile var onPrecomputeCheckpointed: ((String, Long) -> Unit)? = null
 
@@ -180,8 +177,6 @@ object TestHooks {
         lowMemoryOverride = null
         speakerPrefixOverride = null
         enginesOverride = null
-        onWhistleFinish = null
-        onWhistleSegment = null
         onPrecomputeCheckpointed = null
         onPrecomputeStopped = null
         injectedThermalThrottled.value = false

@@ -7,7 +7,5 @@
     <string name="ui_transcript_style_help">La transcription épurée essaie d’omettre les hésitations comme « euh », les faux départs et les répétitions. La transcription mot à mot essaie de les conserver. Les deux incluent la ponctuation, les majuscules et le minutage de chaque mot.</string>
     <string name="ui_transcript_style_upgrade">Les nouvelles transcriptions utilisent désormais le style Épurée par défaut. Choisissez Mot à mot pour garder le style précédent. Les transcriptions enregistrées restent inchangées.</string>
     <string name="ui_model_cohere_nano">Cohere Transcribe 2 Nano</string>
-    <string name="ui_model_cohere_nano_removed_fallback">Cohere Transcribe 2 Nano a été supprimé. Les nouvelles réunions utilisent Whistle.</string>
     <string name="ui_model_cohere_nano_short">Compact, moins de mémoire, synchronisation des mots plus précise. 14 langues (ajoute l’arabe, le grec, le japonais, le coréen, le vietnamien et le chinois).</string>
-    <string name="ui_model_cohere_nano_tradeoff">Par rapport à Parakeet Ultra : téléchargement plus léger, moins de RAM, synchronisation des mots plus précise et 6 langues non européennes, mais 9 langues européennes au lieu de 25.</string>
 </resources>

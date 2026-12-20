@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -58,18 +60,12 @@ interface CohereNanoStore {
     fun <T> session(block: () -> T): T = block()
 }
 
-/**
- * The explicit download of Cohere Transcribe 2 Nano from Settings (D-1341 / D-1352). It is optional and separate from
- * the consented download (`ModelPart`): pressing Download on its row is the consent, and nothing else ever fetches it.
- * Both the Cohere GGUF and the pinned Silero VAD v6.3 detector are required for readiness; if either is missing,
- * [install] repairs only the missing model(s). Each file is verified twice by the fetcher (the compressed download,
- * then the decoded file) before its marker is written, so a cancelled or failed install leaves no half-installed model
- * (bug class 16).
- */
+/** The production store streams bundled assets. Serialize first use across startup and new jobs. */
 class CohereNanoInstall(
     private val store: CohereNanoStore,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
+    private val bundled: Boolean = false,
     private val warn: (String, Throwable?) -> Unit = { _, _ -> },
 ) {
     private val state = MutableStateFlow<CohereNanoStatus>(CohereNanoStatus.Checking)
@@ -78,7 +74,17 @@ class CohereNanoInstall(
     @Volatile private var running: Job? = null
 
     /** Reads the installed state again; an install in flight keeps its progress. */
-    suspend fun refresh(): CohereNanoStatus {
+    suspend fun refresh(): CohereNanoStatus = refreshLock.withLock {
+        val result = refreshState()
+        if (bundled && result == CohereNanoStatus.NotDownloaded) {
+            install()?.join()
+        }
+        state.value
+    }
+
+    private val refreshLock = Mutex()
+
+    private suspend fun refreshState(): CohereNanoStatus {
         val read = withContext(io) { readState() }
         if (running?.isCompleted != false) {
             // A failure stays shown until a new install, unless the model turns out to be installed.
@@ -150,7 +156,7 @@ class CohereNanoInstall(
     private fun installBlocking() {
         val missing = listOf(ModelCatalog.VAD, ModelCatalog.COHERE_NANO).filterNot(store::ready)
         if (missing.isEmpty()) return
-        val needed = missing.sumOf { it.installBytes } + ArtifactFetcher.SLACK_BYTES
+        val needed = missing.sumOf { if (bundled) it.artifactBytes else it.installBytes } + ArtifactFetcher.SLACK_BYTES
         if (store.usableBytes() < needed) throw UserFacingException(Failure.SPACE, "needs $needed bytes")
         val total = missing.sumOf { it.downloadBytes }.coerceAtLeast(1)
         var completed = 0L

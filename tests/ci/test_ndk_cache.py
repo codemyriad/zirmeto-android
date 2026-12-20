@@ -232,20 +232,14 @@ class NdkCacheKeyContractTests(unittest.TestCase):
                 NDK.ndk_info(catalog=catalog, environ=env_slash)['cache_key'],
             )
 
-    def test_drift_between_catalog_whistle_or_download_pins_fails_fast(self) -> None:
+    def test_drift_between_catalog_and_download_pins_fails_fast(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             catalog = Path(tmp) / 'libs.versions.toml'
-            whistle = Path(tmp) / 'build-whistle-runtime.py'
             catalog.write_text('ndk = "28.2.13676358"\n', encoding='utf-8')
-            whistle.write_text("NDK_VERSION = '29.0.0'\n", encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'NDK pin mismatch'):
-                NDK.read_ndk_version(catalog, whistle_script=whistle)
-
-            whistle.write_text("NDK_VERSION = '28.2.13676358'\n", encoding='utf-8')
             bad_pin = copy.deepcopy(self.committed_pin)
             bad_pin['version'] = '29.0.0'
             with self.assertRaisesRegex(ValueError, 'ci-download-pins.json'):
-                NDK.read_ndk_version(catalog, whistle_script=whistle, ndk_pin=bad_pin)
+                NDK.read_ndk_version(catalog, ndk_pin=bad_pin)
 
     def test_write_key_outputs_reports_installed_state_to_github_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -564,7 +558,6 @@ class ConflictingInheritedNdkAndWorkflowContractTests(unittest.TestCase):
         expected_ndk_jobs = {
             ('android.yml', 'build'),
             ('native.yml', 'native'),
-            ('whistle.yml', 'native-input'),
             ('models.yml', 'models'),
             ('record-goldens.yml', 'record'),
         }

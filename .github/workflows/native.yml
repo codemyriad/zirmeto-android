@@ -13,13 +13,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/setup.sh'
-      - 'scripts/package-whistle.py'
-      - 'scripts/whistle_payload.py'
-      - 'scripts/build-whistle-runtime.py'
-      - 'whistle/worker-pins.json'
-      - 'whistle/pins.json'
-      - 'whistle/abi-check.cpp'
-      - 'whistle/exports.map'
+      - 'scripts/package-cohere.py'
+      - 'scripts/apk_models.py'
       - 'scripts/native-common.sh'
       - 'scripts/native-dependencies.json'
       - 'scripts/package-native-sources.py'
@@ -45,13 +40,8 @@ on:
   pull_request:
     paths:
       - 'scripts/setup.sh'
-      - 'scripts/package-whistle.py'
-      - 'scripts/whistle_payload.py'
-      - 'scripts/build-whistle-runtime.py'
-      - 'whistle/worker-pins.json'
-      - 'whistle/pins.json'
-      - 'whistle/abi-check.cpp'
-      - 'whistle/exports.map'
+      - 'scripts/package-cohere.py'
+      - 'scripts/apk_models.py'
       - 'scripts/native-common.sh'
       - 'scripts/native-dependencies.json'
       - 'scripts/package-native-sources.py'

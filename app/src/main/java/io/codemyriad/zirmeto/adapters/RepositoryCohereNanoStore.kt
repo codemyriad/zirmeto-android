@@ -12,8 +12,7 @@ import io.codemyriad.zirmeto.processing.CohereNanoStore
 import java.io.File
 
 /**
- * [CohereNanoStore] over the app's [ModelRepository] (D-1341): the same verified, resumable downloads from the model
- * host as every model, into `<modelRoot>/models/<id>/<sourceSha256>/`, and the arm64 transcribe.cpp runtime.
+ * [CohereNanoStore] over the app's [ModelRepository] (D-1341): verified assets from the APK as every model, into `<modelRoot>/models/<id>/<sourceSha256>/`, and the arm64 transcribe.cpp runtime.
  */
 class RepositoryCohereNanoStore(
     private val models: ModelRepository,
@@ -35,7 +34,7 @@ class RepositoryCohereNanoStore(
         /** The app's [CohereNanoInstall] over [store], or over [models] when null (tests pass a fake store). */
         fun install(store: CohereNanoStore?, graph: AppGraph): CohereNanoInstall {
             val files = store ?: RepositoryCohereNanoStore(graph.models, graph.paths.modelRoot)
-            return CohereNanoInstall(files, graph.appScope, graph.dispatchers.io) { message, error ->
+            return CohereNanoInstall(files, graph.appScope, graph.dispatchers.io, bundled = store == null) { message, error ->
                 Log.w(TAG, message, error)
             }
         }

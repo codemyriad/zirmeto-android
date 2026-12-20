@@ -178,7 +178,7 @@ class DeviceFarmQualifyTest(unittest.TestCase):
             MODULE.resolve_timeout_minutes(core_args.timeout_minutes, core_selector, core_args.long_engine),
         )
 
-        for engine in ("parakeet", "whistle"):
+        for engine in ("parakeet", "cohere"):
             # Implicit combined selector (core + test03) -> 150 min.
             implicit = MODULE.build_parser().parse_args(["--long-engine", engine])
             implicit_sel = MODULE.resolve_test_class(implicit.test_class, implicit.long_engine)
@@ -201,7 +201,7 @@ class DeviceFarmQualifyTest(unittest.TestCase):
                 ),
             )
 
-        explicit_args = MODULE.build_parser().parse_args(["--long-engine", "whistle", "--timeout-minutes", "85"])
+        explicit_args = MODULE.build_parser().parse_args(["--long-engine", "cohere", "--timeout-minutes", "85"])
         explicit_sel = MODULE.resolve_test_class(explicit_args.test_class, explicit_args.long_engine)
         self.assertEqual(
             85,
@@ -209,7 +209,7 @@ class DeviceFarmQualifyTest(unittest.TestCase):
         )
 
         with self.assertRaises(SystemExit):
-            MODULE.resolve_timeout_minutes(151, MODULE.DEFAULT_TEST_CLASS, "whistle")
+            MODULE.resolve_timeout_minutes(151, MODULE.DEFAULT_TEST_CLASS, "cohere")
         with self.assertRaises(SystemExit):
             MODULE.resolve_timeout_minutes(0, MODULE.DEFAULT_TEST_CLASS, "none")
 

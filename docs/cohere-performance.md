@@ -132,7 +132,7 @@ scripts/device-smoke.sh \
 ```
 
 The device script runs direct adb instrumentation with `downloadModels=true`.
-It can download the public GGUF on the test phone. The decoded 334,728,224-byte
+The app prepares the bundled GGUF on the test phone. The decoded 334,728,224-byte
 file must have SHA-256 `96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81`.
 Use a dedicated debug installation. The script keeps app data.
 
@@ -187,4 +187,4 @@ fields count work on all process threads, including other app activity.
 Compare their sums over many pairs because the timer is coarse. Measuring
 battery drain requires separate instrumentation. The Device Farm
 qualification script accepts the same test class, `--skip-build`,
-`--no-whistle`, `--no-parakeet` and the `--arg` options.
+`--no-cohere`, `--no-parakeet` and the `--arg` options.

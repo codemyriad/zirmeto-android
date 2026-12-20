@@ -52,7 +52,7 @@ object HandsetQualificationAudit {
 
     data class PairedEnginePlan(
         val runParakeet: Boolean,
-        val runWhistle: Boolean,
+        val runCohere: Boolean,
     )
 
     data class DrainResult(
@@ -97,17 +97,17 @@ object HandsetQualificationAudit {
 
     fun resolvePairedEngines(
         runParakeet: Boolean,
-        runWhistle: Boolean,
-        whistleEligible: Boolean,
+        runCohere: Boolean,
+        cohereEligible: Boolean,
     ): PairedEnginePlan {
-        val effectiveWhistle = runWhistle && whistleEligible
-        if (!runParakeet && !effectiveWhistle) {
+        val effectiveCohere = runCohere && cohereEligible
+        if (!runParakeet && !effectiveCohere) {
             throw AssertionError(
                 "No requested paired engine can execute on this handset " +
-                    "(runParakeet=$runParakeet, runWhistle=$runWhistle, whistleEligible=$whistleEligible)",
+                    "(runParakeet=$runParakeet, runCohere=$runCohere, cohereEligible=$cohereEligible)",
             )
         }
-        return PairedEnginePlan(runParakeet = runParakeet, runWhistle = effectiveWhistle)
+        return PairedEnginePlan(runParakeet = runParakeet, runCohere = effectiveCohere)
     }
 
     fun verifyBitExactFloatPcmSample(index: Long, live: Float, finalized: Float) {

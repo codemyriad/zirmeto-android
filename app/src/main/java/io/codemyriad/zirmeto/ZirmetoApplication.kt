@@ -1,7 +1,6 @@
 package io.codemyriad.zirmeto
 
 import android.app.Application
-import android.os.Build
 import android.os.StrictMode
 import android.system.Os
 import android.util.Log
@@ -10,7 +9,6 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import io.codemyriad.zirmeto.data.AppPaths
 import io.codemyriad.zirmeto.processing.NotificationChannels
-import io.codemyriad.zirmeto.whistle.WhistleProtocol
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,13 +54,8 @@ class ZirmetoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Set before either the Whistle worker branch or main-process graph/sherpa initialization can load ORT.
+        // Set before graph/sherpa initialization can load ORT.
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && WhistleProtocol.ownsProcess(packageName, Application.getProcessName())) {
-            Os.setenv("NEEDLE_TELEMETRY", "0", true)
-            Os.setenv("DO_NOT_TRACK", "1", true)
-            return // The private worker must not initialize the main graph or load sherpa's ORT.
-        }
         backupDirectory = noBackupFilesDir
         paths = AppRoots.resolve(filesDir, cacheDir, BuildConfig.DEBUG)
         if (paths.root != filesDir) Log.i(TAG, "Debug root: ${paths.root}")

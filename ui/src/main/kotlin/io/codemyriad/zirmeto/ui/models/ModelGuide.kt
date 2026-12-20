@@ -93,7 +93,7 @@ private fun Model(model: GuideModel) {
             modelStatusLabel(model.status)
         model.status != ModelStatusUi.Ready -> stringResource(R.string.ui_status_not_downloaded)
         model.selected -> stringResource(R.string.ui_status_in_use)
-        model.name == R.string.ui_model_whistle -> stringResource(R.string.ui_included)
+        model.name == R.string.ui_model_cohere_nano && model.status == ModelStatusUi.Ready -> stringResource(R.string.ui_included)
         else -> stringResource(R.string.ui_status_downloaded)
     }
     Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -154,7 +154,6 @@ private fun Speech(state: GuideState) {
         Question(R.string.ui_guide_nano_question)
         Explanation(R.string.ui_guide_nano)
         Model(it)
-        Explanation(R.string.ui_model_cohere_nano_tradeoff)
     }
     val ready = listOfNotNull(state.parakeet, state.nano, state.speakers, state.voices, state.search, state.title)
         .filter {

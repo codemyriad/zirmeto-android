@@ -167,11 +167,11 @@ class SettingsBehaviourTest {
         rule.runOnIdle { assertEquals(listOf<SettingsEvent>(SettingsEvent.RemoveModel(ModelPartUi.SPEAKERS)), events) }
     }
 
-    @Test fun parakeetHasRemoveAndWhistleHasNone() {
+    @Test fun onlyParakeetHasRemove() {
         val events = mutableListOf<SettingsEvent>()
         val state = BoardFixtures.settings.copy(speechChecking = false, speechModel = SpeechModelUi.PARAKEET)
         setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onAllNodesWithContentDescription("Options for Whistle").assertCountEquals(0)
+        rule.onAllNodesWithContentDescription("Options for Cohere Transcribe 2 Nano").assertCountEquals(0)
         rule.onNodeWithContentDescription("Options for Parakeet Ultra").performClick()
         rule.onNodeWithText("Remove…").performClick()
         rule.runOnIdle { assertEquals(listOf<SettingsEvent>(SettingsEvent.RemoveModel(ModelPartUi.SPEECH)), events) }
@@ -193,17 +193,11 @@ class SettingsBehaviourTest {
         }
     }
 
-    @Test fun theRemovedFallbackLineShowsOnlyWhenSet() {
-        val state = BoardFixtures.settings.copy(speechChecking = false, speechRemovedFallback = true)
-        setThemed { SettingsScreen(state, onEvent = {}, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onNodeWithText("Parakeet Ultra was removed. New meetings use Whistle.").assertExists()
-    }
-
     @Test fun unavailableWhistleHasNoActionAndParakeetCanBeSelected() {
         val events = mutableListOf<SettingsEvent>()
         val state = VariantFixtures.settings.getValue("settings-included-unavailable")
         setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onNode(hasText("Whistle") and hasText("Unavailable")).assertIsNotEnabled()
+        rule.onNodeWithText("Whistle").assertDoesNotExist()
         rule.onNodeWithText("Parakeet Ultra").performClick()
         rule.runOnIdle {
             assertEquals(
@@ -289,16 +283,6 @@ class SettingsBehaviourTest {
         rule.runOnIdle { assertEquals(listOf(SettingsEvent.Language(LanguageChoice.PHONE)), events) }
     }
 
-    @Test fun bundledWhistleSelectsTheIncludedModelWithoutADownloadEvent() {
-        val events = mutableListOf<SettingsEvent>()
-        val state = BoardFixtures.settings.copy(includedAvailable = true, speechChecking = false)
-        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onNodeWithText("Whistle").performScrollTo().performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(SettingsEvent.ChooseSpeech(SpeechModelUi.INCLUDED)), events)
-        }
-    }
-
     @Test fun documentInfoShowsTheSavedStyle() {
         setThemed { DocumentInfoDialogContent(VariantFixtures.info.copy(verbatim = true), onDismiss = {}) }
         rule.onNodeWithText("Verbatim").assertExists()
@@ -316,49 +300,11 @@ class SettingsBehaviourTest {
         rule.runOnIdle { assertEquals(listOf(SettingsEvent.ChooseStyle(true)), events) }
     }
 
-    @Test fun cohereNanoOffersItsDownloadAndExplainsItsTradeoffs() {
-        // D-1341: an optional third model; Download sends the choice, which the ViewModel turns into its download.
-        val events = mutableListOf<SettingsEvent>()
-        setThemed {
-            SettingsScreen(BoardFixtures.settings, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION)
-        }
-        rule.onNodeWithText("TRANSCRIPT STYLE").assertDoesNotExist()
-        rule.onNodeWithText("Cohere Transcribe 2 Nano").assertExists()
-        rule.onNode(hasText("Compared with Parakeet Ultra", substring = true)).assertExists()
-        rule.onNode(hasText("Download") and hasClickAction()).performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(listOf(SettingsEvent.ChooseSpeech(SpeechModelUi.COHERE_NANO)), events) }
-    }
-
     @Test fun cohereNanoIsUnavailableWhereThePhoneCannotRunIt() {
         val events = mutableListOf<SettingsEvent>()
         val state = BoardFixtures.settings.copy(cohereNano = null)
         setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
         rule.onNode(hasText("Cohere Transcribe 2 Nano") and hasText("Unavailable")).assertIsNotEnabled()
-    }
-
-    @Test fun cohereRemoveConfirmsBeforeSendingTheEvent() {
-        val events = mutableListOf<SettingsEvent>()
-        val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Ready)
-        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
-        fun openConfirmation() {
-            rule.onNodeWithContentDescription("Options for Cohere Transcribe 2 Nano").performScrollTo().performClick()
-            rule.onNodeWithText("Remove…").performClick()
-            rule.onNodeWithText("Remove Cohere Transcribe 2 Nano?").assertExists()
-        }
-        openConfirmation()
-        rule.onNodeWithText("Cancel").performClick()
-        rule.runOnIdle { assertEquals(emptyList<SettingsEvent>(), events) }
-        openConfirmation()
-        rule.onNodeWithText("Remove").performClick()
-        rule.runOnIdle { assertEquals(listOf(SettingsEvent.RemoveCohereNano), events) }
-    }
-
-    @Test fun cohereDownloadCanBeCancelledFromItsRow() {
-        val events = mutableListOf<SettingsEvent>()
-        val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Downloading(42))
-        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onNodeWithText("Cancel").performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(listOf(SettingsEvent.CancelCohereNano), events) }
     }
 
     @Test fun anInstalledCohereNanoCanBeChosen() {
@@ -371,7 +317,7 @@ class SettingsBehaviourTest {
 
     @Test fun aModelRowReadsItsStatusWithItsName() {
         setThemed { SettingsScreen(BoardFixtures.settings, onEvent = {}, initialPage = SettingsPage.TRANSCRIPTION) }
-        rule.onNode(hasText("Whistle") and hasText("Built in")).assertExists()
+        rule.onNode(hasText("Cohere Transcribe 2 Nano") and hasText("Built in")).assertExists()
     }
 
     @Test fun theOptionsMenuRenamesAndForgets() {

@@ -374,7 +374,7 @@ internal object BoardFixtures {
     // Board 08: Settings (the board's About card reads "Zirmeto 0.1.0"; since the rename it reads "Zirmeto").
 
     val settings = SettingsUiState(
-        speechModel = SpeechModelUi.INCLUDED,
+        speechModel = SpeechModelUi.COHERE_NANO,
         includedAvailable = true,
         language = LanguageChoice.PHONE,
         models = persistentListOf(
@@ -387,7 +387,7 @@ internal object BoardFixtures {
         version = "0.1.0",
         backup = BackupSettingsUi(transfer = true, transferAvailable = true, quotaExceeded = false),
         // D-1341: the optional Cohere Transcribe 2 Nano row, not downloaded (297,453,684 bytes on the model host).
-        cohereNano = ModelStatusUi.NotDownloaded,
+        cohereNano = ModelStatusUi.Ready,
         cohereNanoBytes = 297_453_684L,
     )
 

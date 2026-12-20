@@ -90,7 +90,6 @@
                 <data android:mimeType="audio/x-flac" />
             </intent-filter>
         </activity>
-        <service android:name=".whistle.WhistleService" android:exported="false" android:isolatedProcess="true" android:process=":whistle" />
         <service android:name=".recording.RecordingService" android:exported="false"
             android:foregroundServiceType="microphone" />
         <!-- Holds the read grant of a file another app opened with Zirmeto or shared until its import ends. -->

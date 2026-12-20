@@ -24,21 +24,14 @@ add_library(zirmeto_capability SHARED whistle-capability.c)
 target_compile_options(zirmeto_capability PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
 target_link_options(zirmeto_capability PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
 
-# Private worker bootstrap: neural libraries are verified and dlopened only after live privacy/capability checks.
-add_library(zirmeto_whistle_jni SHARED whistle/worker.c)
-target_include_directories(zirmeto_whistle_jni PRIVATE "${WHISTLE_INCLUDES}")
-target_compile_options(zirmeto_whistle_jni PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -ffp-contract=off)
-target_link_libraries(zirmeto_whistle_jni PRIVATE dl m)
-target_link_options(zirmeto_whistle_jni PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
-
 # Frame-by-frame Silero VAD v6.3 via the bundled libonnxruntime.so for Cohere finalization (D-1352).
 add_library(zirmeto_silero_vad SHARED silero-vad-jni.c)
-target_include_directories(zirmeto_silero_vad PRIVATE "${WHISTLE_INCLUDES}")
+target_include_directories(zirmeto_silero_vad PRIVATE "${ORT_INCLUDES}")
 target_compile_options(zirmeto_silero_vad PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -ffp-contract=off)
 target_link_libraries(zirmeto_silero_vad PRIVATE dl m)
 target_link_options(zirmeto_silero_vad PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
 
-# Cohere Transcribe 2 Nano's runtime (D-1341): arm64-v8a only, and only when the pinned transcribe.cpp source is there.
+# Cohere Transcribe 2 Nano's runtime (D-1341): required on both ABIs.
 add_subdirectory(transcribe)
 
 # Batch-one text retrieval shares the ORT runtime already packaged with sherpa.
@@ -47,7 +40,7 @@ set(SPM_ENABLE_TCMALLOC OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SENTENCEPIECE_SOURCE}" sentencepiece EXCLUDE_FROM_ALL)
 target_link_libraries(sentencepiece-static INTERFACE log)
 add_library(zirmeto_embeddings SHARED embedding-ort.c embedding-tokenizer.cpp)
-target_include_directories(zirmeto_embeddings PRIVATE "${WHISTLE_INCLUDES}" "${SENTENCEPIECE_SOURCE}/src")
+target_include_directories(zirmeto_embeddings PRIVATE "${ORT_INCLUDES}" "${SENTENCEPIECE_SOURCE}/src")
 target_link_libraries(zirmeto_embeddings PRIVATE sentencepiece-static dl)
 target_compile_features(zirmeto_embeddings PRIVATE cxx_std_17)
 target_link_options(zirmeto_embeddings PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined" "-Wl,--exclude-libs,ALL")

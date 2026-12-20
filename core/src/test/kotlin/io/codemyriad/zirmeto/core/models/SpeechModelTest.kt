@@ -37,7 +37,9 @@ class SpeechModelTest {
         )
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.INCLUDED, true, cohereReady = true))
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.PARAKEET, true, cohereReady = true))
-        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.INCLUDED, false, cohereReady = true))
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.INCLUDED, false, cohereReady = true))
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.PARAKEET, false, cohereReady = true))
+        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.PARAKEET, false, true, true))
         // Removed or damaged: new meetings fall back to Whistle, or to Parakeet when it is installed.
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.COHERE_NANO, true))
         assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.COHERE_NANO, true, parakeetReady = true))

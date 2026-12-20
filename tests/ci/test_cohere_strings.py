@@ -44,7 +44,7 @@ class CohereStringsTest(unittest.TestCase):
         self.assertEqual('Clean', strings['ui_transcript_style_clean'])
         self.assertEqual('Verbatim', strings['ui_transcript_style_verbatim'])
         self.assertTrue(strings['ui_model_cohere_nano_short'].startswith('Compact, lower memory, tighter word timing.'))
-        self.assertTrue(strings['ui_model_cohere_nano_tradeoff'].startswith('Compared with Parakeet Ultra:'))
+        self.assertNotIn('ui_model_cohere_nano_removed_fallback', strings)
 
     def test_the_product_name_is_never_translated(self):
         for path, content in COHERE.generated(self.root):

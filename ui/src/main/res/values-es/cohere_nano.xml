@@ -7,7 +7,5 @@
     <string name="ui_transcript_style_help">La transcripción limpia intenta omitir muletillas como «eh», falsos comienzos y repeticiones. La literal intenta conservarlos. Ambas incluyen puntuación, mayúsculas y marcas de tiempo por palabra.</string>
     <string name="ui_transcript_style_upgrade">Limpia es ahora la opción predeterminada para las nuevas transcripciones. Elige Literal para mantener el estilo anterior. Las transcripciones guardadas no cambian.</string>
     <string name="ui_model_cohere_nano">Cohere Transcribe 2 Nano</string>
-    <string name="ui_model_cohere_nano_removed_fallback">Se quitó Cohere Transcribe 2 Nano. Las reuniones nuevas usan Whistle.</string>
     <string name="ui_model_cohere_nano_short">Compacto, menos memoria y mejor tiempo de palabra. 14 idiomas (añade árabe, griego, japonés, coreano, vietnamita y chino).</string>
-    <string name="ui_model_cohere_nano_tradeoff">Frente a Parakeet Ultra: descarga más pequeña, menos RAM, tiempo de palabra más preciso y 6 idiomas no europeos, pero 9 idiomas europeos en lugar de 25.</string>
 </resources>

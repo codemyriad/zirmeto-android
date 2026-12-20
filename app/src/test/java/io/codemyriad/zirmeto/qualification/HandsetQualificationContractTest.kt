@@ -479,33 +479,33 @@ class HandsetQualificationContractTest {
     @Test
     fun resolvePairedEnginesRejectsWhistleOnlyOnIneligibleHandset() {
         assertEquals(
-            HandsetQualificationAudit.PairedEnginePlan(runParakeet = true, runWhistle = false),
+            HandsetQualificationAudit.PairedEnginePlan(runParakeet = true, runCohere = false),
             HandsetQualificationAudit.resolvePairedEngines(
                 runParakeet = true,
-                runWhistle = true,
-                whistleEligible = false,
+                runCohere = true,
+                cohereEligible = false,
             ),
         )
         assertEquals(
-            HandsetQualificationAudit.PairedEnginePlan(runParakeet = false, runWhistle = true),
+            HandsetQualificationAudit.PairedEnginePlan(runParakeet = false, runCohere = true),
             HandsetQualificationAudit.resolvePairedEngines(
                 runParakeet = false,
-                runWhistle = true,
-                whistleEligible = true,
+                runCohere = true,
+                cohereEligible = true,
             ),
         )
         assertThrows(AssertionError::class.java) {
             HandsetQualificationAudit.resolvePairedEngines(
                 runParakeet = false,
-                runWhistle = true,
-                whistleEligible = false,
+                runCohere = true,
+                cohereEligible = false,
             )
         }
         assertThrows(AssertionError::class.java) {
             HandsetQualificationAudit.resolvePairedEngines(
                 runParakeet = false,
-                runWhistle = false,
-                whistleEligible = true,
+                runCohere = false,
+                cohereEligible = true,
             )
         }
     }

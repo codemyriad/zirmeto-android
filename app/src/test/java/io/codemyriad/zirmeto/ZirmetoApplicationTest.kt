@@ -1,22 +1,16 @@
 package io.codemyriad.zirmeto
 
-import android.app.Application
-import android.content.Context
 import android.system.Os
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowApplication
-import org.robolectric.shadows.ShadowProcess
-import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [ZirmetoApplicationTest.ShadowOs::class])
@@ -48,49 +42,6 @@ class ZirmetoApplicationTest {
                 assertEquals("1", Os.getenv("ORT_DISABLE_TELEMETRY"))
                 assertNull(Os.getenv("NEEDLE_TELEMETRY"))
                 assertNull(Os.getenv("DO_NOT_TRACK"))
-            }
-        }
-    }
-
-    @Test
-    fun whistleWorkerStartupSetsAllPrivacyFlagsWithoutStartingMainGraph() {
-        val app = ApplicationProvider.getApplicationContext<ZirmetoApplication>()
-        val originalProcess = Application.getProcessName()
-        withSavedEnv {
-            try {
-                val workerProcess = "${app.packageName}:whistle"
-                ShadowApplication.setProcessName(workerProcess)
-                ShadowProcess.setProcessName(workerProcess)
-                assertEquals(workerProcess, Application.getProcessName())
-
-                for (initial in listOf(null, "0")) {
-                    if (initial == null) {
-                        Os.unsetenv("ORT_DISABLE_TELEMETRY")
-                    } else {
-                        Os.setenv("ORT_DISABLE_TELEMETRY", initial, true)
-                    }
-                    Os.unsetenv("NEEDLE_TELEMETRY")
-                    Os.unsetenv("DO_NOT_TRACK")
-
-                    val workerApp = ZirmetoApplication()
-                    ReflectionHelpers.callInstanceMethod<Unit>(
-                        workerApp,
-                        "attach",
-                        ReflectionHelpers.ClassParameter.from(Context::class.java, app.baseContext),
-                    )
-                    workerApp.onCreate()
-
-                    assertEquals("1", Os.getenv("ORT_DISABLE_TELEMETRY"))
-                    assertEquals("0", Os.getenv("NEEDLE_TELEMETRY"))
-                    assertEquals("1", Os.getenv("DO_NOT_TRACK"))
-                    assertFalse(workerApp.hasStartedGraph())
-                    assertThrows(UninitializedPropertyAccessException::class.java) {
-                        workerApp.backupDirectory
-                    }
-                }
-            } finally {
-                ShadowApplication.setProcessName(originalProcess)
-                ShadowProcess.setProcessName(originalProcess)
             }
         }
     }

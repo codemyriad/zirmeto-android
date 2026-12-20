@@ -28,7 +28,6 @@ import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.job.RecordingInference
 import io.codemyriad.zirmeto.engine.job.RecordingVoiceMatcher
 import io.codemyriad.zirmeto.engine.job.StreamingDiarizer
-import io.codemyriad.zirmeto.engine.whistle.WhistleReplay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -232,29 +231,6 @@ internal class StreamingWavPrefixReader(
                 null
             } else {
                 WavHeader(reader.sampleRate, reader.channels, reader.dataOffset)
-            }
-        }
-
-        fun whistleReplay(file: File): WhistleReplay = WhistleReplay { samples, sink ->
-            if (samples > 0L) {
-                var remaining = samples
-                StreamingWavPrefixReader(file, included = true).use { reader ->
-                    while (remaining > 0L && !reader.corrupt) {
-                        val framesRead = reader.poll { block, count ->
-                            val take = minOf(remaining, count.toLong()).toInt()
-                            if (take > 0) {
-                                sink(block, take)
-                                remaining -= take
-                            }
-                        }
-                        if (framesRead == 0) break
-                    }
-                }
-                if (remaining != 0L) {
-                    throw RecognitionCheckpointMismatch(
-                        "Source ended before saved Whistle progress ($remaining samples missing)",
-                    )
-                }
             }
         }
     }

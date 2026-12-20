@@ -124,7 +124,6 @@
     <string name="ui_models_remove_title">Supprimer %1$s ?</string>
     <string name="ui_models_remove_body">Ses fichiers (%1$s) sont supprimés. Vous pourrez le télécharger à nouveau plus tard.</string>
     <string name="ui_models_remove_primary">Supprimer</string>
-    <string name="ui_models_parakeet_removed_fallback">Parakeet Ultra a été supprimé. Les nouvelles réunions utilisent Whistle.</string>
     <string name="ui_subtitle_imported">Importée</string>
     <string name="ui_subtitle_imported_other_device">Importée · Transcrite sur un autre appareil</string>
 </resources>

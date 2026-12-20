@@ -10,10 +10,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -24,7 +20,6 @@ import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.Banner
-import io.codemyriad.zirmeto.ui.components.ConfirmDialog
 import io.codemyriad.zirmeto.ui.components.HelperText
 import io.codemyriad.zirmeto.ui.components.Radio
 import io.codemyriad.zirmeto.ui.components.SecondaryButton
@@ -40,15 +35,9 @@ internal fun TranscriptionSettings(state: SettingsUiState, onEvent: (SettingsEve
     SectionHeader(stringResource(R.string.ui_transcription_for_new), first = true)
     ParakeetNotices(state, onEvent)
     SettingsGroup(Modifier.selectableGroup()) {
-        SpeechChoiceRow(state, SpeechModelUi.INCLUDED, onEvent)
-        SpeechChoiceRow(state, SpeechModelUi.PARAKEET, onEvent)
         SpeechChoiceRow(state, SpeechModelUi.COHERE_NANO, onEvent)
+        SpeechChoiceRow(state, SpeechModelUi.PARAKEET, onEvent)
     }
-    // D117: after Remove of the speech model in use, where Whistle is supported.
-    if (state.speechRemovedFallback) HelperText(stringResource(R.string.ui_models_parakeet_removed_fallback))
-    if (state.cohereRemovedFallback) HelperText(stringResource(R.string.ui_model_cohere_nano_removed_fallback))
-    // D-1341: the tradeoffs of the optional Cohere Transcribe 2 Nano against Parakeet Ultra (shared draft copy).
-    if (state.cohereNano != null) HelperText(stringResource(R.string.ui_model_cohere_nano_tradeoff))
     HelperText(stringResource(R.string.ui_models_keep_transcript))
     if (state.speechModel == SpeechModelUi.COHERE_NANO) TranscriptStyleSettings(state.verbatim, onEvent)
     SectionHeader(stringResource(R.string.ui_transcription_after_recording), topPadding = 30.dp)
@@ -113,11 +102,6 @@ private val SpeechModelUi.description: Int
         SpeechModelUi.COHERE_NANO -> R.string.ui_model_cohere_nano_short
     }
 
-/**
- * A downloaded model's install status and size: Parakeet's from its model part, Cohere Transcribe 2 Nano's from its own
- * download (D-1341). Null for Whistle, which is in the app, for Parakeet before its part is read, and for Cohere on
- * a phone that cannot run it.
- */
 private fun SettingsUiState.downloaded(model: SpeechModelUi): Pair<ModelStatusUi, Long>? = when (model) {
     SpeechModelUi.INCLUDED -> null
     SpeechModelUi.PARAKEET -> models.firstOrNull { it.part == ModelPartUi.SPEECH }?.let { it.status to it.bytes }
@@ -127,12 +111,11 @@ private fun SettingsUiState.downloaded(model: SpeechModelUi): Pair<ModelStatusUi
 @Composable
 @Suppress("CyclomaticComplexMethod") // The model choices share availability and install states.
 private fun SpeechChoiceRow(state: SettingsUiState, model: SpeechModelUi, onEvent: (SettingsEvent) -> Unit) {
-    val included = model == SpeechModelUi.INCLUDED
+    val included = model == SpeechModelUi.COHERE_NANO
     val download = state.downloaded(model)
     val status = download?.first
-    // Whistle runs only where it is available; Cohere only where its runtime is (a null row status).
-    val available = if (included) state.includedAvailable else model == SpeechModelUi.PARAKEET || status != null
-    val enabled = !state.speechChecking && available && (included || status?.isInstalling != true)
+    val available = !included || status == ModelStatusUi.Ready
+    val enabled = !state.speechChecking && available && status?.isInstalling != true
     val selected = state.speechModel == model && !state.speechChecking
     val choose = { onEvent(SettingsEvent.ChooseSpeech(model)) }
     val removable = !state.speechChecking && !state.modelsInUse && status?.canRemove == true
@@ -140,29 +123,6 @@ private fun SpeechChoiceRow(state: SettingsUiState, model: SpeechModelUi, onEven
         SpeechChoiceContent(state, model, download, available, selected, enabled, choose, Modifier.weight(1f))
         val actionModifier = Modifier.padding(top = 4.dp, end = 4.dp)
         if (removable && model == SpeechModelUi.PARAKEET) ModelOptions(ModelPartUi.SPEECH, onEvent, actionModifier)
-        if (removable && model == SpeechModelUi.COHERE_NANO) {
-            CohereRemoval(state.cohereNanoBytes, onEvent, actionModifier)
-        }
-        if (model == SpeechModelUi.COHERE_NANO && status is ModelStatusUi.Downloading) {
-            SecondaryButton(stringResource(R.string.ui_action_cancel), { onEvent(SettingsEvent.CancelCohereNano) })
-        }
-    }
-}
-
-@Composable
-private fun CohereRemoval(bytes: Long, onEvent: (SettingsEvent) -> Unit, modifier: Modifier) {
-    val name = stringResource(SpeechModelUi.COHERE_NANO.label)
-    var confirming by rememberSaveable { mutableStateOf(false) }
-    ModelOptions(name, { confirming = true }, modifier)
-    if (confirming) {
-        ConfirmDialog(
-            spec = removeModelSpec(name, bytes),
-            onConfirm = {
-                confirming = false
-                onEvent(SettingsEvent.RemoveCohereNano)
-            },
-            onDismiss = { confirming = false },
-        )
     }
 }
 
@@ -178,7 +138,7 @@ private fun SpeechChoiceContent(
     choose: () -> Unit,
     modifier: Modifier,
 ) {
-    val included = model == SpeechModelUi.INCLUDED
+    val included = model == SpeechModelUi.COHERE_NANO
     val status = download?.first
     val ready = if (included) available else status == ModelStatusUi.Ready
     Row(
@@ -200,15 +160,16 @@ private fun SpeechChoiceContent(
             val label = when {
                 state.speechChecking -> stringResource(R.string.ui_settings_model_checking)
                 included && ready -> stringResource(R.string.ui_model_built_in)
+                included && status != null -> modelStatusLabel(status)
                 !available -> stringResource(R.string.ui_settings_unavailable)
                 else -> modelStatusLabel(status ?: ModelStatusUi.Checking)
             }
-            if (status?.canOpenDownload == true) {
+            if (!included && status?.canOpenDownload == true) {
                 SecondaryButton(stringResource(R.string.ui_model_download), choose, enabled = enabled)
             } else {
                 Text(label, style = ZirmetoTheme.type.caption, color = ZirmetoTheme.colors.text2)
             }
-            if (download != null) {
+            if (!included && download != null) {
                 Text(
                     Sizes.megabytes(download.second),
                     style = ZirmetoTheme.type.caption,

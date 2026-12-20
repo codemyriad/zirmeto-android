@@ -1,40 +1,35 @@
-"""Permit only the pinned ABI-specific Included weight container; reject other weights and keys."""
+"""The only speech weights allowed in a distribution APK."""
 
 import hashlib
-import json
-from pathlib import Path
 
-WEIGHTS = 'lib/arm64-v8a/libzirmeto_whistle_weights.so'
+PINS = {
+    'assets/speech/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst': (
+        297453684, '6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7',
+    ),
+    'assets/speech/silero_vad.onnx.zst': (
+        1914337, '6f3f95fb26aa9f1b4418ff4f49463d6e6cf1ee0bd7a9f276ffe6d7b032435e78',
+    ),
+}
 
 
-def whistle_model_pins():
-    root = Path(__file__).resolve().parent.parent
-    worker = json.loads((root / 'whistle/worker-pins.json').read_text())
-    return {WEIGHTS: worker['payload']}
-
-
-def check_apk_models(apk, pins):
+def check_apk_models(apk, pins=PINS):
     seen = set()
-    arm64 = any(name.startswith('lib/arm64-v8a/') for name in apk.namelist())
     for entry in apk.infolist():
         name = entry.filename
-        if name.endswith(('.onnx', '.cact', '.tflite', '.keystore')):
-            raise ValueError(f'APK contains unexpected model/signing entry: {name}')
-        if (name.endswith(('/libzirmeto_needle.so', '/libzirmeto_whistle_ort.so'))
-                and not name.startswith('lib/arm64-v8a/')):
-            raise ValueError(f'Private Whistle runtime outside arm64: {name}')
-        if name.endswith('/libzirmeto_whistle_weights.so'):
-            if name not in pins or name in seen:
-                raise ValueError(f'Unexpected or duplicate ABI weights: {name}')
-            pin = pins[name]
-            if entry.file_size != pin['size'] or entry.compress_type != 0:
-                raise ValueError(f'Included weights must have pinned size and be stored uncompressed: {name}')
+        if name in pins:
+            size, sha = pins[name]
+            if name in seen or entry.file_size != size or entry.compress_type != 0:
+                raise ValueError(f'Duplicate, compressed or wrong size: {name}')
             digest = hashlib.sha256()
             with apk.open(entry) as source:
                 while block := source.read(65536):
                     digest.update(block)
-            if digest.hexdigest() != pin['sha256']:
+            if digest.hexdigest() != sha:
                 raise ValueError(f'Included model integrity mismatch: {name}')
             seen.add(name)
-    if seen != (set(pins) if arm64 else set()):
-        raise ValueError('APK is missing its ABI-specific pinned Included Whistle weights')
+        elif name.endswith(('.onnx', '.cact', '.gguf', '.zst', '.tflite', '.keystore')) or (
+            name.startswith('lib/') and ('whistle' in name or 'needle' in name)
+        ):
+            raise ValueError(f'Unexpected model, worker or signing entry: {name}')
+    if seen != set(pins):
+        raise ValueError('Missing bundled speech assets')

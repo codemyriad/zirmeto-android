@@ -93,7 +93,6 @@ def load_ndk_pin(pins_path: Path = PINS_FILE) -> dict[str, Any]:
 def read_ndk_version(
     catalog: Path = ROOT / 'gradle/libs.versions.toml',
     *,
-    whistle_script: Path | None = ROOT / 'scripts/build-whistle-runtime.py',
     ndk_pin: Mapping[str, Any] | None = None,
 ) -> str:
     text = catalog.read_text(encoding='utf-8')
@@ -101,13 +100,6 @@ def read_ndk_version(
     if len(matches) != 1 or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', matches[0]):
         raise ValueError(f'Expected a single numeric ndk version in {catalog}')
     version = matches[0]
-    if whistle_script is not None and whistle_script.is_file():
-        whistle_text = whistle_script.read_text(encoding='utf-8')
-        whistle_match = re.search(r"^NDK_VERSION\s*=\s*'([^']+)'\s*$", whistle_text, re.MULTILINE)
-        if whistle_match and whistle_match.group(1) != version:
-            raise ValueError(
-                f'NDK pin mismatch between {catalog} ({version}) and {whistle_script} ({whistle_match.group(1)})'
-            )
     committed_pin = load_ndk_pin() if ndk_pin is None else ndk_pin
     pin_version = committed_pin.get('version')
     if pin_version != version:
@@ -352,12 +344,11 @@ def export_verified_ndk_env(ndk_dir: Path, environ: Mapping[str, str] = os.envir
 def ndk_info(
     *,
     catalog: Path = ROOT / 'gradle/libs.versions.toml',
-    whistle_script: Path | None = ROOT / 'scripts/build-whistle-runtime.py',
     ndk_pin: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] = os.environ,
 ) -> dict[str, object]:
     committed = load_ndk_pin() if ndk_pin is None else ndk_pin
-    version = read_ndk_version(catalog, whistle_script=whistle_script, ndk_pin=committed)
+    version = read_ndk_version(catalog, ndk_pin=committed)
     sdk_root = resolve_sdk_root(environ)
     ndk_dir = sdk_root / 'ndk' / version
     runner_os = environ.get('RUNNER_OS')
@@ -388,11 +379,10 @@ def ndk_info(
 def write_key_outputs(
     *,
     catalog: Path = ROOT / 'gradle/libs.versions.toml',
-    whistle_script: Path | None = ROOT / 'scripts/build-whistle-runtime.py',
     ndk_pin: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] = os.environ,
 ) -> dict[str, object]:
-    info = ndk_info(catalog=catalog, whistle_script=whistle_script, ndk_pin=ndk_pin, environ=environ)
+    info = ndk_info(catalog=catalog, ndk_pin=ndk_pin, environ=environ)
     lines = [
         f"key={info['cache_key']}",
         f"path={info['ndk_dir']}",
@@ -413,14 +403,13 @@ def write_key_outputs(
 def install_ndk(
     *,
     catalog: Path = ROOT / 'gradle/libs.versions.toml',
-    whistle_script: Path | None = ROOT / 'scripts/build-whistle-runtime.py',
     ndk_pin: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] = os.environ,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     wait: Callable[[float], None] = time.sleep,
 ) -> str:
     committed = load_ndk_pin() if ndk_pin is None else ndk_pin
-    version = read_ndk_version(catalog, whistle_script=whistle_script, ndk_pin=committed)
+    version = read_ndk_version(catalog, ndk_pin=committed)
     sdk_root = resolve_sdk_root(environ)
     ndk_dir = sdk_root / 'ndk' / version
     runner_os = environ.get('RUNNER_OS')

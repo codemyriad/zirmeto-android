@@ -8,7 +8,7 @@ private const val COHERE_ALIGNMENT = "align=mixed-script-1"
 
 /**
  * Saved user choice and immutable job identity. Unknown job identities must never select another engine.
- * [COHERE_NANO] is a separate, optional download and the default once it is ready.
+ * [COHERE_NANO] is bundled and the default once it is ready.
  */
 enum class SpeechModel(val setting: String, val identity: String) {
     INCLUDED(
@@ -30,7 +30,7 @@ enum class SpeechModel(val setting: String, val identity: String) {
 
     companion object {
         /**
-         * Choose the model for new meetings. An explicit Whistle or Parakeet choice takes precedence over
+         * Choose the model for new meetings. An explicit available Parakeet choice takes precedence over
          * automatic Cohere selection. Keep the existing fallback if the chosen engine is unavailable.
          */
         fun chosen(
@@ -39,7 +39,7 @@ enum class SpeechModel(val setting: String, val identity: String) {
             parakeetReady: Boolean = false,
             cohereReady: Boolean = false,
         ): SpeechModel = when {
-            cohereReady && (saved == null || saved == COHERE_NANO) -> COHERE_NANO
+            cohereReady && (!includedAvailable && !(saved == PARAKEET && parakeetReady) || saved == null || saved == COHERE_NANO) -> COHERE_NANO
             !includedAvailable -> PARAKEET
             saved == INCLUDED -> INCLUDED
             parakeetReady -> PARAKEET
