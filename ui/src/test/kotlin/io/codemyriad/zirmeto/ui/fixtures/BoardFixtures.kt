@@ -328,6 +328,16 @@ internal object BoardFixtures {
 
     // Board 05: Model download (from a note, nothing installed).
 
+    val nanoSetup = ModelDownloadUiState(
+        parts = persistentListOf(
+            ModelPartSizeUi(ModelPartUi.COHERE, 297_453_684L + 1_914_337L),
+            ModelPartSizeUi(ModelPartUi.SPEAKERS, 64_915_668L),
+            ModelPartSizeUi(ModelPartUi.VOICES, 27_138_478L),
+        ),
+        requiredFreeBytes = 334_728_224L + 2_204_103L + 103_967_426L + 29_596_978L + 297_453_684L + 33_554_432L,
+        withNote = true,
+    )
+
     val modelDownload = ModelDownloadUiState(
         parts = persistentListOf(
             ModelPartSizeUi(ModelPartUi.SPEECH, ModelBytes.SPEECH),
@@ -388,7 +398,7 @@ internal object BoardFixtures {
         backup = BackupSettingsUi(transfer = true, transferAvailable = true, quotaExceeded = false),
         // D-1341: the optional Cohere Transcribe 2 Nano row, not downloaded (297,453,684 bytes on the model host).
         cohereNano = ModelStatusUi.Ready,
-        cohereNanoBytes = 297_453_684L,
+        cohereNanoBytes = 334_728_224L,
     )
 
     // Board 09: Trash, with the fixture-only "moved to trash" snackbar (ui.md section 11, item 11).

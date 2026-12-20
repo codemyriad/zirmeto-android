@@ -256,7 +256,7 @@ class ModelRepository(
     /** Cohere Transcribe 2 Nano was explicitly consented, or an existing verified install is already on disk. */
     suspend fun cohereConsented(): Boolean =
         settings.cohereConsentAt.first() != null || withContext(dispatchers.io) {
-            ModelCatalog.COHERE_NANO.ready(paths.modelRoot)
+            readyBlocking(ModelPart.COHERE)
         }
 
     /** "Download and transcribe" or "Download" was pressed for Parakeet, or Parakeet is already installed. */
@@ -279,7 +279,7 @@ class ModelRepository(
     @WorkerThread
     fun readyBlocking(part: ModelPart): Boolean {
         Threads.assertOffMain("ModelRepository.readyBlocking")
-        return part.primary.ready(paths.modelRoot)
+        return part.ready { it.ready(paths.modelRoot) }
     }
 
     /**
@@ -409,7 +409,7 @@ class ModelRepository(
         }
         lock.withLock {
             inFlight.remove(part)
-            ready = ready + (part to part.primary.ready(paths.modelRoot))
+            ready = ready + (part to part.ready { it.ready(paths.modelRoot) })
             publish()
         }
         progress(ModelStatus.Ready)
@@ -510,13 +510,13 @@ class ModelRepository(
         installModelBlocking(model, progress)
         true
     } catch (error: UserFacingException) {
-        if (model == part.primary || error.failure == Failure.CANCELLED) throw error
+        if (part == ModelPart.COHERE || model == part.primary || error.failure == Failure.CANCELLED) throw error
         Log.w(TAG, "Skipped ${model.directory}/${model.markerFile}: ${error.failure}", error)
         false
     }
 
     private fun readiness(): Map<ModelPart, Boolean> =
-        ModelPart.entries.associateWith { it.primary.ready(paths.modelRoot) }
+        ModelPart.entries.associateWith { it.ready { model -> model.ready(paths.modelRoot) } }
 
     /** The [state] from the fields; the caller holds [lock]. A part whose readiness is unknown is left out. */
     private fun publish(): Map<ModelPart, ModelStatus> {

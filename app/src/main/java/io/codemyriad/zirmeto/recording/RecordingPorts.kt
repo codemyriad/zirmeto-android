@@ -13,7 +13,6 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import io.codemyriad.zirmeto.core.library.JobKind
-import io.codemyriad.zirmeto.data.models.ModelRepository
 import io.codemyriad.zirmeto.data.notes.NoteRepository
 import io.codemyriad.zirmeto.data.settings.SettingsRepository
 import io.codemyriad.zirmeto.engine.capture.CaptureFactory
@@ -244,12 +243,11 @@ interface RecordingConsent {
 }
 
 class SettingsConsent(
-    private val models: ModelRepository,
     private val settings: SettingsRepository,
-    private val included: suspend () -> Boolean = { false },
+    private val speechReadyOrApproved: suspend () -> Boolean,
 ) :
     RecordingConsent {
-    override suspend fun consented(): Boolean = included() || models.speechConsented()
+    override suspend fun consented(): Boolean = speechReadyOrApproved()
 
     override suspend fun declined(): Boolean = settings.declinedAt.first() != null
 }

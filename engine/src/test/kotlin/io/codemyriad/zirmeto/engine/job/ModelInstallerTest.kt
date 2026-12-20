@@ -65,6 +65,21 @@ class ModelInstallerTest {
         assertEquals(listOf(ModelCatalog.PARAKEET), store.attempts)
     }
 
+    @Test fun cohereRequiresVadAndRetriesOnlyMissingFiles() = runBlocking {
+        val store = FakeStore()
+        val setup = setOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES)
+        store.failures[ModelCatalog.VAD] = UserFacingException(Failure.VERIFY)
+        val first = ModelInstaller(store).install(setup) {}
+        assertTrue(first is InstallOutcome.Failed && first.part == ModelPart.COHERE)
+        store.failures.clear()
+        store.attempts.clear()
+        assertEquals(InstallOutcome.Installed(), ModelInstaller(store).install(setup) {})
+        assertEquals(listOf(ModelCatalog.VAD, ModelCatalog.DIARIZATION, ModelCatalog.VOICEPRINT), store.attempts)
+        store.attempts.clear()
+        assertEquals(InstallOutcome.Installed(), ModelInstaller(store).install(setup) {})
+        assertTrue(store.attempts.isEmpty())
+    }
+
     @Test fun installsEveryPartInOrder() = runBlocking {
         val store = FakeStore()
         assertEquals(InstallOutcome.Installed(), ModelInstaller(store).install(all) {})

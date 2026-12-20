@@ -350,7 +350,15 @@ class AppGraph(context: Context, val config: Config) {
     suspend fun downloadPlan(model: SpeechModel? = null): ModelPlan {
         val activeSpeech = (model ?: speech.selected()).speechPart
         val plan = models.plan()
-        return ModelPlan(plan.missing.filterNot { it.part.isSpeech && it.part != activeSpeech })
+        val choices = settings.speakerChoices.first()
+        val missing = plan.missing.filter {
+            when (it.part) {
+                ModelPart.SPEECH, ModelPart.COHERE -> it.part == activeSpeech
+                ModelPart.SPEAKERS -> choices.tellApart
+                ModelPart.VOICES -> choices.tellApart && choices.recognise
+            }
+        }
+        return ModelPlan(missing)
     }
 
     /** Whether the UI may change the draft names of a note; the job closes it at step 6. */
@@ -830,7 +838,7 @@ class AppGraph(context: Context, val config: Config) {
             capture = hooks.capture ?: FactoryCaptureSource(app),
             platform = hooks.platform ?: AndroidRecordingPlatform(app),
             handoff = handoff,
-            consent = hooks.consent ?: SettingsConsent(models, settings) { !speech.selected().needsParakeet },
+            consent = hooks.consent ?: SettingsConsent(settings) { speech.consented(models) },
             defaultTitle = ::defaultTitle,
             clock = config.clock,
             timing = hooks.timing,

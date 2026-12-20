@@ -37,9 +37,6 @@ class CohereFinalParityDeviceTest {
     fun nativeLibrariesAndFixturesArePackaged() {
         assertTrue("libzirmeto_silero_vad.so must load on every supported ABI", SileroFrameVad.isAvailable())
         assertTrue("libzirmeto_transcribe.so must load on every supported ABI", TranscribeNative.available)
-        val root = bundledRoot()
-        assertTrue(ModelCatalog.COHERE_NANO.ready(root))
-        assertTrue(ModelCatalog.VAD.ready(root))
 
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val wavBytes = assets.open(WAV_ASSET).use { it.readBytes() }
@@ -53,7 +50,8 @@ class CohereFinalParityDeviceTest {
 
     @Test
     fun nativeItalianFixtureMatchesPinnedGnomeOutput() {
-        val modelRoot = bundledRoot()
+        val modelRoot = modelDirectory()
+        org.junit.Assume.assumeTrue(ModelCatalog.COHERE_NANO.ready(modelRoot) && ModelCatalog.VAD.ready(modelRoot))
 
         val testContext = InstrumentationRegistry.getInstrumentation().context
         val pcm = readWavAsset(testContext, WAV_ASSET)
@@ -86,7 +84,7 @@ class CohereFinalParityDeviceTest {
         assertEquals(parseExpectedWords(expectedItems).map { it.first() }, transcript.words.map { it.text })
     }
 
-    private fun bundledRoot() = runBlocking {
+    private fun modelDirectory() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val graph = (context.applicationContext as ZirmetoApplication).graph
         graph.ready.await()

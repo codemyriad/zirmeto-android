@@ -11,8 +11,8 @@ Grave e compartilhe
 • Exporte texto, legendas SRT ou WebVTT ou um arquivo Opus com o áudio e a transcrição.
 
 Transcreva sem internet
-Em aparelhos compatíveis, você pode começar a transcrever sem baixar um modelo. Um modelo opcional reconhece 25 idiomas europeus. Depois de baixá-lo, você pode usá-lo sem internet.
-Para distinguir quem está falando e sugerir nomes, baixe os dois modelos de identificação de voz. Com o Parakeet Ultra, o download dos três modelos soma cerca de 530 MB.
+Você pode gravar e salvar antes da configuração. Um único download permite transcrever sem internet com o Cohere Transcribe 2 Nano, distinguir quem fala e sugerir nomes para as vozes salvas.
+Confira o tamanho restante antes de decidir. Para transcrever em 25 idiomas europeus, você pode baixar o Parakeet Ultra separadamente.
 
 Suas gravações e sua privacidade
 O Zirmeto transcreve no celular, sem conta, anúncios ou análise de uso. O Android pode incluir gravações, transcrições e vozes salvas em backups criptografados e transferir esses dados para outro celular. Você pode alterar essas opções nas configurações.

@@ -94,6 +94,8 @@ if os.environ.get('IS_TAG') == 'true':
     bundle = Path('app/build/outputs/bundle/release/app-release.aab')
     if not bundle.is_file():
         raise SystemExit(f'Tag build has no bundle at {bundle}')
+    with zipfile.ZipFile(bundle) as archive:
+        check_apk_models(archive)
     # keytool prints the certificate of the signed bundle; the digest is in upper case with colons.
     printed = subprocess.check_output(['keytool', '-printcert', '-jarfile', str(bundle)], text=True)
     digests = {line.split(':', 1)[1].strip().replace(':', '').lower()

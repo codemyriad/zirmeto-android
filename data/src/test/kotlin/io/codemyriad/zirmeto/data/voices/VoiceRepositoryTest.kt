@@ -8,8 +8,10 @@ import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.NoteVoiceCodec
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
+import io.codemyriad.zirmeto.core.speakers.Thresholds
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceCodec
+import io.codemyriad.zirmeto.core.speakers.VoiceMatcher
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
 import io.codemyriad.zirmeto.data.checkpoint.CheckpointRepository
 import io.codemyriad.zirmeto.data.checkpoint.noteId
@@ -102,6 +104,22 @@ class VoiceRepositoryTest {
         h.db.voiceLinks().links(id).associate { "${it.variantId}/${it.speakerId}" to it.voiceId }
 
     private suspend fun people() = voices.people().first()
+
+    @Test fun recognitionAfterRestartHonoursCorrectionsUnknownSpeakersAndForget() = runTest {
+        writePeople(luca)
+        val speakers = mapOf("known" to unit(1), "unknown" to unit(97))
+        suspend fun match(excluded: Map<String, Set<String>> = emptyMap()): Map<String, Match> {
+            val restarted = newRepository()
+            val saved = offMain { restarted.peopleBlocking() }
+            return VoiceMatcher.match(speakers, saved, model, Thresholds(0.8f, 0.6f, 0.1f), excluded)
+        }
+        val matches = match()
+        assertEquals(setOf("known"), matches.keys)
+        assertEquals(luca.id, matches.getValue("known").voiceId)
+        assertTrue(match(mapOf("known" to setOf(luca.id))).isEmpty())
+        assertEquals(VoiceEdit.Done, voices.forget(luca.id))
+        assertTrue(match().isEmpty())
+    }
 
     @Test fun forgetScrubsSealedAndPendingFilesLinksAndDrafts() = runTest {
         writePeople(luca, anna)

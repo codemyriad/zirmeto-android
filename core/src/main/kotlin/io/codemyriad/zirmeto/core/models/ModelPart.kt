@@ -2,8 +2,8 @@ package io.codemyriad.zirmeto.core.models
 
 /**
  * The downloadable model roles, as the Model download screen lists them. A part is ready when its
- * [primary] model is ready; [extras] are best-effort models fetched with it (Silero VAD with speech recognition)
- * whose absence never makes the part missing. Names may be stored (settings, job rows): never rename them.
+ * required files are ready. Both speech engines share Silero VAD. Only Parakeet can work without it.
+ * Names may be stored (settings, job rows): never rename them.
  */
 enum class ModelPart(val primary: ModelDescriptor, val extras: List<ModelDescriptor> = emptyList()) {
     /** Optional downloaded Parakeet Ultra, plus the speech detector. */
@@ -21,6 +21,10 @@ enum class ModelPart(val primary: ModelDescriptor, val extras: List<ModelDescrip
 
     /** Whether this part installs a speech recognition engine (required to transcribe). */
     val isSpeech: Boolean get() = this == COHERE || this == SPEECH
+
+    /** Cohere requires the detector for segmentation. Parakeet can run without it. */
+    fun ready(installed: (ModelDescriptor) -> Boolean): Boolean =
+        installed(primary) && (this != COHERE || installed(ModelCatalog.VAD))
 
     /** Every model of this part, the primary first. */
     val models: List<ModelDescriptor> get() = listOf(primary) + extras

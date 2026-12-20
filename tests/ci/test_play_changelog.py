@@ -64,13 +64,16 @@ class PlayChangelogTests(unittest.TestCase):
                 for name, text in {
                     'scripts/release-signing-cert.sha256': digest,
                     'app/build/outputs/mapping/release/mapping.txt': 'Mapping',
-                    'app/build/outputs/bundle/release/app-release.aab': 'Synthetic bundle',
                     'THIRD_PARTY_NOTICES.md': 'Notices',
                     'metadata/en-US/changelogs/19.txt': EMOJI * count,
                 }.items():
                     file = root / name
                     file.parent.mkdir(parents=True, exist_ok=True)
                     file.write_text(text)
+                bundle = root / 'app/build/outputs/bundle/release/app-release.aab'
+                bundle.parent.mkdir(parents=True)
+                with zipfile.ZipFile(bundle, 'w') as package:
+                    package.writestr('base/manifest/AndroidManifest.xml', '<manifest />')
                 previous = Path.cwd()
                 try:
                     os.chdir(root)

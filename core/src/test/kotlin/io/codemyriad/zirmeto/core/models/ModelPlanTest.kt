@@ -104,8 +104,10 @@ class ModelPlanTest {
         assertEquals(expected, plan.requiredFreeBytes)
     }
 
-    @Test fun aMissingDetectorAloneDoesNotMakeSpeechMissing() {
-        val plan = ModelPlan.of { it != ModelCatalog.VAD }
+    @Test fun onlyCohereRequiresTheDetectorForReadiness() {
+        val repair = ModelPlan.forSpeech(SpeechModel.COHERE_NANO) { it != ModelCatalog.VAD }
+        assertEquals(listOf(ModelCatalog.VAD), repair.missing.single().models)
+        val plan = ModelPlan.forSpeech(SpeechModel.PARAKEET) { it != ModelCatalog.VAD }
         assertTrue(plan.isEmpty)
         assertEquals(0L, plan.requiredFreeBytes)
         assertEquals(0L, plan.totalMebibytes)
@@ -128,6 +130,7 @@ class ModelPlanTest {
     @Test fun thePlanForADirectoryReadsTheInstalledModels() {
         assertEquals(ModelPart.entries, ModelPlan.of(folder.root).parts)
         install(ModelCatalog.COHERE_NANO)
+        install(ModelCatalog.VAD)
         install(ModelCatalog.PARAKEET)
         install(ModelCatalog.DIARIZATION)
         assertEquals(listOf(ModelPart.VOICES), ModelPlan.of(folder.root).parts)

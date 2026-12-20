@@ -307,6 +307,39 @@ class SettingsBehaviourTest {
         rule.onNode(hasText("Cohere Transcribe 2 Nano") and hasText("Unavailable")).assertIsNotEnabled()
     }
 
+    @Test fun cohereRemoveConfirmsBeforeSendingTheEvent() {
+        val events = mutableListOf<SettingsEvent>()
+        val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Ready)
+        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
+        fun openConfirmation() {
+            rule.onNodeWithContentDescription("Options for Cohere Transcribe 2 Nano").performScrollTo().performClick()
+            rule.onNodeWithText("Remove…").performClick()
+            rule.onNodeWithText("Remove Cohere Transcribe 2 Nano?").assertExists()
+        }
+        openConfirmation()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { assertEquals(emptyList<SettingsEvent>(), events) }
+        openConfirmation()
+        rule.onNodeWithText("Remove").performClick()
+        rule.runOnIdle { assertEquals(listOf(SettingsEvent.RemoveCohereNano), events) }
+    }
+
+    @Test fun cohereDownloadCanBeCancelledFromItsRow() {
+        val events = mutableListOf<SettingsEvent>()
+        val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Downloading(42))
+        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
+        rule.onNodeWithText("Cancel").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(SettingsEvent.CancelCohereNano), events) }
+    }
+
+    @Test fun failedCohereDownloadOffersRetry() {
+        val events = mutableListOf<SettingsEvent>()
+        val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Failed)
+        setThemed { SettingsScreen(state, onEvent = { events += it }, initialPage = SettingsPage.TRANSCRIPTION) }
+        rule.onNodeWithText("Cohere Transcribe 2 Nano").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(SettingsEvent.ChooseSpeech(SpeechModelUi.COHERE_NANO)), events) }
+    }
+
     @Test fun anInstalledCohereNanoCanBeChosen() {
         val events = mutableListOf<SettingsEvent>()
         val state = BoardFixtures.settings.copy(cohereNano = ModelStatusUi.Ready)

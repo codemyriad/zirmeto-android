@@ -125,7 +125,11 @@ class SettingsViewModel(private val ports: SettingsPorts) : ViewModel() {
             }.toImmutableList(),
             speechModel = speechUi(speech.selected),
             cohereNano = resolvedCohere,
-            cohereNanoBytes = ModelCatalog.cohereNanoBytes,
+            cohereNanoBytes = if (resolvedCohere == ModelStatusUi.Ready) {
+                ModelCatalog.COHERE_NANO.artifactBytes
+            } else {
+                ModelCatalog.cohereNanoBytes
+            },
             includedAvailable = speech.includedAvailable,
             speechChecking = false,
             voices = voices,

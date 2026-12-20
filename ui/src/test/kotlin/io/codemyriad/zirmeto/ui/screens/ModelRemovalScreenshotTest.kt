@@ -48,6 +48,22 @@ class ModelRemovalScreenshotTest : BoardTest() {
         capture(if (dark) "dark" else "light", "d127-style")
     }
 
+    @Test fun cohereConfirmLight() = cohereConfirm(dark = false)
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun cohereConfirmDark() = cohereConfirm(dark = true)
+
+    private fun cohereConfirm(dark: Boolean) {
+        val ready = state.copy(cohereNano = ModelStatusUi.Ready)
+        show(dark) { SettingsScreen(ready, {}, initialPage = SettingsPage.TRANSCRIPTION) }
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithContentDescription("Options for Cohere Transcribe 2 Nano").performScrollTo().performClick()
+        rule.onNodeWithText("Remove…").performClick()
+        settle()
+        capture(if (dark) "dark" else "light", "d117-cohere-remove-confirm", window = true)
+    }
+
     private fun menu(dark: Boolean) {
         show(dark) { SettingsScreen(state, {}, initialPage = SettingsPage.TRANSCRIPTION) }
         rule.onNodeWithContentDescription("Options for Parakeet Ultra").performClick()

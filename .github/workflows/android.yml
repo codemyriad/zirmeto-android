@@ -323,6 +323,7 @@ jobs:
           # AGP's R8 resource shrinker cannot build multi-APK outputs and an AAB in one configuration.
           if [ "$BUILD_BUNDLE" = true ]; then
             ./gradlew --no-daemon -Pandroid.builder.sdkDownload=false -PzirmetoBundle=true :app:bundleRelease
+            python3 scripts/apk_models.py app/build/outputs/bundle/release/app-release.aab
           fi
       - name: Snapshot build memory counters after Gradle
         if: always()

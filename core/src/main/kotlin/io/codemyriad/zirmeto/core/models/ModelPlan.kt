@@ -6,7 +6,7 @@ import java.io.File
  * What a model download still has to install, with the sizes the Model download screen shows and the free space it
  * checks before the first byte.
  *
- * A part is missing when its primary model is not ready. A missing part brings every one of its models that is not
+ * A part is missing when a required model is not ready. A missing part brings every one of its models that is not
  * ready, extras included; an extra missing from a ready part is not in the plan (it is best effort).
  */
 data class ModelPlan(val missing: List<Item>) {
@@ -75,7 +75,7 @@ data class ModelPlan(val missing: List<Item>) {
     companion object {
         /** The plan for the models [ready] reports, in [ModelPart] order. */
         fun of(ready: (ModelDescriptor) -> Boolean): ModelPlan = ModelPlan(
-            ModelPart.entries.filterNot { ready(it.primary) }.map { part -> Item(part, part.models.filterNot(ready)) },
+            ModelPart.entries.filterNot { it.ready(ready) }.map { part -> Item(part, part.models.filterNot(ready)) },
         )
 
         /** The plan for the models installed under [filesDir]. */

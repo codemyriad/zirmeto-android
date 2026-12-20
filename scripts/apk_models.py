@@ -1,16 +1,22 @@
-"""Verify that distribution APKs and AABs contain no bundled speech weights, retired Whistle libs, or signing keys."""
+"""Reject model weights in standalone APKs, ABI splits, Play modules and asset packs."""
 
-PINS = {}
+import sys
+import zipfile
 
 
-def check_apk_models(apk, pins=PINS):
-    if pins:
-        raise ValueError('Bundled speech weights are forbidden in distribution APKs and AABs (D-1664)')
+def check_apk_models(apk):
     for entry in apk.infolist():
-        name = entry.filename
-        if (
-            name.endswith(('.onnx', '.cact', '.gguf', '.zst', '.tflite', '.keystore'))
-            or name.startswith('assets/speech/')
-            or (name.startswith('lib/') and ('whistle' in name or 'needle' in name))
-        ):
+        name = entry.filename.lower()
+        if name.endswith(('.onnx', '.cact', '.gguf', '.zst', '.tflite', '.keystore', '.safetensors')) or (
+            '/lib/' in '/' + name and ('whistle' in name or 'needle' in name)
+        ) or '/assets/speech/' in '/' + name or entry.file_size in (297453684, 334728224):
             raise ValueError(f'Unexpected model, worker or signing entry: {name}')
+        if name.endswith('.apk'):
+            with apk.open(entry) as stream, zipfile.ZipFile(stream) as split:
+                check_apk_models(split)
+
+
+if __name__ == '__main__':
+    for path in sys.argv[1:]:
+        with zipfile.ZipFile(path) as archive:
+            check_apk_models(archive)

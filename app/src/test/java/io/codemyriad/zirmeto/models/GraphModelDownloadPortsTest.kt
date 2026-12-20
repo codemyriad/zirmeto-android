@@ -229,6 +229,9 @@ class GraphModelDownloadPortsTest {
             val fresh = ports.plan()
             assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES), fresh.parts)
             assertEquals(392L, fresh.totalRemainingMegabytesCeil)
+            ports.recordDeclined()
+            assertFalse(graph.models.cohereConsented())
+            checkOptOuts(graph, ports)
             assertFalse(graph.transcriptionConsented())
 
             // Simulate existing verified build 75 Cohere + VAD + Diarization + CAM++ on disk across an app update.
@@ -251,8 +254,22 @@ class GraphModelDownloadPortsTest {
             assertTrue(graph.transcriptionConsented())
             val speakers = graph.settings.speakerChoices.first()
             assertTrue(speakers.tellApart && speakers.recognise && speakers.remember && speakers.autoName)
+            ports.recordConsent(setOf(ModelPart.COHERE))
+            graph.models.removeCohereNano()
+            graph.cohere.refresh()
+            assertFalse(graph.transcriptionConsented())
+            assertEquals(listOf(ModelPart.COHERE), ports.plan().parts)
         } finally {
             graph.close()
         }
+    }
+
+    private suspend fun checkOptOuts(graph: AppGraph, ports: GraphModelDownloadPorts) {
+        graph.settings.setSpeakerChoice(ModelPart.VOICES, false)
+        assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS), ports.plan().parts)
+        graph.settings.setSpeakerChoice(ModelPart.SPEAKERS, false)
+        assertEquals(listOf(ModelPart.COHERE), ports.plan().parts)
+        graph.settings.setSpeakerChoice(ModelPart.SPEAKERS, true)
+        graph.settings.setSpeakerChoice(ModelPart.VOICES, true)
     }
 }

@@ -11,8 +11,8 @@ Registra e condividi
 • Esporta la trascrizione come testo, come sottotitoli SRT o WebVTT oppure insieme all’audio in un unico file Opus.
 
 Trascrivi senza connessione
-Sui dispositivi compatibili puoi iniziare a trascrivere senza scaricare alcun modello. Per trascrivere in 25 lingue europee, scarica una sola volta il modello facoltativo Parakeet Ultra e usalo anche offline.
-Per distinguere le voci e suggerire i nomi di chi parla servono due modelli aggiuntivi. Il download dei tre modelli richiede in tutto circa 530 MB.
+Puoi registrare e salvare prima della configurazione. Con un solo download puoi trascrivere offline con Cohere Transcribe 2 Nano, distinguere chi parla e ricevere suggerimenti sui nomi per le voci salvate.
+Controlla quanti dati restano da scaricare prima di decidere. Per trascrivere in 25 lingue europee puoi scaricare Parakeet Ultra separatamente.
 
 Registrazioni e privacy
 Zirmeto trascrive sul telefono, senza account, pubblicità o strumenti di analisi dell’utilizzo. Android può includere registrazioni, trascrizioni e voci salvate nei backup cifrati e trasferirle su un nuovo telefono. Puoi modificare queste opzioni nelle impostazioni.

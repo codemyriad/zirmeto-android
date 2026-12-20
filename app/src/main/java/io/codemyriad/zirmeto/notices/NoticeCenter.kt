@@ -70,8 +70,15 @@ class NoticeCenter(private val graph: AppGraph, context: Context, val imports: I
         }
 
     private val consented: Flow<Boolean> =
-        combine(settings.speechConsentAt, graph.models.status, graph.speech.state) { consentAt, status, speech ->
-            !speech.selected.needsParakeet || consentAt != null || status[ModelPart.SPEECH] == ModelStatus.Ready
+        combine(
+            settings.speechConsentAt,
+            settings.cohereConsentAt,
+            graph.models.status,
+            graph.speech.state,
+        ) { parakeet, cohere, status, speech ->
+            val part = speech.selected.speechPart
+            val approved = if (part == ModelPart.COHERE) cohere else parakeet
+            part == null || approved != null || status[part] == ModelStatus.Ready
         }
 
     private val encoder: Flow<Pair<Boolean, Boolean>> =

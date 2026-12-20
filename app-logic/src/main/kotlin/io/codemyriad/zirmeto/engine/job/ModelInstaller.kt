@@ -173,7 +173,7 @@ class ModelInstaller(private val store: ModelStore, private val io: CoroutineDis
 
     /**
      * Installs [item]'s models in order. Returns null when the part's primary model is ready afterwards, else why
-     * not. A failed extra (the detector) is ignored. Cancellation is thrown, never returned.
+     * not. Only Parakeet tolerates a failed detector. Cancellation is thrown, never returned.
      */
     @Suppress("TooGenericExceptionCaught") // the store throws whatever ArtifactFetcher and the file system throw
     private fun installPart(item: ModelPlan.Item, onProgress: (DownloadProgress) -> Unit): DownloadError? {
@@ -190,7 +190,7 @@ class ModelInstaller(private val store: ModelStore, private val io: CoroutineDis
             } catch (failure: Exception) {
                 errorOf(failure)
             }
-            if (error != null && model == item.part.primary) return error
+            if (error != null && (item.part == ModelPart.COHERE || model == item.part.primary)) return error
             completed += model.downloadBytes
         }
         return null
