@@ -23,7 +23,7 @@ class RepositoryCohereNanoStore(
 
     override fun ready(model: ModelDescriptor): Boolean = model.ready(modelRoot)
 
-    override fun usableBytes(): Long = modelRoot.usableSpace
+    override fun usableBytes(): Long = modelRoot.usableModelBytes()
 
     override fun installBlocking(model: ModelDescriptor, progress: (Long, Boolean) -> Unit) =
         models.installModelBlocking(model, progress)

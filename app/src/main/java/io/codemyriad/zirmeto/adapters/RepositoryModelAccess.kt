@@ -56,9 +56,7 @@ class RepositoryModelStore(
 
     override fun ready(model: ModelDescriptor): Boolean = model.ready(modelRoot)
 
-    /** Free bytes on the model root's file system; a root not created yet counts as its nearest existing parent. */
-    override fun usableBytes(): Long =
-        generateSequence(modelRoot.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+    override fun usableBytes(): Long = modelRoot.usableModelBytes()
 
     override fun installBlocking(model: ModelDescriptor, progress: (Long, Boolean) -> Unit) =
         models.installModelBlocking(model, progress)
@@ -66,3 +64,7 @@ class RepositoryModelStore(
     override fun <T> session(parts: Set<ModelPart>, block: () -> T): T =
         models.installSession(ModelCatalog.PARAKEET.takeIf { ModelPart.SPEECH in parts }, block)
 }
+
+/** Before first install the model root may not exist, so query its nearest existing parent. */
+internal fun File.usableModelBytes(): Long =
+    generateSequence(absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
