@@ -127,7 +127,8 @@ android {
                     .withPropertyName("legacyRecordingTime").withPathSensitivity(PathSensitivity.RELATIVE)
                 // A local copy: the lambda must not capture the script object (configuration cache).
                 val speechAssets = rootDir.resolve(".tools/cohere-package/assets/speech")
-                it.inputs.dir(speechAssets).withPropertyName("speechAssets").withPathSensitivity(PathSensitivity.RELATIVE)
+                it.inputs.dir(speechAssets).withPropertyName("speechAssets")
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
                 it.systemProperty("zirmeto.speech", speechAssets.absolutePath)
                 val fixturesPath = rootDir.resolve("fixtures").absolutePath
                 it.jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dzirmeto.fixtures=$fixturesPath") })

@@ -253,7 +253,8 @@ class AppGraph(context: Context, val config: Config) {
 
     val settings: SettingsRepository =
         SettingsRepository.create(paths, CoroutineScope(appScope.coroutineContext + dispatchers.io))
-    val models = ModelRepository(paths, settings, dispatchers, BundledSpeechFetcher(app.assets, config.fetcher), config.clock)
+    private val speechFetcher = BundledSpeechFetcher(app.assets, config.fetcher)
+    val models = ModelRepository(paths, settings, dispatchers, speechFetcher, config.clock)
 
     /** Cohere uses the packaged assets independently of optional download consent. */
     val cohere = RepositoryCohereNanoStore.install(config.cohereStore?.invoke(this), this)

@@ -56,8 +56,8 @@ class CohereNanoInstallTest {
     }
 
     @Test fun bundledFirstUseNeedsOnlyDecodedSpaceAndDoesNotInstallTwice() = runTest {
-        val store = FakeStore(free = ModelCatalog.COHERE_NANO.artifactBytes + ModelCatalog.VAD.artifactBytes +
-            io.codemyriad.zirmeto.core.models.ArtifactFetcher.SLACK_BYTES)
+        val decoded = ModelCatalog.COHERE_NANO.artifactBytes + ModelCatalog.VAD.artifactBytes
+        val store = FakeStore(free = decoded + io.codemyriad.zirmeto.core.models.ArtifactFetcher.SLACK_BYTES)
         val cohere = CohereNanoInstall(store, this, StandardTestDispatcher(testScheduler), bundled = true)
         repeat(2) { assertEquals(CohereNanoStatus.Ready, cohere.refresh()) }
         assertEquals(listOf(ModelCatalog.VAD_DIST_ID, ModelCatalog.COHERE_NANO_DIST_ID), store.fetched)

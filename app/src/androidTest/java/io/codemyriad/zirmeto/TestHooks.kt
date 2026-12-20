@@ -68,8 +68,6 @@ object TestHooks {
 
     @Volatile var enginesOverride: ((SpeechModel, JobEngines, Boolean) -> JobEngines)? = null
 
-
-
     @Volatile var onPrecomputeCheckpointed: ((String, Long) -> Unit)? = null
 
     @Volatile var onPrecomputeStopped: ((String, PrecomputeStopReason) -> Unit)? = null

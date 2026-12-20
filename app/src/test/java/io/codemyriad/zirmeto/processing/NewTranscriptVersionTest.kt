@@ -80,7 +80,7 @@ class NewTranscriptVersionTest {
                 fetcher = ModelFetcher { _, _, _ -> fail("No model is fetched in this test") },
                 network = { false },
                 processing = hooks,
-                cohereStore = { InstalledCohere },
+                cohereStore = { cohere },
             ),
         )
         withTimeout(TIMEOUT_MS) { graph.ready.await() }
@@ -94,8 +94,8 @@ class NewTranscriptVersionTest {
         started.receive().also { it.started.await() }
     }
 
-    private object InstalledCohere : CohereNanoStore {
-        override val runtimeAvailable = true
+    private val cohere = object : CohereNanoStore {
+        @Volatile override var runtimeAvailable = true
         override fun ready(model: ModelDescriptor) = true
         override fun usableBytes() = Long.MAX_VALUE
         override fun installBlocking(model: ModelDescriptor, progress: (Long, Boolean) -> Unit) = error("Installed")
@@ -122,6 +122,8 @@ class NewTranscriptVersionTest {
 
     @Test fun explicitTranscribeCanLeaveAnUnwantedDownloadBeforeTheFirstVersion() = runBlocking {
         val id = recording()
+        // With neither engine available, an explicit Parakeet request needs consent.
+        cohere.runtimeAvailable = false
         graph.speech.choose(SpeechModel.PARAKEET)
         val plain = checkNotNull(ports.note(id).first())
         assertEquals(TranscribeOutcome.NeedsConsent, ports.transcribe(id, JobKind.TRANSCRIBE, newVersionOf = plain))
@@ -130,6 +132,7 @@ class NewTranscriptVersionTest {
         assertEquals(SpeechModel.PARAKEET.identity, waiting.job?.speechIdentity)
         assertNull(started.tryReceive().getOrNull())
 
+        cohere.runtimeAvailable = true
         graph.speech.choose(SpeechModel.COHERE_NANO)
         graph.settings.chooseStyle(TranscriptStyle.VERBATIM)
         ports.transcribe(id, JobKind.TRANSCRIBE, newVersionOf = waiting)
@@ -216,6 +219,7 @@ class NewTranscriptVersionTest {
         graph.processing.awaitIdle()
         val failed = checkNotNull(ports.note(id).first())
 
+        cohere.runtimeAvailable = false
         graph.speech.choose(SpeechModel.PARAKEET)
         val result = ports.transcribe(id, JobKind.TRANSCRIBE_AGAIN, newVersionOf = failed)
         assertEquals(TranscribeOutcome.NeedsConsent, result)
@@ -224,6 +228,7 @@ class NewTranscriptVersionTest {
         assertEquals(JobState.NEEDS_CONSENT, waiting.job?.state)
         assertNull(started.tryReceive().getOrNull())
 
+        cohere.runtimeAvailable = true
         graph.speech.choose(SpeechModel.COHERE_NANO)
         graph.settings.chooseStyle(TranscriptStyle.VERBATIM)
         val pending = paths.pendingPrints(id)

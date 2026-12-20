@@ -379,7 +379,12 @@ object ArtifactFetcher {
         decompressStream({ source.inputStream() }, artifact, directory, progress)
 
     /** Stream a packaged object straight to the verified install, without staging another compressed copy. */
-    fun decompressStream(source: () -> InputStream, artifact: Artifact, directory: File, progress: (Long) -> Unit = {}) {
+    fun decompressStream(
+        source: () -> InputStream,
+        artifact: Artifact,
+        directory: File,
+        progress: (Long) -> Unit = {},
+    ) {
         val destination = File(directory, artifact.name)
         val partial = File(directory, "${artifact.name}.part")
         try {

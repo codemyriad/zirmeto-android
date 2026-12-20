@@ -188,3 +188,50 @@ Compare their sums over many pairs because the timer is coarse. Measuring
 battery drain requires separate instrumentation. The Device Farm
 qualification script accepts the same test class, `--skip-build`,
 `--no-cohere`, `--no-parakeet` and the `--arg` options.
+
+## Bundled model qualification (D-1664)
+
+A local release bundle from the packaging change measured 389,750,140 bytes
+(SHA-256 `0c60717ca10aa4fd44b018ba1a7c9973af587d31d3b1ece010dfac131392e8b5`).
+Bundletool 1.18.3 generated debug-signed splits for these synthetic profiles.
+Each uses arm64-v8a and en-US. These are compressed download estimates.
+
+| API | Density | Download bytes |
+| --- | ---: | ---: |
+| 26 | 420 | 327,679,939 |
+| 34 | 450 | 327,709,254 |
+
+Both estimates fit the 500 MB base limit and exceed the 200 MB mobile-data
+notice threshold. Confirm the final signed build in Play Console before release.
+To repeat, put the API and density in a device spec such as
+`{"supportedAbis":["arm64-v8a"],"supportedLocales":["en-US"],"screenDensity":420,"sdkVersion":26}`
+and run the following for each profile.
+
+```sh
+java -jar bundletool.jar build-apks --bundle=app/build/outputs/bundle/release/app-release.aab \
+  --output=measure.apks --device-spec=device.json --overwrite
+java -jar bundletool.jar get-size total --apks=measure.apks --device-spec=device.json
+```
+
+The API 34 splits total 368,663,361 bytes before installation. They include
+one 297,453,684-byte Zstandard GGUF object and one 1,914,337-byte detector
+object. First use streams them directly to private files of 334,728,224 and
+2,204,103 bytes. The partial file becomes the installed file after verification.
+There is no second compressed staging file. Parakeet shares that detector.
+This accounts for model bytes only. Android's installed footprint also
+depends on compilation and filesystem overhead.
+
+### Release evidence still required
+
+The short paired runs above cannot establish sustained memory or latency.
+On a 4 GB Galaxy A15 and an API 26 phone without dot products, repeat the
+same clips and 30-minute capture against build 75. Use
+`scripts/devicefarm-qualify.py --long-engine cohere` on approved lab hardware
+for the endurance lane. Record peak PSS, elapsed time to publication, dropped
+frames, word error rate, thermal state, installed and peak temporary bytes.
+Keep the results separate for the public APK and Play delivery. For each
+clean install go offline before launch, record, pause, resume, stop, transcribe,
+restart and play. Export portable Opus and verify playback, word timings and
+provenance in a second app. Exercise low storage, damaged asset recovery and
+optional Parakeet install, cancellation, selection and removal. These device
+checks and Play Console confirmation remain untested in this local build.

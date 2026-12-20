@@ -39,7 +39,8 @@ enum class SpeechModel(val setting: String, val identity: String) {
             parakeetReady: Boolean = false,
             cohereReady: Boolean = false,
         ): SpeechModel = when {
-            cohereReady && (!includedAvailable && !(saved == PARAKEET && parakeetReady) || saved == null || saved == COHERE_NANO) -> COHERE_NANO
+            saved == PARAKEET && parakeetReady -> PARAKEET
+            cohereReady && (!includedAvailable || saved == null || saved == COHERE_NANO) -> COHERE_NANO
             !includedAvailable -> PARAKEET
             saved == INCLUDED -> INCLUDED
             parakeetReady -> PARAKEET

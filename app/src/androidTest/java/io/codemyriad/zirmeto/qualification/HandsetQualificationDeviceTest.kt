@@ -1056,7 +1056,7 @@ class HandsetQualificationDeviceTest {
             assertLongCaptureInvulnerability(health, doc.audioDurationMs, cfg.longSeconds)
             val metrics = counters.toMetrics(stopToPubSec, recSnap, postSnap)
             val lane = inspectPublishedLane(active.noteId, model, doc, metrics)
-            verifyLongLaneOutput(model, lane, cfg.longSeconds * 1_000L)
+            verifyLongLaneOutput(lane, cfg.longSeconds * 1_000L)
             val report = buildThirtyMinuteReport(
                 engineArg,
                 cfg.longSeconds,
@@ -1072,7 +1072,7 @@ class HandsetQualificationDeviceTest {
         }
     }
 
-    private fun verifyLongLaneOutput(model: SpeechModel, lane: LaneResult, expectedDurationMs: Long) {
+    private fun verifyLongLaneOutput(lane: LaneResult, expectedDurationMs: Long) {
         HandsetQualificationAudit.verifyLongLaneProgress(
             HandsetQualificationAudit.LongLaneProgress(
                 expectedDurationMs = expectedDurationMs,
