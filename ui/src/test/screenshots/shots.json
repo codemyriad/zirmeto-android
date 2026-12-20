@@ -396,8 +396,6 @@
   {"screen": "d112-unfolded-snackbar", "label": "Unfolded — Undo snackbar (D112)", "scheme": "dark", "lang": "en", "device": "phone", "path": "d112-unfolded-dark/snackbar.png"},
   {"screen": "d127-style", "label": "Cohere transcript style", "scheme": "light", "lang": "en", "device": "phone", "path": "light/d127-style.png"},
   {"screen": "d127-style", "label": "Cohere transcript style", "scheme": "dark", "lang": "en", "device": "phone", "path": "dark/d127-style.png"},
-  {"screen": "d117-cohere-remove-confirm", "label": "Remove Cohere Transcribe 2 Nano", "scheme": "light", "lang": "en", "device": "phone", "path": "light/d117-cohere-remove-confirm.png"},
-  {"screen": "d117-cohere-remove-confirm", "label": "Remove Cohere Transcribe 2 Nano", "scheme": "dark", "lang": "en", "device": "phone", "path": "dark/d117-cohere-remove-confirm.png"},
   {"screen": "d117-remove-menu", "label": "Model removal — Remove… menu (D117)", "scheme": "light", "lang": "en", "device": "phone", "path": "light/d117-remove-menu.png"},
   {"screen": "d117-remove-menu", "label": "Model removal — Remove… menu (D117)", "scheme": "dark", "lang": "en", "device": "phone", "path": "dark/d117-remove-menu.png"},
   {"screen": "d117-remove-confirm", "label": "Model removal — confirmation 6 (D117)", "scheme": "light", "lang": "en", "device": "phone", "path": "light/d117-remove-confirm.png"},

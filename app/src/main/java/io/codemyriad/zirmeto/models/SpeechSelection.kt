@@ -39,7 +39,9 @@ class SpeechSelection(
         val available = false // Historical Whistle identities are never offered for a new job.
         val status = models.status.value
         val parakeetReady = status[ModelPart.SPEECH] == ModelStatus.Ready
-        val cohereReady = cohere.status.value == CohereNanoStatus.Ready
+        // A bundled install error belongs to the job. Never turn low storage into a download offer.
+        val nano = cohere.status.value
+        val cohereReady = nano == CohereNanoStatus.Ready || nano is CohereNanoStatus.Failed
         val saved = if (ModelPart.SPEECH in status) {
             settings.resolveSpeechModel(parakeetReady, available, cohereReady)
         } else {

@@ -64,6 +64,15 @@ class CohereNanoInstallTest {
         assertEquals(1, store.sessions)
     }
 
+    @Test fun bundledInstallCanRetryAfterFreeingSpace() = runTest {
+        val store = FakeStore(free = 0L)
+        val cohere = CohereNanoInstall(store, this, StandardTestDispatcher(testScheduler), bundled = true)
+        assertEquals(CohereNanoStatus.Failed(Failure.SPACE), cohere.refresh())
+        assertTrue(store.fetched.isEmpty())
+        store.free = Long.MAX_VALUE
+        assertEquals(CohereNanoStatus.Ready, cohere.refresh())
+    }
+
     @Test fun aPhoneWithoutTheRuntimeOffersNothing() = runTest {
         val store = FakeStore(runtimeAvailable = false)
         val cohere = install(store)

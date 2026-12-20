@@ -76,7 +76,7 @@ class CohereNanoInstall(
     /** Reads the installed state again; an install in flight keeps its progress. */
     suspend fun refresh(): CohereNanoStatus = refreshLock.withLock {
         val result = refreshState()
-        if (bundled && result == CohereNanoStatus.NotDownloaded) {
+        if (bundled && (result == CohereNanoStatus.NotDownloaded || result is CohereNanoStatus.Failed)) {
             install()?.join()
         }
         state.value

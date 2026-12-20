@@ -91,6 +91,7 @@ import io.codemyriad.zirmeto.playback.SessionPlayer
 import io.codemyriad.zirmeto.playback.SettingsSpeedStore
 import io.codemyriad.zirmeto.processing.AndroidThermalMonitor
 import io.codemyriad.zirmeto.processing.AppVisibility
+import io.codemyriad.zirmeto.processing.CohereNanoStatus
 import io.codemyriad.zirmeto.processing.CohereNanoStore
 import io.codemyriad.zirmeto.processing.ForegroundServiceStarter
 import io.codemyriad.zirmeto.processing.ModelInstallOwner
@@ -327,6 +328,8 @@ class AppGraph(context: Context, val config: Config) {
         val raw = if (model == SpeechModel.PARAKEET) {
             engines
         } else if (model == SpeechModel.COHERE_NANO) {
+            val prepared = cohere.refresh()
+            if (prepared is CohereNanoStatus.Failed) throw UserFacingException(prepared.failure)
             InstalledEngines.withCohere(
                 style = style,
                 engines = engines,
