@@ -139,15 +139,15 @@ class SettingsRepositoryTest {
         }
     }
 
-    @Test fun autoNameIsOffByDefaultAndTranscribeRightAwayIsOnByDefault() = runTest {
+    @Test fun autoNameAndTranscribeRightAwayAreOnByDefaultAndRespectOptOut() = runTest {
         withStore { store ->
-            assertFalse(store.speakerChoices.first().autoName)
+            assertTrue(store.speakerChoices.first().autoName)
             assertTrue(store.transcribeRightAway.first())
-            store.setAutoNameVoices(true)
+            store.setAutoNameVoices(false)
             store.setTranscribeRightAway(false)
         }
         withStore { store ->
-            assertTrue(store.speakerChoices.first().autoName)
+            assertFalse(store.speakerChoices.first().autoName)
             assertFalse(store.transcribeRightAway.first())
             assertEquals(TranscriptionMode.RECORD_ONLY, store.transcriptionMode.first())
         }

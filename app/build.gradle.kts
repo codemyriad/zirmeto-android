@@ -100,10 +100,6 @@ android {
         // No baseline: every finding is fixed or, in lint.xml, ignored with its reason.
         lintConfig = file("lint.xml")
     }
-    sourceSets.getByName("main") {
-        assets.srcDir(rootDir.resolve(".tools/cohere-package/assets"))
-    }
-    androidResources { noCompress += listOf("zst", "onnx") }
     packaging.jniLibs.excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**")
     // The conformance vectors and the golden checkpoint are :core test data, not :app test inputs.
     testOptions {
@@ -126,10 +122,6 @@ android {
                 it.inputs.dir(rootDir.resolve("fixtures/legacy-recording-time"))
                     .withPropertyName("legacyRecordingTime").withPathSensitivity(PathSensitivity.RELATIVE)
                 // A local copy: the lambda must not capture the script object (configuration cache).
-                val speechAssets = rootDir.resolve(".tools/cohere-package/assets/speech")
-                it.inputs.dir(speechAssets).withPropertyName("speechAssets")
-                    .withPathSensitivity(PathSensitivity.RELATIVE)
-                it.systemProperty("zirmeto.speech", speechAssets.absolutePath)
                 val fixturesPath = rootDir.resolve("fixtures").absolutePath
                 it.jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dzirmeto.fixtures=$fixturesPath") })
                 // D84: share the copied core vector as a relocatable input to plain JVM mapping tests.
@@ -246,16 +238,6 @@ dependencies {
     "releaseTestImplementation"(platform(libs.compose.bom))
     "releaseTestImplementation"(libs.compose.ui.test.manifest)
 }
-
-val checkCoherePackage = tasks.register("checkCoherePackage") {
-    val assets = rootDir.resolve(".tools/cohere-package/assets/speech")
-    doLast {
-        for (name in listOf("cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst", "silero_vad.onnx.zst")) {
-            if (!assets.resolve(name).isFile) throw GradleException("Missing $name. Run scripts/setup.sh.")
-        }
-    }
-}
-tasks.named("preBuild") { dependsOn(checkCoherePackage) }
 
 // Keep the documented install paths while publishing ABI-specific outputs in the generated metadata.
 for (variant in listOf("debug", "release", "releaseTest")) {

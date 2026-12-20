@@ -39,15 +39,19 @@ class SpeechSelection(
         val available = false // Historical Whistle identities are never offered for a new job.
         val status = models.status.value
         val parakeetReady = status[ModelPart.SPEECH] == ModelStatus.Ready
-        // A bundled install error belongs to the job. Never turn low storage into a download offer.
         val nano = cohere.status.value
-        val cohereReady = nano == CohereNanoStatus.Ready || nano is CohereNanoStatus.Failed
-        val saved = if (ModelPart.SPEECH in status) {
+        val cohereReady = status[ModelPart.COHERE] == ModelStatus.Ready || nano == CohereNanoStatus.Ready
+        val saved = if (ModelPart.SPEECH in status || ModelPart.COHERE in status) {
             settings.resolveSpeechModel(parakeetReady, available, cohereReady)
         } else {
             settings.speechModel.first()
         }
-        SpeechChoice(SpeechModel.chosen(saved, available, parakeetReady, cohereReady), available)
+        val selected = if (nano == CohereNanoStatus.Unavailable && saved != SpeechModel.PARAKEET && !cohereReady) {
+            SpeechModel.PARAKEET
+        } else {
+            SpeechModel.chosen(saved, available, parakeetReady, cohereReady)
+        }
+        SpeechChoice(selected, available)
     }
 
     suspend fun selected(): SpeechModel {
@@ -60,7 +64,9 @@ class SpeechSelection(
     suspend fun choose(model: SpeechModel) {
         require(model != SpeechModel.INCLUDED) { "Included unavailable on this device" }
         if (model == SpeechModel.COHERE_NANO) {
-            require(cohere.refresh() == CohereNanoStatus.Ready) { "Cohere Transcribe 2 Nano is not installed" }
+            require(models.ready(ModelPart.COHERE) || cohere.refresh() == CohereNanoStatus.Ready) {
+                "Cohere Transcribe 2 Nano is not installed"
+            }
         }
         models.refresh()
         resolveChoice()
@@ -69,11 +75,12 @@ class SpeechSelection(
 
     suspend fun consented(models: ModelRepository, identity: String? = null): Boolean {
         // Unknown persisted pins may enter validation, but the factory refuses them before any engine/download.
-        val model = if (identity == null) {
-            selected()
-        } else {
-            SpeechModel.identityOrNull(identity) ?: return true
+        val model = if (identity == null) selected() else SpeechModel.identityOrNull(identity)
+        val speechPart = model?.speechPart
+        return when {
+            model == null || speechPart == null -> true
+            model == SpeechModel.COHERE_NANO && cohere.refresh() == CohereNanoStatus.Ready -> true
+            else -> models.consented(speechPart)
         }
-        return !model.needsParakeet || models.speechConsented()
     }
 }

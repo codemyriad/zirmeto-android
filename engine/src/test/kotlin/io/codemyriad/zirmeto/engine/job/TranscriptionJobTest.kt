@@ -573,7 +573,7 @@ class TranscriptionJobTest {
         h.models.readyParts = emptySet()
         h.models.consent = false
         val (outcome, events) = h.run()
-        assertEquals(JobOutcome.NeedsConsent(ModelPlan.of { false }.totalBytes), outcome)
+        assertEquals(JobOutcome.NeedsConsent(ModelPlan.forSpeech(SpeechModel.PARAKEET) { false }.totalBytes), outcome)
         assertTrue(h.models.installs.isEmpty())
         assertTrue(h.audioSource.starts.isEmpty())
         assertTrue(h.storage.saved.isEmpty())

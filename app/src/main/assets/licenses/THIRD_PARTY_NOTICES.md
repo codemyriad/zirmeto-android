@@ -81,7 +81,7 @@ The optional Semantic search download uses the Apache-2.0 [EmbeddingGemma 2 text
 
 [fastText `lid.176.ftz`](https://fasttext.cc/docs/en/language-identification.html) by Facebook AI Research (SHA-256 `8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83`) is bundled unmodified for offline final-text language labeling of Cohere transcripts, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The license and attribution notice are in `assets/licenses/fasttext/` in the APK.
 
-[Silero VAD](https://github.com/snakers4/silero-vad) is MIT-licensed. Its bundled ONNX model (`silero_vad.onnx` v6.3, 2.2 MB) is the file of `snakers4/silero-vad` at revision 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01, which the model host serves as `silero-vad-6.3`. Earlier versions used the 630 KB v4 file of the sherpa-onnx `asr-models` release.
+[Silero VAD](https://github.com/snakers4/silero-vad) is MIT-licensed. Its ONNX model (`silero_vad.onnx` v6.3, 2.2 MB) is the file of `snakers4/silero-vad` at revision 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01, which the model host serves as `silero-vad-6.3`. Earlier versions used the 630 KB v4 file of the sherpa-onnx `asr-models` release.
 
 [NVIDIA Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) is the optional speaker-identification model, under the [OpenMDW License Agreement 1.1](https://openmdw.ai/license/1-1/). Zirmeto exported it to INT8 ONNX (interface v2) for sherpa-onnx with the sherpa-onnx export script (about 62 MiB to download). The source revision is pinned in `ModelCatalog.kt`; the license text is included in the APK. Speaker labels are anonymous estimates.
 

@@ -248,7 +248,7 @@ class AppGraphTest {
 
             assertFalse(models.ready(ModelPart.SPEECH))
             assertFalse(models.detectorReady())
-            assertEquals(setOf(ModelPart.SPEECH), models.plan().missing.map { it.part }.toSet())
+            assertEquals(setOf(ModelPart.SPEECH, ModelPart.COHERE), models.plan().missing.map { it.part }.toSet())
             assertFalse(models.hasValidatedNetwork())
         }
         assertFalse(models.consented())

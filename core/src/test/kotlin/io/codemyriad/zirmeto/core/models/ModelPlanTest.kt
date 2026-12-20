@@ -43,7 +43,7 @@ class ModelPlanTest {
     private fun Artifact.peak() = download!!.size + size
 
     @Test fun aFreshInstallNeedsAbout1234MiBAndShows538() {
-        val plan = ModelPlan.of { false }
+        val plan = ModelPlan.forSpeech(SpeechModel.PARAKEET) { false }
         assertEquals(listOf(ModelPart.SPEECH, ModelPart.SPEAKERS, ModelPart.VOICES), plan.parts)
         // Parakeet (444 MiB) and the Silero v6.3 detector (1.8 MiB) round to 450 together.
         assertEquals(listOf(450L, 62L, 26L), plan.missing.map { it.mebibytes })
@@ -60,10 +60,31 @@ class ModelPlanTest {
         assertEquals(1230L, plan.requiredFreeMebibytes)
     }
 
+    @Test fun defaultCohereSetupCombinesThreeModelsAndRoundsUpOnceInDecimalMb() {
+        // Without VAD already installed: Cohere + VAD + Diarization + CAM++.
+        val full = ModelPlan.forSpeech(SpeechModel.COHERE_NANO) { false }
+        assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES), full.parts)
+        assertEquals(392L, full.totalRemainingMegabytesCeil)
+        // With VAD already installed: 297,453,684 + 64,915,668 + 27,138,478 = 389,507,830 -> 390 MB.
+        val three = ModelPlan.forSpeech(SpeechModel.COHERE_NANO) { it == ModelCatalog.VAD }
+        assertEquals(389_507_830L, three.totalRemainingBytes)
+        assertEquals(390L, three.totalRemainingMegabytesCeil)
+        // Only CAM++ missing: 27,138,478 -> 28 MB.
+        val voicesOnly = ModelPlan.forSpeech(SpeechModel.COHERE_NANO) { it != ModelCatalog.VOICEPRINT }
+        assertEquals(listOf(ModelPart.VOICES), voicesOnly.parts)
+        assertEquals(27_138_478L, voicesOnly.totalRemainingBytes)
+        assertEquals(28L, voicesOnly.totalRemainingMegabytesCeil)
+        // All three verified on disk (e.g. build 75 upgrade): empty plan, 0 bytes.
+        val reused = ModelPlan.forSpeech(SpeechModel.COHERE_NANO) { true }
+        assertTrue(reused.isEmpty)
+        assertEquals(0L, reused.totalRemainingBytes)
+    }
+
     @Test fun theDownloadBytesOfEachPartAreWhatTheNetworkCarries() {
         val plan = ModelPlan.of { false }
         assertEquals(
             mapOf(
+                ModelPart.COHERE to ModelCatalog.cohereNanoBytes + ModelCatalog.sileroVad.download!!.size,
                 ModelPart.SPEECH to ModelCatalog.parakeetBytes + ModelCatalog.sileroVad.download!!.size,
                 ModelPart.SPEAKERS to ModelCatalog.diarizationModel.download!!.size,
                 ModelPart.VOICES to ModelCatalog.voiceprintModel.download!!.size,
@@ -74,7 +95,7 @@ class ModelPlanTest {
     }
 
     @Test fun aReadySpeechPartLeavesOnlyTheSpeakerParts() {
-        val plan = ModelPlan.of { it == ModelCatalog.PARAKEET }
+        val plan = ModelPlan.forSpeech(SpeechModel.PARAKEET) { it == ModelCatalog.PARAKEET }
         assertEquals(listOf(ModelPart.SPEAKERS, ModelPart.VOICES), plan.parts)
         assertEquals(88L, plan.totalMebibytes)
         val largest = ModelCatalog.diarizationModel.download!!.size
@@ -91,7 +112,7 @@ class ModelPlanTest {
     }
 
     @Test fun aMissingPartBringsOnlyItsModelsThatAreNotReady() {
-        val plan = ModelPlan.of { it == ModelCatalog.VAD }
+        val plan = ModelPlan.forSpeech(SpeechModel.PARAKEET) { it == ModelCatalog.VAD }
         assertEquals(listOf(ModelCatalog.PARAKEET), plan.missing.first { it.part == ModelPart.SPEECH }.models)
         assertEquals(440L, plan.missing.first().mebibytes)
     }
@@ -106,6 +127,7 @@ class ModelPlanTest {
 
     @Test fun thePlanForADirectoryReadsTheInstalledModels() {
         assertEquals(ModelPart.entries, ModelPlan.of(folder.root).parts)
+        install(ModelCatalog.COHERE_NANO)
         install(ModelCatalog.PARAKEET)
         install(ModelCatalog.DIARIZATION)
         assertEquals(listOf(ModelPart.VOICES), ModelPlan.of(folder.root).parts)

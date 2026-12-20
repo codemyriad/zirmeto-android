@@ -42,7 +42,7 @@ The release job attaches these files from `dist/`:
 - The notices.
 - `zirmeto-native-sources.tar` and its SHA-256 checksum file.
 
-Before that, `scripts/package-apk.py` makes sure that the APK is not debuggable, contains only the two pinned Zstandard objects for Cohere and Silero (no other model weights or keystores), and has the certificate digest in `scripts/release-signing-cert.sha256`. The bundle for Google Play must have the same certificate. It also makes sure that no `assets/licenses/*.md` file in the APK contains the text `TODO(`, because the Licenses screen shows these files.
+Before that, `scripts/package-apk.py` makes sure that the APK is not debuggable, contains no bundled model weights, retired Whistle libraries, or keystores, and has the certificate digest in `scripts/release-signing-cert.sha256`. The bundle for Google Play must have the same certificate. It also makes sure that no `assets/licenses/*.md` file in the APK contains the text `TODO(`, because the Licenses screen shows these files.
 
 CAUTION: Do not move or delete a published tag. Do not replace a file of a published release. People, checksums and F-Droid refer to the tag. A moved tag gives two different builds the same name. If a release has a problem, publish a new version with a higher `versionCode`.
 
@@ -225,8 +225,9 @@ UpdateCheckMode: Tags ^v[0-9.]+$
 The build emits `arm64-v8a`, `x86_64` and universal APKs. `scripts/package-apk.py`
 validates and stages all three with checksums. The existing APK name is the
 universal APK; the ABI APK names append `-arm64-v8a` or `-x86_64` before `.apk`.
-Use the ABI APK for a smaller download. Both ABIs include the same
-Cohere model payload. The Play bundle explicitly enables ABI
+Use the ABI APK for a smaller download. Neither ABI bundles speech model
+weights; models are downloaded once after explicit user consent and reused
+across app updates. The Play bundle explicitly enables ABI
 splitting. The bundle's ZIP size does not measure a Play-delivered download.
 
 Build ABI APKs and the AAB in separate Gradle invocations. Use

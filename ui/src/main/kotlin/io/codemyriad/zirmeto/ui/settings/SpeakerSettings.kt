@@ -72,7 +72,7 @@ internal fun SpeakerSettings(state: SettingsUiState, onEvent: (SettingsEvent) ->
 private fun SpeakerModels(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
     SectionHeader(stringResource(R.string.ui_settings_models))
     SettingsGroup {
-        state.models.filterNot { it.part == ModelPartUi.SPEECH }.forEach { row ->
+        state.models.filterNot { it.part == ModelPartUi.SPEECH || it.part == ModelPartUi.COHERE }.forEach { row ->
             // D117: a downloaded speaker model has its options menu ("Remove…") at the row's trailing end.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SettingsRow(

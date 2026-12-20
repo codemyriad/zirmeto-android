@@ -451,7 +451,7 @@ class AcceptanceWalkTest {
             Step.Fail(Failure.SPACE, online = true),
             Step.Fail(Failure.VERIFY, online = true),
         )
-        val start = hasText(rule.text(UiR.string.ui_models_download)) and hasClickAction()
+        val start = hasText(rule.text(UiR.string.ui_models_download), substring = true) and hasClickAction()
         rule.onNode(start).performClick()
         // Standalone consent returns to Settings; progress/error banners belong to Library.
         library()

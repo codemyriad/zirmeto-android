@@ -181,7 +181,7 @@ class ModelRepositoryTest {
         assertEquals(status, repo.status.value)
         assertFalse(repo.consented())
         assertEquals(ModelPart.entries, repo.plan().parts)
-        assertEquals(538L, repo.plan().totalMebibytes)
+        assertEquals(828L, repo.plan().totalMebibytes)
     }
 
     @Test fun markerFilesDecideReadiness() = runTest {
@@ -200,7 +200,7 @@ class ModelRepositoryTest {
         assertEquals(ModelStatus.Missing(consented = false), status[ModelPart.VOICES])
         assertFalse(repository().consented())
         assertTrue(repository().speechConsented())
-        assertEquals(listOf(ModelPart.SPEAKERS, ModelPart.VOICES), repository().plan().parts)
+        assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES), repository().plan().parts)
         assertTrue("the speech detector is best effort", offMain { repository().readyBlocking(ModelPart.SPEECH) })
     }
 
@@ -457,8 +457,8 @@ class ModelRepositoryTest {
     }
 
     @Test fun removingADownloadedSpeechModelDeletesItsFilesAndItsConsentOnly() = runTest {
-        // D117 step 2: Parakeet and its speech detector go; the speaker models and other files stay.
-        ModelPart.entries.flatMap { it.models }.forEach { install(it) }
+        // D117 step 2: Parakeet and its speech detector go when Cohere is not installed; speaker models stay.
+        listOf(ModelPart.SPEECH, ModelPart.SPEAKERS, ModelPart.VOICES).flatMap { it.models }.forEach { install(it) }
         val unrelated = File(paths.modelRoot, "models/other/keep").apply {
             parentFile!!.mkdirs()
             writeText("keep")

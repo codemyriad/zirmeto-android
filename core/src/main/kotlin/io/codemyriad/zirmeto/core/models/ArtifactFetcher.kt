@@ -375,21 +375,12 @@ object ArtifactFetcher {
      * any other local I/O error with [Failure.INSTALL]. The file is on the storage device before its rename.
      * [progress] receives the bytes written, then the artifact's size plus the bytes hashed (up to twice its size).
      */
-    fun decompress(source: File, artifact: Artifact, directory: File, progress: (Long) -> Unit = {}) =
-        decompressStream({ source.inputStream() }, artifact, directory, progress)
-
-    /** Stream a packaged object straight to the verified install, without staging another compressed copy. */
-    fun decompressStream(
-        source: () -> InputStream,
-        artifact: Artifact,
-        directory: File,
-        progress: (Long) -> Unit = {},
-    ) {
+    fun decompress(source: File, artifact: Artifact, directory: File, progress: (Long) -> Unit = {}) {
         val destination = File(directory, artifact.name)
         val partial = File(directory, "${artifact.name}.part")
         try {
             // Seekable Zstandard ends with a skippable seek-table frame, which the decoder skips.
-            ZstdInputStream(source().buffered()).use { input ->
+            ZstdInputStream(source.inputStream().buffered()).use { input ->
                 FileOutputStream(partial).use { file ->
                     val output = file.buffered()
                     copy(input, output, 0, artifact.size, progress)

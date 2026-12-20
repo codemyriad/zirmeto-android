@@ -154,6 +154,7 @@ class ModelRepository(
     private val refreshMutex = Mutex()
     private var ready: Map<ModelPart, Boolean> = emptyMap()
     private var consentRecorded: Set<ModelPart> = emptySet()
+    private var cohereConsentRecorded = false
     private var speechConsentRecorded = false
     private val inFlight = HashMap<ModelPart, ModelStatus>()
     private val state = MutableStateFlow<Map<ModelPart, ModelStatus>>(emptyMap())
@@ -217,6 +218,7 @@ class ModelRepository(
     /** Reads the readiness of every part and the consent again, and returns the new [status]. */
     suspend fun refresh(): Map<ModelPart, ModelStatus> = refreshMutex.withLock {
         val recorded = settings.consentedParts.first()
+        val cohereRecorded = ModelPart.COHERE in recorded
         val speechRecorded = ModelPart.SPEECH in recorded
         withContext(dispatchers.io) {
             val readiness = readiness()
@@ -224,6 +226,7 @@ class ModelRepository(
             removeRetiredDetector(paths.modelRoot)
             lock.withLock {
                 consentRecorded = recorded
+                cohereConsentRecorded = cohereRecorded
                 speechConsentRecorded = speechRecorded
                 ready = readiness
                 // A failure is shown until the part is installed or a new install starts.
@@ -233,11 +236,14 @@ class ModelRepository(
         }
     }
 
-    /** Explicit optional-model consent. Installed Parakeet authorizes only speech, never optional downloads. */
+    /** Explicit optional-model consent. Installed speech models authorize only themselves, never optional downloads. */
     suspend fun consented(): Boolean = settings.consentAt.first() != null
 
-    suspend fun consented(part: ModelPart): Boolean =
-        if (part == ModelPart.SPEECH) speechConsented() else part in settings.consentedParts.first()
+    suspend fun consented(part: ModelPart): Boolean = when (part) {
+        ModelPart.COHERE -> cohereConsented()
+        ModelPart.SPEECH -> speechConsented()
+        else -> part in settings.consentedParts.first()
+    }
 
     /** Last refreshed optional-download permission, for the synchronous job plan on its IO thread. */
     fun optionalDownloadsConsented(part: ModelPart): Boolean = lock.withLock { part in consentRecorded }
@@ -247,7 +253,13 @@ class ModelRepository(
         refresh()
     }
 
-    /** "Download and transcribe" or "Download" was pressed. */
+    /** Cohere Transcribe 2 Nano was explicitly consented, or an existing verified install is already on disk. */
+    suspend fun cohereConsented(): Boolean =
+        settings.cohereConsentAt.first() != null || withContext(dispatchers.io) {
+            ModelCatalog.COHERE_NANO.ready(paths.modelRoot)
+        }
+
+    /** "Download and transcribe" or "Download" was pressed for Parakeet, or Parakeet is already installed. */
     suspend fun speechConsented(): Boolean =
         settings.speechConsentAt.first() != null || withContext(dispatchers.io) { ModelCatalog.PARAKEET.ready(paths.modelRoot) }
 
@@ -282,7 +294,12 @@ class ModelRepository(
         withRemoval(part.primary) {
             settings.revokeConsent(part)
             withContext(dispatchers.io) {
-                val modelsToRemove = if (part == ModelPart.SPEECH && needsDetector(ModelCatalog.COHERE_NANO)) {
+                val keepDetector = when (part) {
+                    ModelPart.SPEECH -> needsDetector(ModelCatalog.COHERE_NANO)
+                    ModelPart.COHERE -> needsDetector(ModelCatalog.PARAKEET)
+                    else -> false
+                }
+                val modelsToRemove = if (keepDetector) {
                     part.models.filterNot { it == ModelCatalog.VAD }
                 } else {
                     part.models
@@ -293,12 +310,8 @@ class ModelRepository(
         return refresh()
     }
 
-    suspend fun removeCohereNano() = withRemoval(ModelCatalog.COHERE_NANO) {
-        withContext(dispatchers.io) {
-            val weights = listOf(ModelCatalog.COHERE_NANO)
-            val files = if (needsDetector(ModelCatalog.PARAKEET)) weights else weights + ModelCatalog.VAD
-            removeModels(paths.modelRoot, files)
-        }
+    suspend fun removeCohereNano() {
+        remove(ModelPart.COHERE)
     }
 
     private fun needsDetector(primary: ModelDescriptor): Boolean =
@@ -356,7 +369,7 @@ class ModelRepository(
      */
     @WorkerThread
     fun installBlocking(part: ModelPart, progress: (ModelStatus) -> Unit = {}): InstallResult =
-        installSession(part.primary.takeIf { part == ModelPart.SPEECH }) { installPartBlocking(part, progress) }
+        installSession(part.primary.takeIf { part.isSpeech }) { installPartBlocking(part, progress) }
 
     /** [installBlocking] inside one fetcher session: the manifest is read once for every model of [part]. */
     private fun installPartBlocking(part: ModelPart, progress: (ModelStatus) -> Unit): InstallResult {
@@ -508,10 +521,10 @@ class ModelRepository(
     /** The [state] from the fields; the caller holds [lock]. A part whose readiness is unknown is left out. */
     private fun publish(): Map<ModelPart, ModelStatus> {
         val next = ModelPart.entries.mapNotNull { part ->
-            val consent = if (part == ModelPart.SPEECH) {
-                speechConsentRecorded || ready[ModelPart.SPEECH] == true
-            } else {
-                part in consentRecorded
+            val consent = when (part) {
+                ModelPart.COHERE -> cohereConsentRecorded || ready[ModelPart.COHERE] == true
+                ModelPart.SPEECH -> speechConsentRecorded || ready[ModelPart.SPEECH] == true
+                else -> part in consentRecorded
             }
             val status = inFlight[part] ?: ready[part]?.let { if (it) ModelStatus.Ready else ModelStatus.Missing(consent) }
             status?.let { part to it }

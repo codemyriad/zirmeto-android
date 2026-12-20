@@ -282,6 +282,7 @@
 
     <!-- Model download. -->
     <string name="ui_models_download">Descargar</string>
+    <string name="ui_models_download_size">Descargar %1$s</string>
     <string name="ui_part_downloading_speech">Descargando reconocimiento de voz — %1$d\u00A0%%</string>
     <string name="ui_part_downloading_speakers">Descargando separación de hablantes — %1$d\u00A0%%</string>
     <string name="ui_part_downloading_voices">Descargando reconocimiento de voces — %1$d\u00A0%%</string>

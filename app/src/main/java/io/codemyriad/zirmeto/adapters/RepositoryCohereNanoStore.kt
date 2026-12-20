@@ -12,7 +12,7 @@ import io.codemyriad.zirmeto.processing.CohereNanoStore
 import java.io.File
 
 /**
- * The APK supplies both assets. ModelRepository verifies and publishes them for transcribe.cpp.
+ * ModelRepository downloads, verifies, and persists Cohere Transcribe 2 Nano weights across app updates.
  */
 class RepositoryCohereNanoStore(
     private val models: ModelRepository,
@@ -38,7 +38,6 @@ class RepositoryCohereNanoStore(
                 files,
                 graph.appScope,
                 graph.dispatchers.io,
-                bundled = store == null,
             ) { message, error ->
                 Log.w(TAG, message, error)
             }

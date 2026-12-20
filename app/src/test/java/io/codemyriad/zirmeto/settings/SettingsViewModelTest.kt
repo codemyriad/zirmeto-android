@@ -13,13 +13,11 @@ import io.codemyriad.zirmeto.data.settings.SpeakerChoices
 import io.codemyriad.zirmeto.models.SpeechChoice
 import io.codemyriad.zirmeto.nav.LicensesKey
 import io.codemyriad.zirmeto.nav.ModelDownloadKey
-import io.codemyriad.zirmeto.nav.OptionalDownloadKey
 import io.codemyriad.zirmeto.nav.SavedVoicesKey
 import io.codemyriad.zirmeto.nav.TrashKey
 import io.codemyriad.zirmeto.notices.NoticeFacts
 import io.codemyriad.zirmeto.processing.CohereNanoStatus
 import io.codemyriad.zirmeto.ui.format.ModelPartUi
-import io.codemyriad.zirmeto.ui.models.OptionalModel
 import io.codemyriad.zirmeto.ui.settings.LanguageChoice
 import io.codemyriad.zirmeto.ui.settings.ModelStatusUi
 import io.codemyriad.zirmeto.ui.settings.SettingsEvent
@@ -168,7 +166,7 @@ class SettingsViewModelTest {
         vm.onEvent(SettingsEvent.ConfirmRemoveModel)
         advanceUntilIdle()
         assertFalse(file.exists())
-        assertEquals(SpeechModelUi.PARAKEET, vm.now().speechModel)
+        assertEquals(SpeechModelUi.COHERE_NANO, vm.now().speechModel)
         assertFalse(vm.now().speechRemovedFallback)
         assertEquals(ModelStatusUi.NotDownloaded, vm.now().models.single { it.part == ModelPartUi.SPEECH }.status)
     }
@@ -426,7 +424,7 @@ class SettingsViewModelTest {
         assertEquals(297_453_684L, viewModel.now().cohereNanoBytes)
         viewModel.onEvent(SettingsEvent.ChooseSpeech(SpeechModelUi.COHERE_NANO))
         advanceUntilIdle()
-        assertEquals(SettingsEffect.Open(OptionalDownloadKey(OptionalModel.NANO)), effects.single())
+        assertEquals(SettingsEffect.Open(ModelDownloadKey(part = ModelPart.COHERE)), effects.single())
         effects.clear()
         assertTrue(effects.isEmpty())
         ports.cohereNano.value = CohereNanoStatus.Downloading(0)
@@ -478,7 +476,7 @@ class SettingsViewModelTest {
             vm.onEvent(SettingsEvent.RemoveCohereNano)
             advanceUntilIdle()
             assertEquals(ModelStatusUi.NotDownloaded, vm.now().cohereNano)
-            assertEquals(if (included) SpeechModelUi.INCLUDED else SpeechModelUi.PARAKEET, vm.now().speechModel)
+            assertEquals(if (included) SpeechModelUi.INCLUDED else SpeechModelUi.COHERE_NANO, vm.now().speechModel)
             assertEquals(included, vm.now().cohereRemovedFallback)
             assertEquals(SpeechModel.COHERE_NANO, ports.savedSpeech)
             ports.setCohereReady(true)
@@ -519,8 +517,11 @@ class SettingsViewModelTest {
             listOf(ModelStatusUi.Ready, ModelStatusUi.Downloading(46), ModelStatusUi.Pending),
             state.models.map { it.status },
         )
-        // Each row shows its part's full download (640 MB, 62 MB, 28 MB for a fresh install).
-        assertEquals(ModelPlan.of { false }.missing.map { it.downloadBytes }, state.models.map { it.bytes })
+        // Each row shows its part's full download.
+        assertEquals(
+            ModelPlan.forSpeech(SpeechModel.PARAKEET) { false }.missing.map { it.downloadBytes },
+            state.models.map { it.bytes },
+        )
         assertEquals(4, state.voices)
         assertEquals(2, state.trash)
         assertEquals("9.9.9", state.version)
@@ -735,14 +736,14 @@ class SettingsViewModelTest {
         assertEquals(0, ports.transferWrites)
     }
 
-    @Test fun autoNameIsOffByDefaultAndTranscribeRightAwayIsOnByDefault() = runTest(dispatcher) {
+    @Test fun autoNameAndTranscribeRightAwayAreOnByDefault() = runTest(dispatcher) {
         val viewModel = viewModel()
-        assertFalse(viewModel.now().autoNameVoices)
+        assertTrue(viewModel.now().autoNameVoices)
         assertTrue(viewModel.now().transcribeRightAway)
-        viewModel.onEvent(SettingsEvent.AutoNameVoices(true))
+        viewModel.onEvent(SettingsEvent.AutoNameVoices(false))
         viewModel.onEvent(SettingsEvent.TranscribeRightAway(false))
         advanceUntilIdle()
-        assertTrue(viewModel.now().autoNameVoices)
+        assertFalse(viewModel.now().autoNameVoices)
         assertFalse(viewModel.now().transcribeRightAway)
     }
 

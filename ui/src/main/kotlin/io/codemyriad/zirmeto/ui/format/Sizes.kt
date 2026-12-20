@@ -10,11 +10,20 @@ import java.text.NumberFormat
  * Sizes labelled "MB" as the boards and 0.1.0 write them (features.md section 0). The rounding is
  * `ModelCatalog.mebibytes` of `:core`, written again here because `:ui` never depends on `:core`.
  */
+@Suppress("TooManyFunctions")
 object Sizes {
+    private const val DECIMAL_MB = 1_000_000L
     private const val MIB = 1_048_576.0
     private const val GIB = 1_073_741_824L
     private const val ROUND_TO_TENS_FROM = 100
     private const val TENS = 10
+
+    /** Whole decimal MB rounded up once (D-1662: e.g. 389,507,830 -> 390 MB; 27,138,478 -> 28 MB). */
+    fun decimalMegabytesCeil(bytes: Long): Long = if (bytes <= 0L) 0L else (bytes + DECIMAL_MB - 1L) / DECIMAL_MB
+
+    /** Localized decimal MB rounded up once, for transfer totals ("390 MB", "28 MB"). */
+    fun downloadMegabytes(res: Resources, bytes: Long, format: FormatSettings): String =
+        res.getString(R.string.ui_size_mb, Counts.number(decimalMegabytesCeil(bytes), format))
 
     /** Whole MiB, at least 1, rounded to tens from 100 MiB: the same values as `ModelCatalog.mebibytes`. */
     fun mebibytes(bytes: Long): Long =
@@ -63,6 +72,10 @@ object Sizes {
     @Composable
     @ReadOnlyComposable
     fun downloaded(doneBytes: Long, totalBytes: Long): String = downloaded(resources(), doneBytes, totalBytes, format())
+
+    @Composable
+    @ReadOnlyComposable
+    fun downloadMegabytes(bytes: Long): String = downloadMegabytes(resources(), bytes, format())
 
     @Composable
     @ReadOnlyComposable

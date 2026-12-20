@@ -56,11 +56,11 @@ data class SpeakerChoices(
     val tellApart: Boolean = true,
     val recognise: Boolean = true,
     val remember: Boolean = true,
-    /** "Name people automatically" (D106, L-58): off by default. */
-    val autoName: Boolean = false,
+    /** "Name people automatically" (D-1662 / D-1664): on by default once CAM++ is ready; explicit opt-out respected. */
+    val autoName: Boolean = true,
 ) {
     fun enabled(part: ModelPart): Boolean = when (part) {
-        ModelPart.SPEECH -> true
+        ModelPart.COHERE, ModelPart.SPEECH -> true
         ModelPart.SPEAKERS -> tellApart
         ModelPart.VOICES -> recognise
     }
@@ -89,7 +89,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             it[Keys.TELL_SPEAKERS_APART] ?: true,
             it[Keys.RECOGNISE_VOICES] ?: true,
             it[Keys.REMEMBER_VOICES] ?: true,
-            it[Keys.AUTO_NAME_VOICES] ?: false,
+            it[Keys.AUTO_NAME_VOICES] ?: true,
         )
     }.distinctUntilChanged()
 
@@ -114,7 +114,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun setRememberVoices(remember: Boolean) = answerVoicesQuestion(remember)
 
     suspend fun setSpeakerChoice(part: ModelPart, enabled: Boolean) {
-        require(part != ModelPart.SPEECH)
+        require(!part.isSpeech)
         set(if (part == ModelPart.SPEAKERS) Keys.TELL_SPEAKERS_APART else Keys.RECOGNISE_VOICES, enabled)
     }
 
@@ -193,8 +193,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun revokeConsent(part: ModelPart) {
         store.edit { prefs ->
             val legacy = prefs[Keys.CONSENT_AT]
-            if (legacy != null && part != ModelPart.SPEECH) {
-                ModelPart.entries.filter { it != ModelPart.SPEECH && it != part }.forEach { other ->
+            if (legacy != null && !part.isSpeech) {
+                ModelPart.entries.filter { !it.isSpeech && it != part }.forEach { other ->
                     if (prefs[consentKey(other)] == null) prefs[consentKey(other)] = legacy
                 }
                 prefs.remove(Keys.CONSENT_AT)
@@ -203,20 +203,27 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         }
     }
 
-    /** Compatibility for callers whose consent screen covers all optional parts together. */
+    /** Compatibility for callers whose consent screen covers Parakeet and optional parts together. */
     suspend fun recordConsent(at: Long, includeSpeech: Boolean = true, includeOptional: Boolean = true) = recordConsent(
         at,
-        ModelPart.entries.filter { if (it == ModelPart.SPEECH) includeSpeech else includeOptional }.toSet(),
+        buildSet {
+            if (includeSpeech) add(ModelPart.SPEECH)
+            if (includeOptional) {
+                add(ModelPart.SPEAKERS)
+                add(ModelPart.VOICES)
+            }
+        },
     )
 
     private fun consentKey(part: ModelPart): Preferences.Key<Long> = when (part) {
+        ModelPart.COHERE -> Keys.COHERE_CONSENT_AT
         ModelPart.SPEECH -> Keys.SPEECH_CONSENT_AT
         ModelPart.SPEAKERS -> Keys.SPEAKERS_CONSENT_AT
         ModelPart.VOICES -> Keys.VOICES_CONSENT_AT
     }
 
     private fun consentAt(prefs: Preferences, part: ModelPart): Long? =
-        prefs[consentKey(part)] ?: prefs[Keys.CONSENT_AT].takeIf { part != ModelPart.SPEECH }
+        prefs[consentKey(part)] ?: prefs[Keys.CONSENT_AT].takeIf { !part.isSpeech }
 
     private fun optionalConsentAt(prefs: Preferences): Long? {
         val speakers = consentAt(prefs, ModelPart.SPEAKERS)
@@ -224,6 +231,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         return if (speakers != null && voices != null) maxOf(speakers, voices) else null
     }
 
+    val cohereConsentAt: Flow<Long?> = key(Keys.COHERE_CONSENT_AT)
     val speechConsentAt: Flow<Long?> = key(Keys.SPEECH_CONSENT_AT)
 
     /** When the user pressed "Not now — keep the audio"; it suppresses the automatic consent screen. */
@@ -492,6 +500,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
          * and turning Experimental features off clears it.
          */
         val RETIRED_COHERE_FINAL_PROFILE = stringPreferencesKey("recognition.cohereFinalProfile")
+        val COHERE_CONSENT_AT = longPreferencesKey("models.cohereConsentAt")
         val SPEECH_CONSENT_AT = longPreferencesKey("models.speechConsentAt")
         val CONSENT_AT = longPreferencesKey("models.consentAt")
         val SPEAKERS_CONSENT_AT = longPreferencesKey("models.speakersConsentAt")

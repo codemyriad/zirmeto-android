@@ -4,6 +4,7 @@
 package io.codemyriad.zirmeto.ui.models
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,10 +19,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -90,19 +96,37 @@ fun ModelDownloadScreen(
                 color = c.ink,
             )
             if (state.parts.isNotEmpty() || state.optional != null) {
-                Benefits(state)
-                GuideLink(R.string.ui_offer_guide_link) { onEvent(ModelDownloadEvent.OpenGuide) }
-                GroupCard(bordered = true) {
-                    state.parts.forEach { PartRow(it.part.label(), it.bytes) }
-                    state.optional?.let { PartRow(stringResource(it.label()), state.optionalBytes) }
-                }
-                Remaining(state.parts.sumOf { it.bytes } + state.optionalBytes)
-                ModelDownloadFootnote(state, onEvent)
-                if (state.withNote) Explanation(R.string.ui_guide_wait)
+                DownloadBreakdown(state, onEvent)
             }
         }
         ModelDownloadActions(state, onEvent)
     }
+}
+
+@Composable
+private fun DownloadBreakdown(state: ModelDownloadUiState, onEvent: (ModelDownloadEvent) -> Unit) {
+    val totalBytes = state.parts.sumOf { it.bytes } + state.optionalBytes
+    var breakdownExpanded by rememberSaveable { mutableStateOf(true) }
+    Benefits(state)
+    GuideLink(R.string.ui_offer_guide_link) { onEvent(ModelDownloadEvent.OpenGuide) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { breakdownExpanded = !breakdownExpanded }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Remaining(totalBytes)
+    }
+    if (breakdownExpanded) {
+        GroupCard(bordered = true) {
+            state.parts.forEach { PartRow(it.part.label(), it.bytes) }
+            state.optional?.let { PartRow(stringResource(it.label()), state.optionalBytes) }
+        }
+    }
+    ModelDownloadFootnote(state, onEvent)
+    if (state.withNote) Explanation(R.string.ui_guide_wait)
 }
 
 @Composable
@@ -141,7 +165,7 @@ internal fun OptionalModel.label() = when (this) {
 
 private fun ModelDownloadUiState.heading(): Int = when {
     optional != null -> optional.label()
-    parts.any { it.part == ModelPartUi.SPEECH } -> R.string.ui_models_title
+    parts.any { it.part == ModelPartUi.COHERE || it.part == ModelPartUi.SPEECH } -> R.string.ui_models_title
     else -> R.string.ui_speakers_title
 }
 
@@ -154,6 +178,7 @@ private fun Benefits(state: ModelDownloadUiState) {
         null -> state.parts.forEach {
             Explanation(
                 when (it.part) {
+                    ModelPartUi.COHERE -> R.string.ui_guide_nano_offer
                     ModelPartUi.SPEECH -> R.string.ui_guide_parakeet
                     ModelPartUi.SPEAKERS -> R.string.ui_tell_apart_description
                     ModelPartUi.VOICES -> R.string.ui_guide_voices
@@ -161,7 +186,10 @@ private fun Benefits(state: ModelDownloadUiState) {
             )
         }
     }
-    if (state.optional != OptionalModel.NANO && state.parts.none { it.part == ModelPartUi.SPEECH }) {
+    if (
+        state.optional != OptionalModel.NANO &&
+        state.parts.none { it.part == ModelPartUi.COHERE || it.part == ModelPartUi.SPEECH }
+    ) {
         Explanation(R.string.ui_guide_offline)
     }
 }
@@ -186,7 +214,7 @@ private fun PartRow(label: String, bytes: Long) {
             color = c.ink,
         )
         Text(
-            text = Sizes.storage(bytes),
+            text = Sizes.downloadMegabytes(bytes),
             style = ZirmetoTheme.type.monoSize,
             color = c.text2,
         )
@@ -211,10 +239,14 @@ private fun ModelDownloadActions(state: ModelDownloadUiState, onEvent: (ModelDow
             )
         }
         if (state.parts.isNotEmpty() || state.optional != null) {
+            val totalBytes = state.parts.sumOf { it.bytes } + state.optionalBytes
+            val buttonLabel = when {
+                state.withNote -> stringResource(R.string.ui_models_download_and_transcribe)
+                totalBytes > 0L -> stringResource(R.string.ui_models_download_size, Sizes.downloadMegabytes(totalBytes))
+                else -> stringResource(R.string.ui_models_download)
+            }
             PrimaryButton(
-                text = stringResource(
-                    if (state.withNote) R.string.ui_models_download_and_transcribe else R.string.ui_models_download,
-                ),
+                text = buttonLabel,
                 onClick = { onEvent(ModelDownloadEvent.Download) },
                 size = PrimaryButtonSize.Large,
                 busy = state.busy,

@@ -68,7 +68,7 @@ internal fun Explanation(label: Int) {
 @Composable
 internal fun Remaining(bytes: Long) {
     Text(
-        stringResource(R.string.ui_guide_remaining, Sizes.storage(bytes)),
+        stringResource(R.string.ui_guide_remaining, Sizes.downloadMegabytes(bytes)),
         style = ZirmetoTheme.type.button,
         color = ZirmetoTheme.colors.ink,
     )
@@ -93,7 +93,7 @@ private fun Model(model: GuideModel) {
             modelStatusLabel(model.status)
         model.status != ModelStatusUi.Ready -> stringResource(R.string.ui_status_not_downloaded)
         model.selected -> stringResource(R.string.ui_status_in_use)
-        model.name == R.string.ui_model_cohere_nano -> stringResource(R.string.ui_included)
+        model.name == R.string.ui_model_whistle -> stringResource(R.string.ui_included)
         else -> stringResource(R.string.ui_status_downloaded)
     }
     Column(Modifier.semantics(mergeDescendants = true) {}) {

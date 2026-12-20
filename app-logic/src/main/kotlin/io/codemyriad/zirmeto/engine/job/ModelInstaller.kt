@@ -96,52 +96,67 @@ class ModelInstaller(private val store: ModelStore, private val io: CoroutineDis
 
     private fun installBlocking(parts: Set<ModelPart>, onProgress: (DownloadProgress) -> Unit): InstallOutcome {
         val missing = ModelPlan.of(store::ready).missing.filter { it.part in parts }
-        // A Parakeet installed earlier without its detector: the detector alone is fetched (best effort).
-        val speechMissing = missing.any { it.part == ModelPart.SPEECH }
-        val detectorOnly = ModelPart.SPEECH in parts && !speechMissing && !store.ready(ModelCatalog.VAD)
+        // A speech engine installed earlier without its detector: the detector alone is fetched (best effort).
+        val speechPart = parts.firstOrNull { it.isSpeech }
+        val speechMissing = speechPart != null && missing.any { it.part == speechPart }
+        val detectorOnly = speechPart != null && !speechMissing && !store.ready(ModelCatalog.VAD)
         return when {
             missing.isEmpty() && !detectorOnly -> InstallOutcome.Installed()
-            // Parakeet installed means consent, so a refusal here always has something missing to report.
             !store.consented() -> InstallOutcome.NeedsConsent(ModelPlan(missing).totalBytes)
-            else -> installMissing(missing, detectorOnly, onProgress)
+            else -> installMissing(missing, speechPart, detectorOnly, onProgress)
         }
     }
 
     private fun installMissing(
         missing: List<ModelPlan.Item>,
+        speechPart: ModelPart?,
         detectorOnly: Boolean,
         onProgress: (DownloadProgress) -> Unit,
     ): InstallOutcome {
         val online = store.hasValidatedNetwork()
-        val attempted = missing.filter { it.part == ModelPart.SPEECH || online }
+        val attempted = missing.filter { it.part.isSpeech || online }
         val skipped = missing.map { it.part }.filter { part -> attempted.none { it.part == part } }.toMutableSet()
         val failed = LinkedHashMap<ModelPart, DownloadError>()
-        // SPEECH comes first; when it fails nothing else is tried. A failed best-effort part does not stop the next.
-        var speechError: DownloadError? = null
-        var speechFreeBytes = 0L
+        var speechError: InstallOutcome.Failed? = null
         for (item in attempted) {
             if (speechError != null) break
             checkActive()
-            // Each part is checked against what is free now, after the parts installed before it.
             val requiredFreeBytes = ModelPlan(listOf(item)).requiredFreeBytes
-            val space = store.usableBytes() >= requiredFreeBytes
-            val error = if (space) {
-                attempt(item, skipped, onProgress, singlePart = missing.size == 1)
-            } else {
-                DownloadError.NOT_ENOUGH_STORAGE
-            }
-            if (item.part == ModelPart.SPEECH) {
-                speechError = error
-                speechFreeBytes = requiredFreeBytes
-            } else if (error != null) {
-                failed[item.part] = error
+            val error = attemptPart(item, requiredFreeBytes, skipped, onProgress, missing.size == 1)
+            if (error != null) {
+                if (item.part.isSpeech) {
+                    speechError = InstallOutcome.Failed(item.part, error, requiredFreeBytes)
+                } else {
+                    failed[item.part] = error
+                }
             }
         }
-        if (speechError == null && online && detectorOnly) {
-            installPart(ModelPlan.Item(ModelPart.SPEECH, listOf(ModelCatalog.VAD)), onProgress)
+        if (speechError != null) return speechError
+        installDetectorIfNeeded(speechPart, online, detectorOnly, onProgress)
+        return InstallOutcome.Installed(skipped, failed)
+    }
+
+    private fun attemptPart(
+        item: ModelPlan.Item,
+        requiredFreeBytes: Long,
+        skipped: MutableSet<ModelPart>,
+        onProgress: (DownloadProgress) -> Unit,
+        singlePart: Boolean,
+    ): DownloadError? = if (store.usableBytes() >= requiredFreeBytes) {
+        attempt(item, skipped, onProgress, singlePart)
+    } else {
+        DownloadError.NOT_ENOUGH_STORAGE
+    }
+
+    private fun installDetectorIfNeeded(
+        speechPart: ModelPart?,
+        online: Boolean,
+        detectorOnly: Boolean,
+        onProgress: (DownloadProgress) -> Unit,
+    ) {
+        if (online && detectorOnly && speechPart != null) {
+            installPart(ModelPlan.Item(speechPart, listOf(ModelCatalog.VAD)), onProgress)
         }
-        return speechError?.let { InstallOutcome.Failed(ModelPart.SPEECH, it, speechFreeBytes) }
-            ?: InstallOutcome.Installed(skipped, failed)
     }
 
     /** A combined plan waits for the diarizer before installing VOICES; a single-part download is independent. */

@@ -196,4 +196,63 @@ class GraphModelDownloadPortsTest {
             graph.close()
         }
     }
+
+    @Test fun defaultSetupCoversCohereDiarizationAndCamppAndReusesVerifiedInstall() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val modelRoot = folder.newFolder("d1664-models")
+        val paths = AppPaths(folder.newFolder("d1664-root"), folder.newFolder("d1664-cache"), modelRoot = modelRoot)
+        val graph = AppGraph(
+            context,
+            AppGraph.Config(
+                paths = paths,
+                dispatchers = ZirmetoDispatchers(Dispatchers.IO, Dispatchers.Default, Dispatchers.Unconfined),
+                fetcher = ModelFetcher { _, _, _ -> error("No download before explicit consent") },
+                cohereStore = {
+                    object : io.codemyriad.zirmeto.processing.CohereNanoStore {
+                        override val runtimeAvailable = true
+                        override fun ready(
+                            model: io.codemyriad.zirmeto.core.models.ModelDescriptor,
+                        ) = model.ready(modelRoot)
+                        override fun usableBytes() = Long.MAX_VALUE
+                        override fun installBlocking(
+                            model: io.codemyriad.zirmeto.core.models.ModelDescriptor,
+                            progress: (Long, Boolean) -> Unit,
+                        ) = error("No download before explicit consent")
+                    }
+                },
+            ),
+        )
+        try {
+            withTimeout(10_000) { graph.ready.await() }
+            assertEquals(SpeechModel.COHERE_NANO, graph.speech.selected())
+            val ports = GraphModelDownloadPorts(graph, context)
+            val fresh = ports.plan()
+            assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES), fresh.parts)
+            assertEquals(392L, fresh.totalRemainingMegabytesCeil)
+            assertFalse(graph.transcriptionConsented())
+
+            // Simulate existing verified build 75 Cohere + VAD + Diarization + CAM++ on disk across an app update.
+            for (model in listOf(
+                ModelCatalog.COHERE_NANO,
+                ModelCatalog.VAD,
+                ModelCatalog.DIARIZATION,
+                ModelCatalog.VOICEPRINT,
+            )) {
+                val directory = model.directory(modelRoot)
+                check(directory.mkdirs() || directory.isDirectory)
+                model.artifacts.forEach { artifact ->
+                    RandomAccessFile(File(directory, artifact.name), "rw").use { it.setLength(artifact.size) }
+                }
+                File(directory, model.markerFile).writeText(model.markerValue)
+            }
+            graph.models.refresh()
+            graph.cohere.refresh()
+            assertTrue(ports.plan().isEmpty)
+            assertTrue(graph.transcriptionConsented())
+            val speakers = graph.settings.speakerChoices.first()
+            assertTrue(speakers.tellApart && speakers.recognise && speakers.remember && speakers.autoName)
+        } finally {
+            graph.close()
+        }
+    }
 }

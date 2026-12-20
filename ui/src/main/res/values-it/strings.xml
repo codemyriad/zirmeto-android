@@ -276,6 +276,7 @@
 
     <!-- Download dei modelli. -->
     <string name="ui_models_download">Scarica</string>
+    <string name="ui_models_download_size">Scarica %1$s</string>
     <string name="ui_part_downloading_speech">Download del riconoscimento vocale — %1$d%%</string>
     <string name="ui_part_downloading_speakers">Download della distinzione delle voci — %1$d%%</string>
     <string name="ui_part_downloading_voices">Download del riconoscimento delle voci — %1$d%%</string>

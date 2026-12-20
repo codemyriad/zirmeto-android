@@ -337,6 +337,6 @@ class ModelDownloadViewModelTest {
 
     private companion object {
         const val NOTE = "note-1"
-        val FRESH = ModelPlan.of { false }
+        val FRESH = ModelPlan.forSpeech(io.codemyriad.zirmeto.core.models.SpeechModel.PARAKEET) { false }
     }
 }

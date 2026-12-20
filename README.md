@@ -2,7 +2,7 @@
 
 Zirmeto records audio and makes the transcript on your phone. It labels the speakers and can remember the voices of the people that you name. It keeps the audio and the timed words together in one `.opus` file. Any audio player plays this file, and other Zirmeto software reads the transcript in it.
 
-Cohere Transcribe 2 Nano and Silero VAD come with the app. New jobs use Cohere offline unless you select an installed Parakeet Ultra in Settings › Transcription. The Parakeet model is [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, a further-trained NVIDIA Parakeet TDT 0.6B v3 for 25 European languages.
+You can record, save and play audio offline on a fresh install. One user-initiated setup downloads Cohere Transcribe 2 Nano, speaker separation (Nemotron) and saved-voice recognition (CAM++) together from `dist.gocassini.com` (~390 MB total for all three) and reuses the verified weights across app updates. Settings › Transcription also lets you download [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, a further-trained NVIDIA Parakeet TDT 0.6B v3 for 25 European languages.
 
 **[Download the latest release](https://github.com/codemyriad/zirmeto-android/releases/latest)** · [Changelog](CHANGELOG.md)
 

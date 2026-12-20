@@ -60,12 +60,11 @@ interface CohereNanoStore {
     fun <T> session(block: () -> T): T = block()
 }
 
-/** The production store streams bundled assets. Serialize first use across startup and new jobs. */
+/** Explicit user-initiated installer for Cohere Transcribe 2 Nano. Never fetches on refresh or launch. */
 class CohereNanoInstall(
     private val store: CohereNanoStore,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-    private val bundled: Boolean = false,
     private val warn: (String, Throwable?) -> Unit = { _, _ -> },
 ) {
     private val state = MutableStateFlow<CohereNanoStatus>(CohereNanoStatus.Checking)
@@ -73,13 +72,9 @@ class CohereNanoInstall(
 
     @Volatile private var running: Job? = null
 
-    /** Reads the installed state again; an install in flight keeps its progress. */
+    /** Reads the installed state again; an install in flight keeps its progress. Never downloads. */
     suspend fun refresh(): CohereNanoStatus = refreshLock.withLock {
-        val result = refreshState()
-        if (bundled && (result == CohereNanoStatus.NotDownloaded || result is CohereNanoStatus.Failed)) {
-            install()?.join()
-        }
-        state.value
+        refreshState()
     }
 
     private val refreshLock = Mutex()
@@ -156,7 +151,7 @@ class CohereNanoInstall(
     private fun installBlocking() {
         val missing = listOf(ModelCatalog.VAD, ModelCatalog.COHERE_NANO).filterNot(store::ready)
         if (missing.isEmpty()) return
-        val needed = missing.sumOf { if (bundled) it.artifactBytes else it.installBytes } + ArtifactFetcher.SLACK_BYTES
+        val needed = missing.sumOf { it.installBytes } + ArtifactFetcher.SLACK_BYTES
         if (store.usableBytes() < needed) throw UserFacingException(Failure.SPACE, "needs $needed bytes")
         val total = missing.sumOf { it.downloadBytes }.coerceAtLeast(1)
         var completed = 0L

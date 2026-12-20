@@ -2,7 +2,7 @@
 # Prepare the native inputs of the build:
 #   1. the pinned libopus source in .tools/opus/source (Gradle compiles libzirmeto_opus.so from it);
 #   2. the pinned transcribe.cpp source in .tools/transcribe/source (Gradle compiles libzirmeto_transcribe.so, the
-#      runtime of the bundled Cohere Transcribe 2 Nano model, from it);
+#      runtime of the downloaded Cohere Transcribe 2 Nano model, from it);
 #   3. the pinned sherpa-onnx AAR in native/m2, taken from the first source that works:
 #      native/m2 itself, the legacy app/libs copy, the GitHub release, a build from source.
 #

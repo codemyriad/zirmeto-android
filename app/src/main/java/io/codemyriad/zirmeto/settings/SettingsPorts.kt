@@ -185,7 +185,10 @@ class GraphSettingsPorts(private val graph: AppGraph) : SettingsPorts {
 
     override val cohereNano: Flow<CohereNanoStatus> get() = graph.cohere.status
 
-    override fun cancelCohereNano() = graph.cohere.cancel()
+    override fun cancelCohereNano() {
+        graph.cohere.cancel()
+        graph.installOwner.cancel()
+    }
 
     override suspend fun removeCohereNano() {
         try {

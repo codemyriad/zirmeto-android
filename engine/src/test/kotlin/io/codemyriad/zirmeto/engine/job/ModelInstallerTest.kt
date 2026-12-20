@@ -32,7 +32,8 @@ class ModelInstallerTest {
     @Test fun withoutConsentNothingIsFetchedAndTheNetworkIsNotAsked() = runBlocking {
         val store = FakeStore(consent = false)
         val outcome = ModelInstaller(store).install(all) { fail("No progress without consent") }
-        assertEquals(InstallOutcome.NeedsConsent(ModelPlan.of { false }.totalBytes), outcome)
+        val expected = ModelPlan.forSpeech(io.codemyriad.zirmeto.core.models.SpeechModel.PARAKEET) { false }.totalBytes
+        assertEquals(InstallOutcome.NeedsConsent(expected), outcome)
         assertEquals(emptyList<ModelDescriptor>(), store.attempts)
         assertEquals(0, store.networkChecks)
         assertEquals(0, store.spaceChecks)

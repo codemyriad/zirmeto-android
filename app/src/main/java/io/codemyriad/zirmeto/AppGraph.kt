@@ -91,7 +91,6 @@ import io.codemyriad.zirmeto.playback.SessionPlayer
 import io.codemyriad.zirmeto.playback.SettingsSpeedStore
 import io.codemyriad.zirmeto.processing.AndroidThermalMonitor
 import io.codemyriad.zirmeto.processing.AppVisibility
-import io.codemyriad.zirmeto.processing.CohereNanoStatus
 import io.codemyriad.zirmeto.processing.CohereNanoStore
 import io.codemyriad.zirmeto.processing.ForegroundServiceStarter
 import io.codemyriad.zirmeto.processing.ModelInstallOwner
@@ -254,10 +253,9 @@ class AppGraph(context: Context, val config: Config) {
 
     val settings: SettingsRepository =
         SettingsRepository.create(paths, CoroutineScope(appScope.coroutineContext + dispatchers.io))
-    private val speechFetcher = BundledSpeechFetcher(app.assets, config.fetcher)
-    val models = ModelRepository(paths, settings, dispatchers, speechFetcher, config.clock)
+    val models = ModelRepository(paths, settings, dispatchers, config.fetcher, config.clock)
 
-    /** Cohere uses the packaged assets independently of optional download consent. */
+    /** Cohere is downloaded once on explicit user consent and persisted across app updates. */
     val cohere = RepositoryCohereNanoStore.install(config.cohereStore?.invoke(this), this)
     val semantic: SemanticModelDownload = SemanticModelDownload(
         models,
@@ -328,8 +326,6 @@ class AppGraph(context: Context, val config: Config) {
         val raw = if (model == SpeechModel.PARAKEET) {
             engines
         } else if (model == SpeechModel.COHERE_NANO) {
-            val prepared = cohere.refresh()
-            if (prepared is CohereNanoStatus.Failed) throw UserFacingException(prepared.failure)
             InstalledEngines.withCohere(
                 style = style,
                 engines = engines,
@@ -352,12 +348,9 @@ class AppGraph(context: Context, val config: Config) {
     }
 
     suspend fun downloadPlan(model: SpeechModel? = null): ModelPlan {
+        val activeSpeech = (model ?: speech.selected()).speechPart
         val plan = models.plan()
-        return if (!(model ?: speech.selected()).needsParakeet) {
-            ModelPlan(plan.missing.filterNot { it.part == ModelPart.SPEECH })
-        } else {
-            plan
-        }
+        return ModelPlan(plan.missing.filterNot { it.part.isSpeech && it.part != activeSpeech })
     }
 
     /** Whether the UI may change the draft names of a note; the job closes it at step 6. */

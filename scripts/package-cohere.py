@@ -1,10 +1,8 @@
-"""Stage pinned seekable Zstandard assets and shared ONNX Runtime C headers."""
+"""Stage shared ONNX Runtime C headers for native compilation. Speech model weights are never bundled."""
 
 import hashlib
 import subprocess
 from pathlib import Path
-
-from apk_models import PINS  # apk_models.py
 
 ROOT = Path(__file__).resolve().parents[1] / '.tools/cohere-package'
 
@@ -28,9 +26,6 @@ def fetch(path, url, size, digest):
         raise ValueError(f'Pin mismatch for {path.name}')
     partial.replace(path)
 
-
-for name, (size, digest) in PINS.items():
-    fetch(ROOT / name, f'https://dist.gocassini.com/models/files/{digest}/{Path(name).name}', size, digest)
 
 headers = 'https://raw.githubusercontent.com/microsoft/onnxruntime/v1.23.2/include/onnxruntime/core/session'
 for name, size, digest in [

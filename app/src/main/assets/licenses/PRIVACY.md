@@ -1,6 +1,6 @@
 # Privacy
 
-Zirmeto for Android processes and stores your recordings, transcripts and voiceprints on your phone. Zirmeto does not upload them to its servers. Android can include them in your encrypted cloud backup and copy them directly to a new phone, as described below. Zirmeto has no accounts, no advertising, no analytics and no crash reports. The app connects to the internet only to download optional models, and only after you agree. If you bind your own Zirmeto recorder, the app also exchanges recordings and transcripts with that recorder over Bluetooth, and with no other device (see "Your Zirmeto recorder"). Cohere Transcribe 2 Nano and its speech detector come with the app and work offline from the first launch.
+Zirmeto for Android processes and stores your recordings, transcripts and voiceprints on your phone. Zirmeto does not upload them to its servers. Android can include them in your encrypted cloud backup and copy them directly to a new phone, as described below. Zirmeto has no accounts, no advertising, no analytics and no crash reports. The app connects to the internet only to download speech and speaker models, and only after you agree. If you bind your own Zirmeto recorder, the app also exchanges recordings and transcripts with that recorder over Bluetooth, and with no other device (see "Your Zirmeto recorder"). You can record, save and play audio offline before downloading any model; downloaded weights stay on your phone across app updates.
 
 This file applies to Zirmeto for Android 0.2 and later. The app shows the same text on its Licenses screen.
 
@@ -54,10 +54,12 @@ Zirmeto downloads no model before you agree. The "Transcribe on this phone" scre
 
 Zirmeto downloads all models from one host, `dist.gocassini.com`, the model host of Zirmeto:
 
-- Speech recognition (Parakeet Ultra, INT8)
-- Optional semantic search (EmbeddingGemma 2, INT8), only when you push "Download" on its row under On-device models
+- Recommended speech recognition (Cohere Transcribe 2 Nano, Q4_K_M)
+- Speech detection (Silero VAD)
 - Telling speakers apart (NVIDIA Nemotron-3-Diarization, INT8)
 - Recognising saved voices (3D-Speaker CAM++)
+- Optional speech recognition (Parakeet Ultra, INT8)
+- Optional semantic search (EmbeddingGemma 2, INT8), only when you push "Download" on its row under On-device models
 - Optional meeting titles (Qwen3.5 0.8B, Q4_K_M), only when you push "Download" on its row in Settings › Transcription
 
 Before a download, Zirmeto reads the list of models on this host (`https://dist.gocassini.com/manifest.json`). Zirmeto uses this list only to find the files. The app contains the exact version of each model and the hash of each file. If the list does not give these versions and these files, Zirmeto downloads nothing. Zirmeto never downloads a newer version of a model that it does not know.

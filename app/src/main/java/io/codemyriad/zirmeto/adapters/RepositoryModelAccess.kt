@@ -22,13 +22,13 @@ class RepositoryModelAccess(
     private val owner: ModelInstallOwner,
     private val network: NetworkCheck,
 ) : ModelAccess {
-    override suspend fun consented(): Boolean = models.speechConsented()
+    override suspend fun consented(): Boolean = models.cohereConsented() || models.speechConsented()
 
     override fun ready(part: ModelPart): Boolean = models.readyBlocking(part)
 
     override fun plan(): ModelPlan = ModelPlan(
         ModelPlan.of(modelRoot).missing.filter { item ->
-            item.part == ModelPart.SPEECH || models.optionalDownloadsConsented(item.part)
+            item.part.isSpeech || models.optionalDownloadsConsented(item.part)
         },
     )
 
@@ -62,7 +62,7 @@ class RepositoryModelStore(
         models.installModelBlocking(model, progress)
 
     override fun <T> session(parts: Set<ModelPart>, block: () -> T): T =
-        models.installSession(ModelCatalog.PARAKEET.takeIf { ModelPart.SPEECH in parts }, block)
+        models.installSession(parts.firstOrNull { it.isSpeech }?.primary, block)
 }
 
 /** Before first install the model root may not exist, so query its nearest existing parent. */

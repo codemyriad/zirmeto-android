@@ -55,22 +55,22 @@ class CohereNanoInstallTest {
         return CohereNanoInstall(store, this, dispatcher)
     }
 
-    @Test fun bundledFirstUseNeedsOnlyDecodedSpaceAndDoesNotInstallTwice() = runTest {
-        val decoded = ModelCatalog.COHERE_NANO.artifactBytes + ModelCatalog.VAD.artifactBytes
-        val store = FakeStore(free = decoded + io.codemyriad.zirmeto.core.models.ArtifactFetcher.SLACK_BYTES)
-        val cohere = CohereNanoInstall(store, this, StandardTestDispatcher(testScheduler), bundled = true)
-        repeat(2) { assertEquals(CohereNanoStatus.Ready, cohere.refresh()) }
-        assertEquals(listOf(ModelCatalog.VAD_DIST_ID, ModelCatalog.COHERE_NANO_DIST_ID), store.fetched)
-        assertEquals(1, store.sessions)
+    @Test fun refreshNeverDownloadsOrExtractsWithoutExplicitInstall() = runTest {
+        val store = FakeStore()
+        val cohere = install(store)
+        repeat(2) { assertEquals(CohereNanoStatus.NotDownloaded, cohere.refresh()) }
+        assertTrue(store.fetched.isEmpty())
+        assertEquals(0, store.sessions)
     }
 
-    @Test fun bundledInstallCanRetryAfterFreeingSpace() = runTest {
-        val store = FakeStore(free = 0L)
-        val cohere = CohereNanoInstall(store, this, StandardTestDispatcher(testScheduler), bundled = true)
-        assertEquals(CohereNanoStatus.Failed(Failure.SPACE), cohere.refresh())
-        assertTrue(store.fetched.isEmpty())
-        store.free = Long.MAX_VALUE
+    @Test fun refreshReusesExistingVerifiedInstallWithZeroTransfer() = runTest {
+        val store = FakeStore(installed = mutableSetOf(ModelCatalog.COHERE_NANO, ModelCatalog.VAD))
+        val cohere = install(store)
         assertEquals(CohereNanoStatus.Ready, cohere.refresh())
+        assertTrue(cohere.readyBlocking())
+        assertNull(cohere.install())
+        assertTrue(store.fetched.isEmpty())
+        assertEquals(0, store.sessions)
     }
 
     @Test fun aPhoneWithoutTheRuntimeOffersNothing() = runTest {

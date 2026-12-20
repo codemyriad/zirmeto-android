@@ -70,7 +70,9 @@ class TranscriptionJobFactory(private val graph: AppGraph) : ProcessingJobFactor
             noteId,
             catalogue.jobStorage,
             catalogue.jobVoices,
-            SelectedModelAccess(graph.modelAccess, choices),
+            SelectedModelAccess(graph.modelAccess, choices) {
+                model.speechPart?.let { graph.models.consented(it) } ?: true
+            },
             engines,
             graph.jobEnvironment,
             model,
