@@ -254,7 +254,10 @@ class GraphModelDownloadPortsTest {
             assertTrue(graph.transcriptionConsented())
             val speakers = graph.settings.speakerChoices.first()
             assertTrue(speakers.tellApart && speakers.recognise && speakers.remember && speakers.autoName)
-            ports.recordConsent(setOf(ModelPart.COHERE))
+            // D-1662: combined setup and verified CAM++ retire the legacy second recognition opt-in.
+            assertTrue(io.codemyriad.zirmeto.note.GraphNotePorts(graph, context).voicesQuestionAsked.first())
+            ports.recordConsent(setOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES))
+            assertTrue(graph.settings.voicesQuestionAsked.first())
             graph.models.removeCohereNano()
             graph.cohere.refresh()
             assertFalse(graph.transcriptionConsented())

@@ -183,7 +183,11 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }.distinctUntilChanged()
 
     suspend fun recordConsent(at: Long, parts: Set<ModelPart>) {
-        store.edit { prefs -> parts.forEach { prefs[consentKey(it)] = at } }
+        store.edit { prefs ->
+            parts.forEach { prefs[consentKey(it)] = at }
+            // D-1662: accepting saved-voice recognition in the combined setup retires the second recognition opt-in.
+            if (ModelPart.VOICES in parts) prefs[Keys.VOICES_QUESTION_ASKED] = true
+        }
     }
 
     /**

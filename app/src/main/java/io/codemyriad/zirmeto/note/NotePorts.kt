@@ -295,7 +295,10 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override val voiceModelReady: Flow<Boolean>
         get() = graph.models.status.map { it[ModelPart.VOICES] == ModelStatus.Ready }.distinctUntilChanged()
     override val rememberVoices: Flow<Boolean> get() = graph.settings.speakerChoices.map { it.remember }
-    override val voicesQuestionAsked: Flow<Boolean> get() = graph.settings.voicesQuestionAsked
+    override val voicesQuestionAsked: Flow<Boolean>
+        get() = graph.settings.voicesQuestionAsked.combine(voiceModelReady) { asked, ready ->
+            asked || ready
+        }.distinctUntilChanged()
 
     override suspend fun answerVoicesQuestion(remember: Boolean?) = graph.settings.answerVoicesQuestion(remember)
 
