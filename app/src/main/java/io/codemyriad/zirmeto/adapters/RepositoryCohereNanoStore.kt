@@ -1,6 +1,5 @@
 package io.codemyriad.zirmeto.adapters
 
-import android.util.Log
 import io.codemyriad.zirmeto.AppGraph
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelDescriptor
@@ -34,15 +33,7 @@ class RepositoryCohereNanoStore(
         /** The app's [CohereNanoInstall] over [store], or over [models] when null (tests pass a fake store). */
         fun install(store: CohereNanoStore?, graph: AppGraph): CohereNanoInstall {
             val files = store ?: RepositoryCohereNanoStore(graph.models, graph.paths.modelRoot)
-            return CohereNanoInstall(
-                files,
-                graph.appScope,
-                graph.dispatchers.io,
-            ) { message, error ->
-                Log.w(TAG, message, error)
-            }
+            return CohereNanoInstall(files, graph.dispatchers.io)
         }
-
-        private const val TAG = "CohereNano"
     }
 }

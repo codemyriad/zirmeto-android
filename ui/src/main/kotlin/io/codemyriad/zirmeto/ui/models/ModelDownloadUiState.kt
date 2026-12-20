@@ -27,4 +27,4 @@ data class ModelDownloadUiState(
 @Immutable
 data class ModelPartSizeUi(val part: ModelPartUi, val bytes: Long)
 
-enum class OptionalModel { NANO, SEARCH, TITLE }
+enum class OptionalModel { SEARCH, TITLE }

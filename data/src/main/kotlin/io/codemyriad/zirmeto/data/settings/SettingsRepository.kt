@@ -85,11 +85,13 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }
 
     val speakerChoices: Flow<SpeakerChoices> = preferences.map {
+        val legacyUpgraded = it[Keys.COHERE_CONSENT_AT] == null &&
+            (it[Keys.CONSENT_AT] != null || it[Keys.SPEECH_CONSENT_AT] != null)
         SpeakerChoices(
             it[Keys.TELL_SPEAKERS_APART] ?: true,
             it[Keys.RECOGNISE_VOICES] ?: true,
             it[Keys.REMEMBER_VOICES] ?: true,
-            it[Keys.AUTO_NAME_VOICES] ?: true,
+            it[Keys.AUTO_NAME_VOICES] ?: !legacyUpgraded,
         )
     }.distinctUntilChanged()
 
@@ -185,8 +187,12 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     suspend fun recordConsent(at: Long, parts: Set<ModelPart>) {
         store.edit { prefs ->
             parts.forEach { prefs[consentKey(it)] = at }
-            // D-1662: accepting saved-voice recognition in the combined setup retires the second recognition opt-in.
-            if (ModelPart.VOICES in parts) prefs[Keys.VOICES_QUESTION_ASKED] = true
+            // D-1662: accepting saved-voice recognition in the combined setup retires the second recognition opt-in
+            // and enables automatic saved-voice recognition unless the user explicitly opted out.
+            if (ModelPart.VOICES in parts) {
+                prefs[Keys.VOICES_QUESTION_ASKED] = true
+                if (prefs[Keys.AUTO_NAME_VOICES] == null) prefs[Keys.AUTO_NAME_VOICES] = true
+            }
         }
     }
 

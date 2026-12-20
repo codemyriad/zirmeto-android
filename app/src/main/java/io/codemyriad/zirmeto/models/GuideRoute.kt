@@ -102,7 +102,6 @@ private fun List<ModelDescriptor>.missingBytes(root: File) =
 /** Match the separate preflights of CohereNanoInstall, SemanticModelDownload and SummaryModels. */
 internal fun optionalOffer(model: OptionalModel, root: File): ModelDownloadUiState? {
     val missing = when (model) {
-        OptionalModel.NANO -> nanoModels
         OptionalModel.SEARCH -> searchModels
         OptionalModel.TITLE -> listOf(titleModel)
     }.filterNot { it.ready(root) }
@@ -131,7 +130,6 @@ internal fun OptionalDownloadRoute(graph: AppGraph, model: OptionalModel, naviga
             ModelDownloadEvent.OpenSources -> navigator.open(modelDetails)
             ModelDownloadEvent.Download -> {
                 when (model) {
-                    OptionalModel.NANO -> graph.cohere.install()
                     OptionalModel.SEARCH -> graph.semantic.download()
                     OptionalModel.TITLE -> graph.summaries.models.install(titleModel)
                 }

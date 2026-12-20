@@ -158,7 +158,6 @@ private fun ModelDownloadFootnote(state: ModelDownloadUiState, onEvent: (ModelDo
 private val TitleTrim = 1.dp
 
 internal fun OptionalModel.label() = when (this) {
-    OptionalModel.NANO -> R.string.ui_model_cohere_nano
     OptionalModel.SEARCH -> R.string.ui_semantic_name
     OptionalModel.TITLE -> R.string.ui_title_label
 }
@@ -172,7 +171,6 @@ private fun ModelDownloadUiState.heading(): Int = when {
 @Composable
 private fun Benefits(state: ModelDownloadUiState) {
     when (state.optional) {
-        OptionalModel.NANO -> Explanation(R.string.ui_guide_nano_offer)
         OptionalModel.SEARCH -> Explanation(R.string.ui_guide_search)
         OptionalModel.TITLE -> Explanation(R.string.ui_guide_refine)
         null -> state.parts.forEach {
@@ -186,10 +184,7 @@ private fun Benefits(state: ModelDownloadUiState) {
             )
         }
     }
-    if (
-        state.optional != OptionalModel.NANO &&
-        state.parts.none { it.part == ModelPartUi.COHERE || it.part == ModelPartUi.SPEECH }
-    ) {
+    if (state.parts.none { it.part == ModelPartUi.COHERE || it.part == ModelPartUi.SPEECH }) {
         Explanation(R.string.ui_guide_offline)
     }
 }

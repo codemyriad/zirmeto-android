@@ -308,6 +308,32 @@ class ReconcileOnStartTest {
         assertTrue(checkpoints.load(queued) is CheckpointLoad.Valid)
     }
 
+    @Test fun aPausedIncludedWhistleJobMigratesToNeedsConsentUnderTheActiveEngine() = runTest {
+        val whistle = h.db.jobs()
+        val entity = io.codemyriad.zirmeto.data.db.JobEntity(
+            noteId = paused,
+            seq = 1,
+            kind = JobKind.TRANSCRIBE,
+            state = JobState.PAUSED,
+            pauseReason = PauseReason.USER,
+            speechIdentity = io.codemyriad.zirmeto.core.models.SpeechModel.INCLUDED.identity,
+            doneMs = 28_000,
+            words = 3,
+            enqueuedAt = h.now,
+            updatedAt = h.now,
+        )
+        whistle.insert(entity)
+
+        jobs.reconcileOnStart(null)
+
+        val migrated = job(paused)
+        assertEquals(JobState.NEEDS_CONSENT, migrated.state)
+        assertEquals(null, migrated.pauseReason)
+        assertEquals(0L, migrated.doneMs)
+        assertEquals(0, migrated.words)
+        assertTrue(migrated.speechIdentity != io.codemyriad.zirmeto.core.models.SpeechModel.INCLUDED.identity)
+    }
+
     @Test fun aVoiceFileThatCannotBeReadKeepsTheMarkerForTheNextStart() = runTest {
         row(sealed, JobState.RUNNING)
         save(sealed)

@@ -259,6 +259,22 @@ class JobRepository(
             deleteOrphanWork(noteId, report)
             return
         }
+        // D-1664: Whistle is retired. Move unfinished Included jobs to NEEDS_CONSENT under the active engine.
+        if (SpeechModel.identityOrNull(job.speechIdentity) == SpeechModel.INCLUDED) {
+            jobs.update(
+                job.copy(
+                    state = JobState.NEEDS_CONSENT,
+                    speechIdentity = newSpeechIdentity(),
+                    pauseReason = null,
+                    failure = null,
+                    doneMs = 0,
+                    words = 0,
+                    attempts = 0,
+                    updatedAt = clock(),
+                ),
+            )
+            return
+        }
         when (job.state) {
             JobState.RUNNING -> reconcileRunning(job, checkpoints.load(noteId), report)
             JobState.PAUSED -> reconcilePaused(job, checkpoints.load(noteId), report)
@@ -350,10 +366,15 @@ class JobRepository(
     ): JobEntity {
         val now = clock()
         val seq = (jobs.maxSeq() ?: 0) + 1
+        val retiredIncluded = existing != null &&
+            SpeechModel.identityOrNull(existing.speechIdentity) == SpeechModel.INCLUDED
         val job = existing?.copy(
             seq = seq,
             kind = kind,
             state = JobState.QUEUED,
+            speechIdentity = if (retiredIncluded) speechIdentity ?: newSpeechIdentity(recordingStyle) else existing.speechIdentity,
+            doneMs = if (retiredIncluded) 0 else existing.doneMs,
+            words = if (retiredIncluded) 0 else existing.words,
             pauseReason = null,
             failure = null,
             attempts = 0,

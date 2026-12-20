@@ -2,38 +2,15 @@ package io.codemyriad.zirmeto.models
 
 import io.codemyriad.zirmeto.core.models.ArtifactFetcher
 import io.codemyriad.zirmeto.core.models.ModelCatalog
-import io.codemyriad.zirmeto.core.models.ModelDescriptor
 import io.codemyriad.zirmeto.ui.models.OptionalModel
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.io.RandomAccessFile
 
 class OptionalOfferTest {
     @get:Rule val folder = TemporaryFolder()
-
-    private fun ready(model: ModelDescriptor) {
-        val home = model.directory(folder.root).apply { mkdirs() }
-        model.artifacts.forEach { file ->
-            RandomAccessFile(File(home, file.name), "rw").use { it.setLength(file.size) }
-        }
-        File(home, model.markerFile).writeText(model.markerValue)
-    }
-
-    @Test fun nanoIncludesOnlyMissingDependenciesAndUsesItsOwnPreflight() {
-        val vad = ModelCatalog.VAD
-        val nano = ModelCatalog.COHERE_NANO
-        val fresh = checkNotNull(optionalOffer(OptionalModel.NANO, folder.root))
-        assertEquals(vad.downloadBytes + nano.downloadBytes, fresh.optionalBytes)
-        assertEquals(vad.installBytes + nano.installBytes + ArtifactFetcher.SLACK_BYTES, fresh.requiredFreeBytes)
-        ready(nano)
-        assertEquals(vad.downloadBytes, optionalOffer(OptionalModel.NANO, folder.root)?.optionalBytes)
-        ready(vad)
-        assertNull(optionalOffer(OptionalModel.NANO, folder.root))
-    }
 
     @Test fun titleDeductsKeptBytesFromSpaceButSearchUsesTheFullPeak() {
         val title = ModelCatalog.TITLE_REFINEMENT
