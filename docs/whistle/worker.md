@@ -1,10 +1,13 @@
-# Private Whistle worker
+# Private Whistle worker (Historical — Retired per D-1664)
 
-This increment packages the pinned arm64 Needle engine and Whistle weights,
+> **Historical note:** Whistle was retired in D-1664 in favor of the user-consented
+> Cohere Transcribe 2 Nano + speaker diarization + CAM++ saved-voice download flow.
+> The packaging and measurement scripts referenced in the original design have been removed.
+
+This increment originally packaged the pinned arm64 Needle engine and Whistle weights,
 Silero v6.3 model, and private ONNX Runtime 1.23.2 library. `scripts/setup.sh`
-prepares verified build inputs under the host lock. `scripts/package-whistle.py`
-checks the artifact/member/header pins and linked Needle hash before publishing its package manifest.
-The installed worker has no download code or system-runtime lookup.
+prepared verified build inputs under the host lock.
+The installed worker had no download code or system-runtime lookup.
 
 `WhistleWorker` binds a non-exported isolated-UID `:whistle` service from the inference thread.
 The private Application process sets all three privacy flags before any neural
@@ -70,24 +73,8 @@ Models reside in a pinned arm64-only read-only ELF data container. It is never
 executed or passed to dlopen. The worker verifies the whole container and maps
 its stored ZIP entry at pinned model offsets, then checks both original model
 hashes. This places models together with Needle/private ORT in the ARM ABI
-split; x86_64 retains Parakeet without the ARM payload. APK builds produce ABI
-and universal outputs; AAB ABI splitting is explicit. See the recipe and exact
-sizes in `whistle/worker/review_measure.py` and the review evidence.
-
-To reproduce unsigned package measurements, prepare the pinned inputs, set
-JDK17 and external output/cache paths, then run the build under the shared
-heavy-job lock:
-
-```sh
-./gradlew --no-daemon :app:assembleRelease
-./gradlew --no-daemon -PzirmetoBundle=true :app:bundleRelease
-python3 whistle/worker/review_measure.py \
-  --apk-dir app/build/outputs/apk/release \
-  --bundle app/build/outputs/bundle/release/app-release.aab \
-  --output /external/path/review-packages.json
-```
-
-The report verifies ABI sets, ZIP/ELF alignment and pinned payload bytes before
-recording exact bytes and hashes. It reports package ZIP sizes, not installed
-disk usage or Play-served download sizes. Do not set release signing credentials
-for this local measurement.
+split; x86_64 retained Parakeet without the ARM payload. APK builds produced ABI
+and universal outputs; AAB ABI splitting was explicit.
+The historical unsigned package measurement recipe used `./gradlew --no-daemon :app:assembleRelease`
+and `./gradlew --no-daemon -PzirmetoBundle=true :app:bundleRelease` under the shared heavy-job lock
+to verify ABI sets, ZIP/ELF alignment, and pinned payload bytes.

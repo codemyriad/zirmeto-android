@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.data.settings
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -85,15 +86,28 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
     }
 
     val speakerChoices: Flow<SpeakerChoices> = preferences.map {
-        val legacyUpgraded = it[Keys.COHERE_CONSENT_AT] == null &&
-            (it[Keys.CONSENT_AT] != null || it[Keys.SPEECH_CONSENT_AT] != null)
         SpeakerChoices(
             it[Keys.TELL_SPEAKERS_APART] ?: true,
             it[Keys.RECOGNISE_VOICES] ?: true,
             it[Keys.REMEMBER_VOICES] ?: true,
-            it[Keys.AUTO_NAME_VOICES] ?: !legacyUpgraded,
+            it[Keys.AUTO_NAME_VOICES] ?: !hasLegacyVoiceDefaults(it),
         )
     }.distinctUntilChanged()
+
+    private fun hasLegacyVoiceDefaults(prefs: Preferences): Boolean =
+        prefs[Keys.COHERE_CONSENT_AT] == null && (
+            prefs[Keys.CONSENT_AT] != null ||
+                prefs[Keys.SPEECH_CONSENT_AT] != null ||
+                prefs[Keys.SPEAKERS_CONSENT_AT] != null ||
+                prefs[Keys.VOICES_CONSENT_AT] != null ||
+                prefs[Keys.VOICES_QUESTION_ASKED] != null
+            )
+
+    private fun preserveAutoNameDefault(prefs: MutablePreferences) {
+        if (prefs[Keys.AUTO_NAME_VOICES] == null) {
+            prefs[Keys.AUTO_NAME_VOICES] = !hasLegacyVoiceDefaults(prefs)
+        }
+    }
 
     /**
      * The voices question (D103, L-60) was answered or closed, or "Remember people I name" was set in Settings: it is
@@ -107,6 +121,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
      */
     suspend fun answerVoicesQuestion(remember: Boolean?) {
         store.edit { prefs ->
+            preserveAutoNameDefault(prefs)
             prefs[Keys.VOICES_QUESTION_ASKED] = true
             if (remember != null) prefs[Keys.REMEMBER_VOICES] = remember
         }
@@ -186,13 +201,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     suspend fun recordConsent(at: Long, parts: Set<ModelPart>) {
         store.edit { prefs ->
+            preserveAutoNameDefault(prefs)
             parts.forEach { prefs[consentKey(it)] = at }
-            // D-1662: accepting saved-voice recognition in the combined setup retires the second recognition opt-in
-            // and enables automatic saved-voice recognition unless the user explicitly opted out.
-            if (ModelPart.VOICES in parts) {
-                prefs[Keys.VOICES_QUESTION_ASKED] = true
-                if (prefs[Keys.AUTO_NAME_VOICES] == null) prefs[Keys.AUTO_NAME_VOICES] = true
-            }
+            // D-1662: accepting saved-voice recognition in the combined setup retires the second recognition opt-in.
+            if (ModelPart.VOICES in parts) prefs[Keys.VOICES_QUESTION_ASKED] = true
         }
     }
 
@@ -202,6 +214,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
      */
     suspend fun revokeConsent(part: ModelPart) {
         store.edit { prefs ->
+            preserveAutoNameDefault(prefs)
             val legacy = prefs[Keys.CONSENT_AT]
             if (legacy != null && !part.isSpeech) {
                 ModelPart.entries.filter { !it.isSpeech && it != part }.forEach { other ->

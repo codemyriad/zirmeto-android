@@ -135,33 +135,42 @@ class JobRepository(
         noteId: String,
         kind: JobKind,
         recordingStyle: TranscriptStyle?,
-    ): EnqueueOutcome = database.withTransaction {
-        val note = notes.note(noteId)
-        val existing = jobs.job(noteId)
-        when {
-            note == null -> EnqueueOutcome.Refused(EnqueueRefusal.NO_NOTE)
-            note.trashedAt != null -> EnqueueOutcome.Refused(EnqueueRefusal.TRASHED)
-            note.audioKind == AudioKind.LIVE_CAPTURE -> EnqueueOutcome.Refused(EnqueueRefusal.RECORDING)
-            note.documentState == DocumentState.UNKNOWN_FORMAT ->
-                EnqueueOutcome.Refused(EnqueueRefusal.UNKNOWN_FORMAT)
-            existing != null && (existing.state == JobState.QUEUED || existing.state == JobState.RUNNING) ->
-                EnqueueOutcome.Unchanged(existing)
-            else -> EnqueueOutcome.Queued(putAtBack(noteId, kind, existing, recordingStyle = recordingStyle))
+    ): EnqueueOutcome {
+        if (isRetiredIncluded(jobs.job(noteId)?.speechIdentity)) checkpoints.discard(noteId)
+        return database.withTransaction {
+            val note = notes.note(noteId)
+            val existing = jobs.job(noteId)
+            when {
+                note == null -> EnqueueOutcome.Refused(EnqueueRefusal.NO_NOTE)
+                note.trashedAt != null -> EnqueueOutcome.Refused(EnqueueRefusal.TRASHED)
+                note.audioKind == AudioKind.LIVE_CAPTURE -> EnqueueOutcome.Refused(EnqueueRefusal.RECORDING)
+                note.documentState == DocumentState.UNKNOWN_FORMAT ->
+                    EnqueueOutcome.Refused(EnqueueRefusal.UNKNOWN_FORMAT)
+                existing != null && (existing.state == JobState.QUEUED || existing.state == JobState.RUNNING) ->
+                    EnqueueOutcome.Unchanged(existing)
+                else -> EnqueueOutcome.Queued(putAtBack(noteId, kind, existing, recordingStyle = recordingStyle))
+            }
         }
     }
 
     /**
      * Restore of a note that was QUEUED when it was trashed: back to the queue at the back, creating the row when it
      * is missing. A new row takes the numbers of a valid checkpoint, which stayed in `work/` while the note was in
-     * Trash. A RUNNING job is left alone.
+     * Trash. A retired Whistle (`INCLUDED`) job discards its stale checkpoint and moves to [JobState.NEEDS_CONSENT]
+     * under the active engine. A RUNNING job is left alone.
      */
     override suspend fun requeueAtBack(noteId: String, kind: JobKind, speechIdentity: String?) {
-        val load = checkpoints.load(noteId)
+        val retired = isRetiredIncluded(speechIdentity) || isRetiredIncluded(jobs.job(noteId)?.speechIdentity)
+        if (retired) checkpoints.discard(noteId)
+        val load = if (retired) CheckpointLoad.Missing else checkpoints.load(noteId)
         database.withTransaction {
             val existing = jobs.job(noteId)
             if (existing?.state != JobState.RUNNING && notes.note(noteId) != null) {
                 val job = putAtBack(noteId, kind, existing, speechIdentity)
-                if (existing == null && load is CheckpointLoad.Valid) jobs.update(job.withCheckpoint(load))
+                when {
+                    retired -> jobs.update(job.copy(state = JobState.NEEDS_CONSENT))
+                    existing == null && load is CheckpointLoad.Valid -> jobs.update(job.withCheckpoint(load))
+                }
             }
         }
     }
@@ -241,39 +250,44 @@ class JobRepository(
     }
 
     private suspend fun reconcile(noteId: String, row: JobEntity?, report: Report) {
-        if (checkpoints.sealedMarker(noteId)) {
-            when (adopter.adopt(noteId)) {
-                is AdoptOutcome.Adopted -> {
-                    // Adopt removed the job row already; this covers an adopter that does not.
-                    jobs.delete(noteId)
-                    checkpoints.release(noteId)
-                    report.adopted += noteId
-                    return
-                }
-                // Unreadable: the output and its marker are gone; NothingToAdopt: a race with a finished adopt.
-                AdoptOutcome.Unreadable, AdoptOutcome.NothingToAdopt, AdoptOutcome.NoNote -> Unit
-            }
-        }
+        if (checkpoints.sealedMarker(noteId) && adoptSealed(noteId, report)) return
         val job = row?.let { jobs.job(noteId) }
         when {
             job == null -> deleteOrphanWork(noteId, report)
-            SpeechModel.identityOrNull(job.speechIdentity) == SpeechModel.INCLUDED -> {
-                jobs.update(
-                    job.copy(
-                        state = JobState.NEEDS_CONSENT,
-                        speechIdentity = newSpeechIdentity(),
-                        pauseReason = null,
-                        failure = null,
-                        doneMs = 0,
-                        words = 0,
-                        attempts = 0,
-                        updatedAt = clock(),
-                    ),
-                )
-            }
+            // D-1664: Whistle is retired. Discard stale Whistle checkpoints and move unfinished jobs to NEEDS_CONSENT.
+            isRetiredIncluded(job.speechIdentity) -> migrateRetiredIncluded(job)
             job.state == JobState.RUNNING -> reconcileRunning(job, checkpoints.load(noteId), report)
             job.state == JobState.PAUSED -> reconcilePaused(job, checkpoints.load(noteId), report)
+            else -> Unit
         }
+    }
+
+    private suspend fun adoptSealed(noteId: String, report: Report): Boolean = when (adopter.adopt(noteId)) {
+        is AdoptOutcome.Adopted -> {
+            // Adopt removed the job row already; this covers an adopter that does not.
+            jobs.delete(noteId)
+            checkpoints.release(noteId)
+            report.adopted += noteId
+            true
+        }
+        // Unreadable: the output and its marker are gone; NothingToAdopt: a race with a finished adopt.
+        AdoptOutcome.Unreadable, AdoptOutcome.NothingToAdopt, AdoptOutcome.NoNote -> false
+    }
+
+    private suspend fun migrateRetiredIncluded(job: JobEntity) {
+        checkpoints.discard(job.noteId)
+        jobs.update(
+            job.copy(
+                state = JobState.NEEDS_CONSENT,
+                speechIdentity = newSpeechIdentity(),
+                pauseReason = null,
+                failure = null,
+                doneMs = 0,
+                words = 0,
+                attempts = 0,
+                updatedAt = clock(),
+            ),
+        )
     }
 
     private suspend fun reconcileRunning(job: JobEntity, load: CheckpointLoad, report: Report) {
@@ -360,15 +374,21 @@ class JobRepository(
     ): JobEntity {
         val now = clock()
         val seq = (jobs.maxSeq() ?: 0) + 1
-        val retiredIncluded = existing != null &&
-            SpeechModel.identityOrNull(existing.speechIdentity) == SpeechModel.INCLUDED
+        val retiredExisting = isRetiredIncluded(existing?.speechIdentity)
+        val retiredSupplied = isRetiredIncluded(speechIdentity)
+        val effectiveIdentity = when {
+            retiredSupplied -> newSpeechIdentity(recordingStyle)
+            speechIdentity != null -> speechIdentity
+            existing != null && !retiredExisting -> existing.speechIdentity
+            else -> newSpeechIdentity(recordingStyle)
+        }
         val job = existing?.copy(
             seq = seq,
             kind = kind,
             state = JobState.QUEUED,
-            speechIdentity = if (retiredIncluded) speechIdentity ?: newSpeechIdentity(recordingStyle) else existing.speechIdentity,
-            doneMs = if (retiredIncluded) 0 else existing.doneMs,
-            words = if (retiredIncluded) 0 else existing.words,
+            speechIdentity = effectiveIdentity,
+            doneMs = if (retiredExisting || retiredSupplied) 0 else existing.doneMs,
+            words = if (retiredExisting || retiredSupplied) 0 else existing.words,
             pauseReason = null,
             failure = null,
             attempts = 0,
@@ -378,13 +398,16 @@ class JobRepository(
             seq = seq,
             kind = kind,
             state = JobState.QUEUED,
-            speechIdentity = speechIdentity ?: newSpeechIdentity(recordingStyle),
+            speechIdentity = effectiveIdentity,
             enqueuedAt = now,
             updatedAt = now,
         )
         if (existing == null) jobs.insert(job) else jobs.update(job)
         return job
     }
+
+    private fun isRetiredIncluded(identity: String?): Boolean =
+        identity != null && SpeechModel.identityOrNull(identity) == SpeechModel.INCLUDED
 
     private suspend fun newSpeechIdentity(recordingStyle: TranscriptStyle? = null): String = when (val model = speechChoice()) {
         SpeechModel.COHERE_NANO -> (recordingStyle ?: styleChoice()).jobIdentity
