@@ -255,30 +255,24 @@ class JobRepository(
             }
         }
         val job = row?.let { jobs.job(noteId) }
-        if (job == null) {
-            deleteOrphanWork(noteId, report)
-            return
-        }
-        // D-1664: Whistle is retired. Move unfinished Included jobs to NEEDS_CONSENT under the active engine.
-        if (SpeechModel.identityOrNull(job.speechIdentity) == SpeechModel.INCLUDED) {
-            jobs.update(
-                job.copy(
-                    state = JobState.NEEDS_CONSENT,
-                    speechIdentity = newSpeechIdentity(),
-                    pauseReason = null,
-                    failure = null,
-                    doneMs = 0,
-                    words = 0,
-                    attempts = 0,
-                    updatedAt = clock(),
-                ),
-            )
-            return
-        }
-        when (job.state) {
-            JobState.RUNNING -> reconcileRunning(job, checkpoints.load(noteId), report)
-            JobState.PAUSED -> reconcilePaused(job, checkpoints.load(noteId), report)
-            JobState.QUEUED, JobState.FAILED, JobState.NEEDS_CONSENT -> Unit
+        when {
+            job == null -> deleteOrphanWork(noteId, report)
+            SpeechModel.identityOrNull(job.speechIdentity) == SpeechModel.INCLUDED -> {
+                jobs.update(
+                    job.copy(
+                        state = JobState.NEEDS_CONSENT,
+                        speechIdentity = newSpeechIdentity(),
+                        pauseReason = null,
+                        failure = null,
+                        doneMs = 0,
+                        words = 0,
+                        attempts = 0,
+                        updatedAt = clock(),
+                    ),
+                )
+            }
+            job.state == JobState.RUNNING -> reconcileRunning(job, checkpoints.load(noteId), report)
+            job.state == JobState.PAUSED -> reconcilePaused(job, checkpoints.load(noteId), report)
         }
     }
 

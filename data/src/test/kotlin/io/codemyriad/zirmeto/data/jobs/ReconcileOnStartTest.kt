@@ -5,6 +5,7 @@ import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
 import io.codemyriad.zirmeto.core.library.PauseReason
 import io.codemyriad.zirmeto.core.models.ModelCatalog
+import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.speakers.NoteVoiceCodec
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.data.checkpoint.CheckpointLoad
@@ -309,29 +310,17 @@ class ReconcileOnStartTest {
     }
 
     @Test fun aPausedIncludedWhistleJobMigratesToNeedsConsentUnderTheActiveEngine() = runTest {
-        val whistle = h.db.jobs()
-        val entity = io.codemyriad.zirmeto.data.db.JobEntity(
-            noteId = paused,
-            seq = 1,
-            kind = JobKind.TRANSCRIBE,
-            state = JobState.PAUSED,
-            pauseReason = PauseReason.USER,
-            speechIdentity = io.codemyriad.zirmeto.core.models.SpeechModel.INCLUDED.identity,
-            doneMs = 28_000,
-            words = 3,
-            enqueuedAt = h.now,
-            updatedAt = h.now,
-        )
-        whistle.insert(entity)
+        row(pausedBare, JobState.PAUSED, reason = PauseReason.USER, doneMs = 28_000)
+        h.db.jobs().update(job(pausedBare).copy(speechIdentity = SpeechModel.INCLUDED.identity))
 
         jobs.reconcileOnStart(null)
 
-        val migrated = job(paused)
+        val migrated = job(pausedBare)
         assertEquals(JobState.NEEDS_CONSENT, migrated.state)
         assertEquals(null, migrated.pauseReason)
         assertEquals(0L, migrated.doneMs)
         assertEquals(0, migrated.words)
-        assertTrue(migrated.speechIdentity != io.codemyriad.zirmeto.core.models.SpeechModel.INCLUDED.identity)
+        assertEquals(SpeechModel.PARAKEET.identity, migrated.speechIdentity)
     }
 
     @Test fun aVoiceFileThatCannotBeReadKeepsTheMarkerForTheNextStart() = runTest {
