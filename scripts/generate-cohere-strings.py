@@ -21,9 +21,7 @@ LABELS = {
     'transcript_style_upgrade': ('settings.transcriptStyle.upgrade', ()),
 
     'model_cohere_nano': ('models.cohereNano.name', ()),
-    'model_cohere_nano_removed_fallback': ('models.cohereNano.removedFallback', ()),
     'model_cohere_nano_short': ('models.cohereNano.description.short', ()),
-    'model_cohere_nano_tradeoff': ('models.cohereNano.tradeoffNote', ()),
 }
 SUMMARY_LABELS = {
     'summary_heading': ('summary.title', ()),

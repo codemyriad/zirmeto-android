@@ -765,8 +765,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--short-seconds", type=int, default=300)
     parser.add_argument("--long-seconds", type=int, default=1800)
     parser.add_argument("--no-parakeet", action="store_true")
-    parser.add_argument("--no-whistle", action="store_true")
-    parser.add_argument("--long-engine", choices=("parakeet", "whistle", "none"), default="none")
+    parser.add_argument("--no-cohere", action="store_true")
+    parser.add_argument("--long-engine", choices=("parakeet", "cohere", "none"), default="none")
     parser.add_argument("--arg", action="append", default=[], help="Extra instrumentation KEY=VALUE argument.")
     parser.add_argument(
         "--timeout-minutes",
@@ -873,7 +873,7 @@ def main(argv: list[str] | None = None) -> None:
         "shortSeconds": str(args.short_seconds),
         "longSeconds": str(args.long_seconds),
         "runParakeet": "false" if args.no_parakeet else "true",
-        "runWhistle": "false" if args.no_whistle else "true",
+        "runCohere": "false" if args.no_cohere else "true",
         "longEngine": args.long_engine,
     }
     for item in args.arg:

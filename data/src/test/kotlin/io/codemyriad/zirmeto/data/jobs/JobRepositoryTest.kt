@@ -77,7 +77,7 @@ class JobRepositoryTest {
         assertEquals(job(a).speechIdentity, h.db.jobs().job(a)?.speechIdentity)
     }
 
-    @Test fun trashBeforeFirstCheckpointKeepsBothEnginePinsAcrossDefaultChanges() = runTest {
+    @Test fun restoreKeepsSupportedPinsAndRequiresConsentForRetiredWhistle() = runTest {
         val repository = NoteRepository(
             h.db,
             h.paths,
@@ -99,9 +99,15 @@ class JobRepositoryTest {
             assertEquals(pin, h.row(id).trashedJob?.speechIdentity)
             choice = SpeechModel.entries.first { it != original }
             assertTrue(repository.restore(id))
-            assertEquals(pin, job(id).speechIdentity)
-            assertEquals(original.identity, SpeechModel.current(pin))
-            assertEquals(JobState.QUEUED, job(id).state)
+            val restored = job(id)
+            if (original == SpeechModel.INCLUDED) {
+                assertEquals(choice.identity, restored.speechIdentity)
+                assertEquals(JobState.NEEDS_CONSENT, restored.state)
+            } else {
+                assertEquals(pin, restored.speechIdentity)
+                assertEquals(original.identity, SpeechModel.current(pin))
+                assertEquals(JobState.QUEUED, restored.state)
+            }
         }
     }
 

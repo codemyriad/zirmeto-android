@@ -9,12 +9,15 @@ import org.junit.Test
 class SpeechModelTest {
     @Test fun newJobsKeepTheirFallbacksWhenCohereIsUnavailable() {
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(null, true))
-        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(null, false))
+        // Without Whistle (retired), a fresh install recommends Cohere Transcribe 2 Nano.
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(null, false))
+        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(null, false, parakeetReady = true))
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.PARAKEET, true))
         assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.PARAKEET, true, parakeetReady = true))
         assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(null, true, parakeetReady = true))
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.INCLUDED, true, parakeetReady = true))
-        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.INCLUDED, false))
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.INCLUDED, false))
+        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.INCLUDED, false, parakeetReady = true))
     }
 
     @Test fun verifiedCohereNanoIsTheDefaultForNewJobs() {
@@ -37,11 +40,15 @@ class SpeechModelTest {
         )
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.INCLUDED, true, cohereReady = true))
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.PARAKEET, true, cohereReady = true))
-        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.INCLUDED, false, cohereReady = true))
-        // Removed or damaged: new meetings fall back to Whistle, or to Parakeet when it is installed.
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.INCLUDED, false, cohereReady = true))
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.PARAKEET, false, cohereReady = true))
+        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.PARAKEET, false, true, true))
+        // Removed or damaged: where Whistle is supported, fall back to Whistle or installed Parakeet;
+        // without Whistle, keep Cohere as the default download target.
         assertEquals(SpeechModel.INCLUDED, SpeechModel.chosen(SpeechModel.COHERE_NANO, true))
         assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.COHERE_NANO, true, parakeetReady = true))
-        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.COHERE_NANO, false))
+        assertEquals(SpeechModel.COHERE_NANO, SpeechModel.chosen(SpeechModel.COHERE_NANO, false))
+        assertEquals(SpeechModel.PARAKEET, SpeechModel.chosen(SpeechModel.PARAKEET, false))
     }
 
     @Test fun cohereNanoHasItsOwnSettingAndJobIdentity() {

@@ -64,9 +64,10 @@ internal fun AppGraph.guide(pending: Boolean) = combine(
             null
         },
         parakeet = part(ModelPart.SPEECH, R.string.ui_model_parakeet, choice.selected == SpeechModel.PARAKEET),
-        nano = cohereRow(nano)?.let {
+        nano = cohereRow(nano)?.let { fallback ->
+            val status = parts[ModelPart.COHERE]?.let(SettingsViewModel::status) ?: fallback
             val selected = choice.selected == SpeechModel.COHERE_NANO
-            GuideModel(R.string.ui_model_cohere_nano, it, nanoModels.missingBytes(root), selected)
+            GuideModel(R.string.ui_model_cohere_nano, status, nanoModels.missingBytes(root), selected)
         },
         speakers = part(ModelPart.SPEAKERS, R.string.ui_speakers_tell_apart),
         voices = part(ModelPart.VOICES, R.string.ui_speakers_recognise),
@@ -101,7 +102,6 @@ private fun List<ModelDescriptor>.missingBytes(root: File) =
 /** Match the separate preflights of CohereNanoInstall, SemanticModelDownload and SummaryModels. */
 internal fun optionalOffer(model: OptionalModel, root: File): ModelDownloadUiState? {
     val missing = when (model) {
-        OptionalModel.NANO -> nanoModels
         OptionalModel.SEARCH -> searchModels
         OptionalModel.TITLE -> listOf(titleModel)
     }.filterNot { it.ready(root) }
@@ -130,7 +130,6 @@ internal fun OptionalDownloadRoute(graph: AppGraph, model: OptionalModel, naviga
             ModelDownloadEvent.OpenSources -> navigator.open(modelDetails)
             ModelDownloadEvent.Download -> {
                 when (model) {
-                    OptionalModel.NANO -> graph.cohere.install()
                     OptionalModel.SEARCH -> graph.semantic.download()
                     OptionalModel.TITLE -> graph.summaries.models.install(titleModel)
                 }

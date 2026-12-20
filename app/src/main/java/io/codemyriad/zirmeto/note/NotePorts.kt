@@ -295,7 +295,10 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override val voiceModelReady: Flow<Boolean>
         get() = graph.models.status.map { it[ModelPart.VOICES] == ModelStatus.Ready }.distinctUntilChanged()
     override val rememberVoices: Flow<Boolean> get() = graph.settings.speakerChoices.map { it.remember }
-    override val voicesQuestionAsked: Flow<Boolean> get() = graph.settings.voicesQuestionAsked
+    override val voicesQuestionAsked: Flow<Boolean>
+        get() = graph.settings.voicesQuestionAsked.combine(voiceModelReady) { asked, ready ->
+            asked || ready
+        }.distinctUntilChanged()
 
     override suspend fun answerVoicesQuestion(remember: Boolean?) = graph.settings.answerVoicesQuestion(remember)
 
@@ -548,11 +551,7 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override suspend fun requiredFreeBytes(noteId: String): Long {
         val identity = graph.awaitCatalogue().jobs.job(noteId)?.speechIdentity
         val model = identity?.let(SpeechModel::identity) ?: graph.speech.selected()
-        return if (!model.needsParakeet) {
-            0
-        } else {
-            withContext(graph.dispatchers.io) { graph.modelAccess.plan().requiredFreeBytes }
-        }
+        return graph.downloadPlan(model).requiredFreeBytes
     }
 
     override suspend fun shouldAskNotifications(): Boolean {

@@ -5,6 +5,7 @@ import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
 import io.codemyriad.zirmeto.core.library.PauseReason
 import io.codemyriad.zirmeto.core.models.ModelCatalog
+import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.speakers.NoteVoiceCodec
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.data.checkpoint.CheckpointLoad
@@ -306,6 +307,68 @@ class ReconcileOnStartTest {
             assertEquals(28_000L to 3, it.doneMs to it.words)
         }
         assertTrue(checkpoints.load(queued) is CheckpointLoad.Valid)
+    }
+
+    @Test fun aPausedIncludedWhistleJobMigratesToNeedsConsentAndDiscardsStaleCheckpoint() = runTest {
+        h.plainNote(pausedSaved)
+        h.db.jobs().insert(
+            JobEntity(
+                noteId = pausedSaved,
+                seq = ++seq,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.PAUSED,
+                pauseReason = PauseReason.USER,
+                speechIdentity = SpeechModel.INCLUDED.identity,
+                doneMs = 28_000,
+                words = 3,
+                enqueuedAt = h.now,
+                updatedAt = h.now,
+            ),
+        )
+        save(pausedSaved, model = SpeechModel.INCLUDED.identity)
+
+        jobs.reconcileOnStart(null)
+
+        val migrated = job(pausedSaved)
+        assertEquals(JobState.NEEDS_CONSENT, migrated.state)
+        assertNull(migrated.pauseReason)
+        assertEquals(0L, migrated.doneMs)
+        assertEquals(0, migrated.words)
+        assertTrue(migrated.speechIdentity != SpeechModel.INCLUDED.identity)
+        assertEquals(CheckpointLoad.Missing, checkpoints.load(pausedSaved))
+        assertFalse(h.paths.work(pausedSaved).exists())
+    }
+
+    @Test fun aTrashedQueuedWhistleNoteRestoresToNeedsConsentAndDiscardsStaleCheckpoint() = runTest {
+        h.plainNote(queued)
+        h.db.jobs().insert(
+            JobEntity(
+                noteId = queued,
+                seq = ++seq,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.QUEUED,
+                speechIdentity = SpeechModel.INCLUDED.identity,
+                doneMs = 28_000,
+                words = 3,
+                enqueuedAt = h.now,
+                updatedAt = h.now,
+            ),
+        )
+        save(queued, model = SpeechModel.INCLUDED.identity)
+        assertTrue(h.db.notes().trash(queued, h.now))
+        assertNull(jobs.job(queued))
+
+        val untrashed = requireNotNull(h.db.notes().untrash(queued, h.now))
+        val trashedJob = requireNotNull(untrashed.trashedJob)
+        jobs.requeueAtBack(queued, trashedJob.kind, trashedJob.speechIdentity)
+
+        val restored = job(queued)
+        assertEquals(JobState.NEEDS_CONSENT, restored.state)
+        assertEquals(0L, restored.doneMs)
+        assertEquals(0, restored.words)
+        assertTrue(restored.speechIdentity != SpeechModel.INCLUDED.identity)
+        assertEquals(CheckpointLoad.Missing, checkpoints.load(queued))
+        assertFalse(h.paths.work(queued).exists())
     }
 
     @Test fun aVoiceFileThatCannotBeReadKeepsTheMarkerForTheNextStart() = runTest {

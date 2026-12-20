@@ -245,4 +245,4 @@ class ModelDownloadViewModel(
 }
 
 private fun ModelPlan.hasUnshownSpeech(approved: Collection<ModelPart>): Boolean =
-    ModelPart.SPEECH in parts && ModelPart.SPEECH !in approved
+    parts.any { it.isSpeech && it !in approved }

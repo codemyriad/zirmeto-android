@@ -7,7 +7,5 @@
     <string name="ui_transcript_style_help">La trascrizione pulita cerca di omettere esitazioni come “ehm”, false partenze e ripetizioni. Quella letterale cerca di mantenerle. Entrambe includono punteggiatura, maiuscole e tempi di ogni parola.</string>
     <string name="ui_transcript_style_upgrade">Ora lo stile predefinito per le nuove trascrizioni è Pulita. Scegli Letterale per mantenere lo stile precedente. Le trascrizioni salvate non cambiano.</string>
     <string name="ui_model_cohere_nano">Cohere Transcribe 2 Nano</string>
-    <string name="ui_model_cohere_nano_removed_fallback">Cohere Transcribe 2 Nano è stato rimosso. Le nuove riunioni usano Whistle.</string>
     <string name="ui_model_cohere_nano_short">Compatto, meno memoria, sincronizzazione delle parole più precisa. 14 lingue (aggiunge arabo, greco, giapponese, coreano, vietnamita e cinese).</string>
-    <string name="ui_model_cohere_nano_tradeoff">Rispetto a Parakeet Ultra: download più piccolo, meno RAM, sincronizzazione delle parole più precisa e 6 lingue extraeuropee, ma 9 lingue europee invece di 25.</string>
 </resources>

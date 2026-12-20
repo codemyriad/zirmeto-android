@@ -356,6 +356,7 @@ object Notices {
         }
 
     fun partUi(part: ModelPart): ModelPartUi = when (part) {
+        ModelPart.COHERE -> ModelPartUi.COHERE
         ModelPart.SPEECH -> ModelPartUi.SPEECH
         ModelPart.SPEAKERS -> ModelPartUi.SPEAKERS
         ModelPart.VOICES -> ModelPartUi.VOICES

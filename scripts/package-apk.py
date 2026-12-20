@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 from apk_compatibility import check_apk_compatibility
-from apk_models import check_apk_models, whistle_model_pins
+from apk_models import check_apk_models
 from play_changelog import utf16_units
 
 
@@ -41,7 +41,7 @@ with zipfile.ZipFile(source) as apk:
     for required in ['assets/licenses/Zirmeto-GPL-3.0.txt', 'assets/licenses/THIRD_PARTY_NOTICES.md']:
         if required not in names:
             raise SystemExit(f'APK is missing {required}')
-    check_apk_models(apk, whistle_model_pins())
+    check_apk_models(apk)
     if os.environ.get('IS_TAG') == 'true':
         # The Licenses screen shows these files. Merge notes ("TODO(") belong in files that do not ship.
         for name in names:
@@ -70,7 +70,7 @@ for split in metadata['elements']:
     abi, = [item['value'] for item in split['filters'] if item['filterType'] == 'ABI']
     split_source = output / split['outputFile']
     with zipfile.ZipFile(split_source) as apk:
-        check_apk_models(apk, whistle_model_pins())
+        check_apk_models(apk)
     check_apk_compatibility(split_source, {abi})
     if os.environ.get('IS_TAG') == 'true':
         check_signed_release(split_source, sdk, expected)
@@ -94,6 +94,8 @@ if os.environ.get('IS_TAG') == 'true':
     bundle = Path('app/build/outputs/bundle/release/app-release.aab')
     if not bundle.is_file():
         raise SystemExit(f'Tag build has no bundle at {bundle}')
+    with zipfile.ZipFile(bundle) as archive:
+        check_apk_models(archive)
     # keytool prints the certificate of the signed bundle; the digest is in upper case with colons.
     printed = subprocess.check_output(['keytool', '-printcert', '-jarfile', str(bundle)], text=True)
     digests = {line.split(':', 1)[1].strip().replace(':', '').lower()

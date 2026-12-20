@@ -118,7 +118,7 @@ class ModelInstallOwnerTest {
 
     private fun key(model: ModelDescriptor) = "${model.directory}/${model.markerFile}"
 
-    private val everyModel = ModelPart.entries.flatMap { it.models }.map(::key).sorted()
+    private val everyModel = ModelPart.entries.flatMap { it.models }.distinct().map(::key).sorted()
 
     @Test fun offlineStandaloneOptionalSkipsStayRetryableWhileJobSkipsRemainBestEffort() = runBlocking {
         val online = AtomicBoolean(false)

@@ -7,16 +7,15 @@ import io.codemyriad.zirmeto.core.asr.CohereFinal
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelCheck
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
-import io.codemyriad.zirmeto.data.AppPaths
 import io.codemyriad.zirmeto.engine.cohere.SileroFrameVad
 import io.codemyriad.zirmeto.engine.cohere.TranscribeNative
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.test.CiSmoke
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -27,7 +26,7 @@ import java.nio.ByteOrder
  *
  * [nativeLibrariesAndFixturesArePackaged] runs in `@CiSmoke` on every CI emulator (including x86_64) to verify
  * native library loading and fixture packaging. [nativeItalianFixtureMatchesPinnedGnomeOutput] runs end-to-end
- * native inference whenever the arm64 Cohere runtime and pinned GGUF + Silero VAD weights are provisioned on device.
+ * native inference with the same verified assets on either ABI.
  * It runs `cohere-vad-final-v1`, the single profile since D-1394: the fixture was recorded with the retired
  * `cohere-final-v1` profile, which decoded both spans as one, so only the language and the words' text are compared,
  * not their timings (each span is decoded on its own).
@@ -37,8 +36,7 @@ class CohereFinalParityDeviceTest {
     @Test
     fun nativeLibrariesAndFixturesArePackaged() {
         assertTrue("libzirmeto_silero_vad.so must load on every supported ABI", SileroFrameVad.isAvailable())
-        // libzirmeto_transcribe.so is arm64-only; checking available must succeed without crashing on x86_64.
-        TranscribeNative.available
+        assertTrue("libzirmeto_transcribe.so must load on every supported ABI", TranscribeNative.available)
 
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val wavBytes = assets.open(WAV_ASSET).use { it.readBytes() }
@@ -52,13 +50,8 @@ class CohereFinalParityDeviceTest {
 
     @Test
     fun nativeItalianFixtureMatchesPinnedGnomeOutput() {
-        assumeTrue("libzirmeto_silero_vad.so unavailable", SileroFrameVad.isAvailable())
-        assumeTrue("libzirmeto_transcribe.so unavailable on this ABI", TranscribeNative.available)
-
-        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val modelRoot = AppPaths(targetContext.filesDir, targetContext.cacheDir).modelRoot
-        assumeTrue("Silero VAD v6.3 weights not provisioned", ModelCatalog.VAD.ready(modelRoot))
-        assumeTrue("Cohere Nano GGUF weights not provisioned", ModelCatalog.COHERE_NANO.ready(modelRoot))
+        val modelRoot = modelDirectory()
+        org.junit.Assume.assumeTrue(ModelCatalog.COHERE_NANO.ready(modelRoot) && ModelCatalog.VAD.ready(modelRoot))
 
         val testContext = InstrumentationRegistry.getInstrumentation().context
         val pcm = readWavAsset(testContext, WAV_ASSET)
@@ -89,6 +82,13 @@ class CohereFinalParityDeviceTest {
 
         assertEquals(expectedLang, transcript.language)
         assertEquals(parseExpectedWords(expectedItems).map { it.first() }, transcript.words.map { it.text })
+    }
+
+    private fun modelDirectory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val graph = (context.applicationContext as ZirmetoApplication).graph
+        graph.ready.await()
+        graph.paths.modelRoot
     }
 
     private fun parseExpectedWords(expectedItems: JSONArray): List<List<String>> = buildList {

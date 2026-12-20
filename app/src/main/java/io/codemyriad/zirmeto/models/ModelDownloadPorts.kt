@@ -64,9 +64,9 @@ class GraphModelDownloadPorts(
 
     private suspend fun requestedPlan(): ModelPlan = when {
         speakerRemediation -> {
-            val model = targetModel()
+            val speechPart = targetModel().speechPart
             val missing = graph.models.plan().missing.filter {
-                it.part == ModelPart.SPEAKERS || (it.part == ModelPart.SPEECH && model == SpeechModel.PARAKEET)
+                it.part == ModelPart.SPEAKERS || (speechPart != null && it.part == speechPart)
             }
             ModelPlan(missing)
         }

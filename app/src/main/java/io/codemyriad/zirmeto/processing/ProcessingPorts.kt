@@ -70,7 +70,9 @@ class TranscriptionJobFactory(private val graph: AppGraph) : ProcessingJobFactor
             noteId,
             catalogue.jobStorage,
             catalogue.jobVoices,
-            SelectedModelAccess(graph.modelAccess, choices),
+            SelectedModelAccess(graph.modelAccess, choices) {
+                model.speechPart?.let { graph.models.consented(it) } ?: true
+            },
             engines,
             graph.jobEnvironment,
             model,
@@ -85,16 +87,7 @@ class TranscriptionJobFactory(private val graph: AppGraph) : ProcessingJobFactor
 
             override suspend fun run(): JobOutcome {
                 // D117: Settings cannot remove a model while the job's seams may still read its files.
-                val outcome = graph.withSpeechModels(job::run)
-                if (model == SpeechModel.INCLUDED && outcome == JobOutcome.Done) {
-                    try {
-                        graph.settings.recordWhistleCompleted(noteId)
-                        graph.parakeetRecommendation.refresh()
-                    } catch (error: java.io.IOException) {
-                        Log.w("ParakeetSuggestion", "Could not remember the completed Whistle transcription", error)
-                    }
-                }
-                return outcome
+                return graph.withSpeechModels(job::run)
             }
         }
     }

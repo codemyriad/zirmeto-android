@@ -132,7 +132,7 @@ scripts/device-smoke.sh \
 ```
 
 The device script runs direct adb instrumentation with `downloadModels=true`.
-It can download the public GGUF on the test phone. The decoded 334,728,224-byte
+The test can download the GGUF on the test phone. The decoded 334,728,224-byte
 file must have SHA-256 `96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81`.
 Use a dedicated debug installation. The script keeps app data.
 
@@ -187,4 +187,27 @@ fields count work on all process threads, including other app activity.
 Compare their sums over many pairs because the timer is coarse. Measuring
 battery drain requires separate instrumentation. The Device Farm
 qualification script accepts the same test class, `--skip-build`,
-`--no-whistle`, `--no-parakeet` and the `--arg` options.
+`--no-cohere`, `--no-parakeet` and the `--arg` options.
+
+## Download qualification (D-1664)
+
+Check the universal APK, ABI APKs, AAB and generated Play splits with `scripts/apk_models.py`.
+On a clean offline install, record and save before setup. Decline the offer and restart.
+Open the saved recording and approve the displayed remaining transfer. Interrupt and retry.
+Verify each completed file is reused. Restart offline and check transcription, speaker labels
+and recognition of saved voices. Remove Cohere in Settings and check that restart leaves it absent.
+
+### Release evidence still required
+
+The short paired runs above cannot establish sustained memory or latency.
+On a 4 GB Galaxy A15 and an API 26 phone without dot products, repeat the
+same clips and 30-minute capture against build 75. Use
+`scripts/devicefarm-qualify.py --long-engine cohere` on approved lab hardware
+for the endurance lane. Record peak PSS, elapsed time to publication, dropped
+frames, word error rate, thermal state, installed and peak temporary bytes.
+Keep the results separate for the public APK and Play delivery. For each
+clean install go offline before launch, record, pause, resume, stop, complete setup online, disconnect, transcribe,
+restart and play. Export portable Opus and verify playback, word timings and
+provenance in a second app. Exercise low storage, download verification and
+optional Parakeet install, cancellation, selection and removal. These device
+checks and Play Console confirmation remain untested in this local build.

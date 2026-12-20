@@ -121,7 +121,10 @@ class ModelInstallQueueTest {
         reopened.refresh()
         val installer = newOwner(reopened)
         val access = RepositoryModelAccess(reopened, paths.modelRoot, installer) { true }
-        assertEquals(listOf(ModelPart.SPEECH, ModelPart.VOICES), withContext(Dispatchers.IO) { access.plan().parts })
+        assertEquals(
+            listOf(ModelPart.SPEECH, ModelPart.COHERE, ModelPart.VOICES),
+            withContext(Dispatchers.IO) { access.plan().parts },
+        )
         assertTrue(installer.install(SPEAKERS) is InstallOutcome.NeedsConsent)
         withTimeout(WAIT_MS) { installer.startDownload().join() }
         assertEquals(listOf(ModelCatalog.VOICEPRINT.id), fetched.toList())
@@ -262,7 +265,7 @@ class ModelInstallQueueTest {
         repository.recordConsent(includeOptional = false)
         val installer = newOwner(repository, separate.modelRoot)
         val access = RepositoryModelAccess(repository, separate.modelRoot, installer) { true }
-        assertEquals(listOf(ModelPart.SPEECH), withContext(Dispatchers.IO) { access.plan().parts })
+        assertEquals(listOf(ModelPart.SPEECH, ModelPart.COHERE), withContext(Dispatchers.IO) { access.plan().parts })
         val mixed = withTimeout(WAIT_MS) { installer.install(setOf(ModelPart.SPEECH, ModelPart.SPEAKERS)) }
         assertTrue(mixed is InstallOutcome.NeedsConsent)
         assertTrue(fetched.isEmpty())
@@ -272,13 +275,13 @@ class ModelInstallQueueTest {
         assertEquals(InstallOutcome.Installed(), speech)
         val expected = listOf(ModelCatalog.PARAKEET.id, ModelCatalog.VAD.id).sorted()
         assertEquals(expected, fetched.sorted())
-        assertTrue(withContext(Dispatchers.IO) { access.plan().isEmpty })
+        assertEquals(listOf(ModelPart.COHERE), withContext(Dispatchers.IO) { access.plan().parts })
         assertTrue(installer.install(setOf(ModelPart.SPEAKERS)) is InstallOutcome.NeedsConsent)
         withTimeout(WAIT_MS) { installer.startDownload().join() }
         assertEquals("A speech-only retry cannot add optional models", expected, fetched.sorted())
         repository.recordConsent(includeSpeech = false)
         val authorized = withContext(Dispatchers.IO) { access.plan().parts }
-        assertEquals(listOf(ModelPart.SPEAKERS, ModelPart.VOICES), authorized)
+        assertEquals(listOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES), authorized)
     }
 
     private fun newOwner(repository: ModelRepository, root: File = paths.modelRoot) =

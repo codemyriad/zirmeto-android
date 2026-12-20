@@ -11,8 +11,8 @@ Record and share
 • Export text, SRT or WebVTT subtitles, or a single Opus file with the transcript inside.
 
 Transcribe offline
-On supported devices, you can start transcribing without downloading a model. An optional speech model recognizes 25 European languages. Download it once and use it offline.
-Speaker labels and voice suggestions require separate model downloads. Parakeet Ultra and both speaker models together take about 530 MB to download.
+Record and save before setup. One download sets up offline transcription with Cohere Transcribe 2 Nano, speaker labels and suggestions for saved voices.
+Check the remaining size before you decide. You can download Parakeet Ultra separately for 25 European languages.
 
 Your recordings and privacy
 Zirmeto transcribes on your phone. No account, ads or analytics. Android can include recordings, transcripts and saved voices in encrypted backups and transfer them to a new phone. You can change these options in Settings.

@@ -326,7 +326,7 @@ class ProcessingNotifications(context: Context) : ProcessingNotices {
         private const val MINUTES_PER_HOUR = 60L
 
         fun partName(part: ModelPart): Int = when (part) {
-            ModelPart.SPEECH -> R.string.notif_part_speech
+            ModelPart.COHERE, ModelPart.SPEECH -> R.string.notif_part_speech
             ModelPart.SPEAKERS -> R.string.notif_part_speakers
             ModelPart.VOICES -> R.string.notif_part_voices
         }

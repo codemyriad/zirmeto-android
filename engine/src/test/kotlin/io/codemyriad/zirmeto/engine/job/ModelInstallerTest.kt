@@ -32,7 +32,8 @@ class ModelInstallerTest {
     @Test fun withoutConsentNothingIsFetchedAndTheNetworkIsNotAsked() = runBlocking {
         val store = FakeStore(consent = false)
         val outcome = ModelInstaller(store).install(all) { fail("No progress without consent") }
-        assertEquals(InstallOutcome.NeedsConsent(ModelPlan.of { false }.totalBytes), outcome)
+        val expected = ModelPlan.forSpeech(io.codemyriad.zirmeto.core.models.SpeechModel.PARAKEET) { false }.totalBytes
+        assertEquals(InstallOutcome.NeedsConsent(expected), outcome)
         assertEquals(emptyList<ModelDescriptor>(), store.attempts)
         assertEquals(0, store.networkChecks)
         assertEquals(0, store.spaceChecks)
@@ -62,6 +63,21 @@ class ModelInstallerTest {
         val required = ModelPlan(speech).requiredFreeBytes
         assertEquals(InstallOutcome.Failed(ModelPart.SPEECH, DownloadError.NO_CONNECTION, required), outcome)
         assertEquals(listOf(ModelCatalog.PARAKEET), store.attempts)
+    }
+
+    @Test fun cohereRequiresVadAndRetriesOnlyMissingFiles() = runBlocking {
+        val store = FakeStore()
+        val setup = setOf(ModelPart.COHERE, ModelPart.SPEAKERS, ModelPart.VOICES)
+        store.failures[ModelCatalog.VAD] = UserFacingException(Failure.VERIFY)
+        val first = ModelInstaller(store).install(setup) {}
+        assertTrue(first is InstallOutcome.Failed && first.part == ModelPart.COHERE)
+        store.failures.clear()
+        store.attempts.clear()
+        assertEquals(InstallOutcome.Installed(), ModelInstaller(store).install(setup) {})
+        assertEquals(listOf(ModelCatalog.VAD, ModelCatalog.DIARIZATION, ModelCatalog.VOICEPRINT), store.attempts)
+        store.attempts.clear()
+        assertEquals(InstallOutcome.Installed(), ModelInstaller(store).install(setup) {})
+        assertTrue(store.attempts.isEmpty())
     }
 
     @Test fun installsEveryPartInOrder() = runBlocking {

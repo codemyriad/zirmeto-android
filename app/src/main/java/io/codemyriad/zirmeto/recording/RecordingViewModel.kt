@@ -114,7 +114,7 @@ class GraphRecordingPorts(private val graph: AppGraph) : RecordingPorts {
     override fun dismissEnded() = controller.dismissEnded()
 
     override suspend fun modelsMissing(): Boolean = withContext(graph.dispatchers.io) {
-        graph.speech.selected().needsParakeet && !graph.modelAccess.plan().isEmpty
+        !graph.transcriptionConsented()
     }
 
     override suspend fun lastFormat(): CaptureFormat? =

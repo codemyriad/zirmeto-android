@@ -258,17 +258,16 @@ class TranscriptionJob(
      * Parakeet nor its consent: Cohere was downloaded from Settings, and its recognizer fails as MODEL without it.
      */
     private suspend fun installModels(): JobOutcome? = withContext(env.io) {
-        val included = !speechModel.needsParakeet
+        val speechPart = speechModel.speechPart
+        val included = speechPart == null
         val plan = models.plan().let { available ->
-            if (included) ModelPlan(available.missing.filterNot { it.part == ModelPart.SPEECH }) else available
+            ModelPlan(available.missing.filterNot { it.part.isSpeech && it.part != speechPart })
         }
         val missing = plan.parts.toSet()
-        val detector = !included && ModelPart.SPEECH !in missing && !models.detectorReady() && models.hasValidatedNetwork()
-        val request = if (detector) missing + ModelPart.SPEECH else missing
+        val detector = speechPart != null && speechPart !in missing && !models.detectorReady() && models.hasValidatedNetwork()
+        val request = if (detector) missing + speechPart else missing
         when {
             request.isEmpty() -> null
-            // Included needs no speech consent. The plan contains only independently authorised optional parts;
-            // the install owner checks that permission again before fetching a byte.
             !included && !models.consented() -> JobOutcome.NeedsConsent(plan.totalBytes)
             else -> when (val outcome = download(request)) {
                 is InstallOutcome.Installed -> null

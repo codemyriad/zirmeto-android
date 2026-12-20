@@ -139,15 +139,15 @@ class SettingsRepositoryTest {
         }
     }
 
-    @Test fun autoNameIsOffByDefaultAndTranscribeRightAwayIsOnByDefault() = runTest {
+    @Test fun autoNameAndTranscribeRightAwayAreOnByDefaultAndRespectOptOut() = runTest {
         withStore { store ->
-            assertFalse(store.speakerChoices.first().autoName)
+            assertTrue(store.speakerChoices.first().autoName)
             assertTrue(store.transcribeRightAway.first())
-            store.setAutoNameVoices(true)
+            store.setAutoNameVoices(false)
             store.setTranscribeRightAway(false)
         }
         withStore { store ->
-            assertTrue(store.speakerChoices.first().autoName)
+            assertFalse(store.speakerChoices.first().autoName)
             assertFalse(store.transcribeRightAway.first())
             assertEquals(TranscriptionMode.RECORD_ONLY, store.transcriptionMode.first())
         }
@@ -567,6 +567,38 @@ class SettingsRepositoryTest {
             assertEquals(ExperimentalChoices(), store.experimentalChoices.first())
             assertFalse(store.migrateExperimental { true })
             assertEquals(ExperimentalChoices(), store.experimentalChoices.first())
+        }
+    }
+
+    @Test fun legacyPerPartVoicesConsentKeepsAutoNameOffAcrossSpeechOnlyCohereDownload() = runTest {
+        val job = Job()
+        try {
+            val legacy = PreferenceDataStoreFactory.create(
+                scope = CoroutineScope(Dispatchers.IO + job),
+                produceFile = { paths.settings },
+            )
+            legacy.edit { it[SettingsRepository.Keys.VOICES_CONSENT_AT] = 100L }
+        } finally {
+            job.cancelAndJoin()
+        }
+        withStore { store ->
+            assertFalse(store.speakerChoices.first().autoName)
+            store.recordConsent(200L, setOf(ModelPart.COHERE))
+            assertFalse(store.speakerChoices.first().autoName)
+        }
+        withStore { store ->
+            assertFalse(store.speakerChoices.first().autoName)
+        }
+    }
+
+    @Test fun freshInstallDefaultsAutoNameOnAcrossSpeechOnlyCohereDownload() = runTest {
+        withStore { store ->
+            assertTrue(store.speakerChoices.first().autoName)
+            store.recordConsent(200L, setOf(ModelPart.COHERE))
+            assertTrue(store.speakerChoices.first().autoName)
+        }
+        withStore { store ->
+            assertTrue(store.speakerChoices.first().autoName)
         }
     }
 }

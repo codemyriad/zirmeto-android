@@ -1,6 +1,5 @@
 package io.codemyriad.zirmeto.adapters
 
-import android.util.Log
 import io.codemyriad.zirmeto.AppGraph
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelDescriptor
@@ -12,8 +11,7 @@ import io.codemyriad.zirmeto.processing.CohereNanoStore
 import java.io.File
 
 /**
- * [CohereNanoStore] over the app's [ModelRepository] (D-1341): the same verified, resumable downloads from the model
- * host as every model, into `<modelRoot>/models/<id>/<sourceSha256>/`, and the arm64 transcribe.cpp runtime.
+ * ModelRepository downloads, verifies, and persists Cohere Transcribe 2 Nano weights across app updates.
  */
 class RepositoryCohereNanoStore(
     private val models: ModelRepository,
@@ -24,7 +22,7 @@ class RepositoryCohereNanoStore(
 
     override fun ready(model: ModelDescriptor): Boolean = model.ready(modelRoot)
 
-    override fun usableBytes(): Long = modelRoot.usableSpace
+    override fun usableBytes(): Long = modelRoot.usableModelBytes()
 
     override fun installBlocking(model: ModelDescriptor, progress: (Long, Boolean) -> Unit) =
         models.installModelBlocking(model, progress)
@@ -35,11 +33,7 @@ class RepositoryCohereNanoStore(
         /** The app's [CohereNanoInstall] over [store], or over [models] when null (tests pass a fake store). */
         fun install(store: CohereNanoStore?, graph: AppGraph): CohereNanoInstall {
             val files = store ?: RepositoryCohereNanoStore(graph.models, graph.paths.modelRoot)
-            return CohereNanoInstall(files, graph.appScope, graph.dispatchers.io) { message, error ->
-                Log.w(TAG, message, error)
-            }
+            return CohereNanoInstall(files, graph.dispatchers.io)
         }
-
-        private const val TAG = "CohereNano"
     }
 }

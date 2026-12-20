@@ -8,7 +8,7 @@ private const val COHERE_ALIGNMENT = "align=mixed-script-1"
 
 /**
  * Saved user choice and immutable job identity. Unknown job identities must never select another engine.
- * [COHERE_NANO] is a separate, optional download and the default once it is ready.
+ * [COHERE_NANO] is the recommended default (downloaded once, persisted across app updates, never bundled).
  */
 enum class SpeechModel(val setting: String, val identity: String) {
     INCLUDED(
@@ -28,19 +28,52 @@ enum class SpeechModel(val setting: String, val identity: String) {
     /** Whether a job on this model needs the downloaded Parakeet (the SPEECH part and its consent). */
     val needsParakeet: Boolean get() = this == PARAKEET
 
+    /** The speech [ModelPart] this model downloads and requires, or null for the retired Included engine. */
+    val speechPart: ModelPart?
+        get() = when (this) {
+            COHERE_NANO -> ModelPart.COHERE
+            PARAKEET -> ModelPart.SPEECH
+            INCLUDED -> null
+        }
+
+    /** Whether this model requires a downloaded speech asset before transcribing. */
+    val needsDownload: Boolean get() = speechPart != null
+
     companion object {
         /**
-         * Choose the model for new meetings. An explicit Whistle or Parakeet choice takes precedence over
-         * automatic Cohere selection. Keep the existing fallback if the chosen engine is unavailable.
+         * Choose the model for new meetings. An explicit Parakeet choice takes precedence over
+         * automatic Cohere selection, and an existing verified Parakeet install is preserved on upgrade.
+         * Otherwise Cohere Transcribe 2 Nano is the recommended default.
          */
         fun chosen(
             saved: SpeechModel?,
             includedAvailable: Boolean,
             parakeetReady: Boolean = false,
             cohereReady: Boolean = false,
+        ): SpeechModel = if (!includedAvailable) {
+            chosenWithoutIncluded(saved, parakeetReady, cohereReady)
+        } else {
+            chosenWithIncluded(saved, parakeetReady, cohereReady)
+        }
+
+        private fun chosenWithoutIncluded(
+            saved: SpeechModel?,
+            parakeetReady: Boolean,
+            cohereReady: Boolean,
         ): SpeechModel = when {
+            saved == PARAKEET && (parakeetReady || !cohereReady) -> PARAKEET
+            cohereReady -> COHERE_NANO
+            parakeetReady && saved != COHERE_NANO -> PARAKEET
+            else -> COHERE_NANO
+        }
+
+        private fun chosenWithIncluded(
+            saved: SpeechModel?,
+            parakeetReady: Boolean,
+            cohereReady: Boolean,
+        ): SpeechModel = when {
+            saved == PARAKEET && parakeetReady -> PARAKEET
             cohereReady && (saved == null || saved == COHERE_NANO) -> COHERE_NANO
-            !includedAvailable -> PARAKEET
             saved == INCLUDED -> INCLUDED
             parakeetReady -> PARAKEET
             else -> INCLUDED

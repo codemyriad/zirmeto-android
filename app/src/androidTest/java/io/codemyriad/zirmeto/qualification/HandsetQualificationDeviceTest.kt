@@ -28,8 +28,6 @@ import io.codemyriad.zirmeto.core.format.OggOpusPrefixScanner
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
-import io.codemyriad.zirmeto.core.models.WhistleCapability
-import io.codemyriad.zirmeto.engine.asr.WhistleDeviceCapability
 import io.codemyriad.zirmeto.engine.capture.CaptureFactory
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CommittedOggOpusDecoder
@@ -39,7 +37,6 @@ import io.codemyriad.zirmeto.engine.job.PrecomputeStopReason
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.job.RecognizerFactory
 import io.codemyriad.zirmeto.engine.job.StreamingDiarizer
-import io.codemyriad.zirmeto.engine.whistle.WhistlePrefixAudit
 import io.codemyriad.zirmeto.playback.AndroidPlaybackPlatform
 import io.codemyriad.zirmeto.playback.FocusChange
 import io.codemyriad.zirmeto.recording.AfterFinish
@@ -92,7 +89,7 @@ import kotlin.math.abs
  *   audio-focus & call-silence interruptions, `ACTION_AUDIO_BECOMING_NOISY`, and `AacCapture` fallback control.
  * - [test02PairedFiveMinuteEquivalenceAndPressure] (`@Manual`): paired 5-min 3-speaker (`Voice_A`, `Voice_B`,
  *   `Voice_C`) `afterStop` vs `transcribeWhileRecording` equivalence + thermal/memory/stall/OOM controls for
- *   both `Parakeet + Sortformer + CAM++` and `Whistle + Sortformer + CAM++`.
+ *   both `Parakeet + Sortformer + CAM++` and `Cohere + Sortformer + CAM++`.
  * - [test03ThirtyMinuteContinuousQualification] (`@Manual`): 30-min (`1,800 s`) continuous 1.0x real-time
  *   hardware `AudioRecord(MIC, 48 kHz)` capture invulnerability + Stop-to-published latency & telemetry.
  */
@@ -205,20 +202,15 @@ class HandsetQualificationDeviceTest {
 
     private suspend fun runLiveOpusLifecycleAndInterruptions(): JSONObject {
         var screen: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
-        val whistleEligible = WhistleDeviceCapability.current() == WhistleCapability.ELIGIBLE
-        val monitor = HandsetTelemetryMonitor.start(context, isolatedWorkerCpuUnavailable = whistleEligible)
-        val sawWhistleFinish = AtomicBoolean(false)
-        TestHooks.onWhistleFinish = {
-            sawWhistleFinish.set(true)
-            monitor.recordWhistleWorkerCpuMs(it.getLong("workerCpuMs"))
-        }
+        val cohereEligible = graph.cohere.readyBlocking()
+        val monitor = HandsetTelemetryMonitor.start(context)
         val precomputeWatch = LifecyclePrecomputeWatch().apply { install() }
         var decoder: CommittedOggOpusDecoder? = null
         val livePcmFile = File(context.cacheDir, "qual-live-pcm.f32")
         var livePcmOut: DataOutputStream? = null
         try {
             awaitVisible(true)
-            configureOpusLifecycleMode(whistleEligible)
+            configureOpusLifecycleMode(cohereEligible)
             assertTrue("OpusCapture starts", graph.recording.start("D1126 Opus Lifecycle"))
             val active = awaitRecordingState("Active Opus") { it is RecordingState.Active } as RecordingState.Active
             assertEquals(CaptureFormat.OPUS, active.format)
@@ -226,9 +218,9 @@ class HandsetQualificationDeviceTest {
 
             livePcmOut = DataOutputStream(BufferedOutputStream(FileOutputStream(livePcmFile), 64 * 1024))
             val liveSamplesCount = longArrayOf(0L)
-            decoder = CommittedOggOpusDecoder(captureFile, included = whistleEligible)
+            decoder = CommittedOggOpusDecoder(captureFile, included = cohereEligible)
             val committed1 = pollInitialPrefix(decoder, livePcmOut, liveSamplesCount)
-            val (next, bgEvidence) = exercisePauseResumeAndBackground(screen!!, whistleEligible, precomputeWatch)
+            val (next, bgEvidence) = exercisePauseResumeAndBackground(screen!!, cohereEligible, precomputeWatch)
             screen = next
             val focusObserved = exerciseInterruptionsAndRouteLoss()
             val committed2 = pollPostResumePrefix(decoder, livePcmOut, liveSamplesCount, captureFile, committed1.first)
@@ -237,7 +229,7 @@ class HandsetQualificationDeviceTest {
 
             val sealed = stopAndVerifyOpusPrefixAndPcm(
                 captureFile,
-                whistleEligible,
+                cohereEligible,
                 committed1,
                 committed2,
                 livePcmFile,
@@ -245,7 +237,6 @@ class HandsetQualificationDeviceTest {
                 bgEvidence,
             )
             val snap = monitor.finish().also { Background.reset() }
-            assertLifecycleCpuScope(whistleEligible, sawWhistleFinish.get(), snap)
             return buildOpusLifecycleJson(
                 committed1.first,
                 committed2.first,
@@ -261,18 +252,6 @@ class HandsetQualificationDeviceTest {
             val _ = runCatching { decoder?.close() }
             val _ = runCatching { livePcmFile.delete() }
             val _ = runCatching { screen?.close() }
-        }
-    }
-
-    private fun assertLifecycleCpuScope(
-        whistleEligible: Boolean,
-        sawWhistleFinish: Boolean,
-        snap: HandsetTelemetryMonitor.Snapshot,
-    ) {
-        if (whistleEligible && !sawWhistleFinish) {
-            assertEquals(null, snap.whistleWorkerCpuSeconds)
-            assertEquals(null, snap.totalCpuSeconds)
-            assertEquals("app_process_only_isolated_worker_unavailable", snap.cpuScope)
         }
     }
 
@@ -298,9 +277,9 @@ class HandsetQualificationDeviceTest {
         .put("audioFocusEvents", JSONArray(focusObserved))
         .put("telemetry", snap.toJson())
 
-    private suspend fun configureOpusLifecycleMode(whistleEligible: Boolean) {
-        if (whistleEligible) {
-            graph.speech.choose(SpeechModel.INCLUDED)
+    private suspend fun configureOpusLifecycleMode(cohereEligible: Boolean) {
+        if (cohereEligible) {
+            graph.speech.choose(SpeechModel.COHERE_NANO)
             graph.settings.setTranscriptionMode(TranscriptionMode.TRANSCRIBE_WHILE_RECORDING)
         } else {
             graph.settings.setTranscriptionMode(TranscriptionMode.RECORD_ONLY)
@@ -360,7 +339,7 @@ class HandsetQualificationDeviceTest {
 
     private suspend fun exercisePauseResumeAndBackground(
         initialScreen: ActivityScenario<MainActivity>,
-        whistleEligible: Boolean,
+        cohereEligible: Boolean,
         precomputeWatch: LifecyclePrecomputeWatch,
     ): Pair<ActivityScenario<MainActivity>, BackgroundEvidence> {
         val recording = graph.recording
@@ -377,7 +356,7 @@ class HandsetQualificationDeviceTest {
         awaitRecordingState("Resumed after user pause") {
             it is RecordingState.Active && it.pause == null && it.elapsedMs >= pausedMs + 1_200L
         }
-        if (whistleEligible) {
+        if (cohereEligible) {
             withTimeout(EVENT_TIMEOUT_MS) { precomputeWatch.postResumeStarted.await() }
         }
 
@@ -386,7 +365,7 @@ class HandsetQualificationDeviceTest {
         precomputeWatch.tracker.markHomeIssued()
         Background.shell("input keyevent KEYCODE_HOME")
         awaitVisible(false)
-        if (whistleEligible) {
+        if (cohereEligible) {
             withTimeout(EVENT_TIMEOUT_MS) { precomputeWatch.postResumeStopped.await() }
             precomputeWatch.tracker.verifyYieldedAfterBackground()
         }
@@ -561,9 +540,9 @@ class HandsetQualificationDeviceTest {
     @Test
     fun test02PairedFiveMinuteEquivalenceAndPressure() = runBlocking {
         val cfg = requireQualConfig()
-        val whistleEligible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            WhistleDeviceCapability.current() == WhistleCapability.ELIGIBLE
-        val plan = HandsetQualificationAudit.resolvePairedEngines(cfg.runParakeet, cfg.runWhistle, whistleEligible)
+        val cohereEligible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            graph.cohere.readyBlocking()
+        val plan = HandsetQualificationAudit.resolvePairedEngines(cfg.runParakeet, cfg.runCohere, cohereEligible)
         grantRecordAudio()
 
         val neededParts = mutableSetOf(ModelPart.SPEAKERS, ModelPart.VOICES)
@@ -582,7 +561,7 @@ class HandsetQualificationDeviceTest {
             .put("audioSeconds", cfg.shortSeconds)
             .put("enrolledVoices", JSONArray(enrolled.names))
             .put("maxPairwiseVoiceCosine", enrolled.maxPairwiseCosine.toDouble())
-            .put("whistleEligible", whistleEligible)
+            .put("cohereEligible", cohereEligible)
 
         ActivityScenario.launch(MainActivity::class.java).use {
             awaitVisible(true)
@@ -590,8 +569,8 @@ class HandsetQualificationDeviceTest {
             if (plan.runParakeet) {
                 report.put("parakeet", runEngineEquivalenceSuite(SpeechModel.PARAKEET, track, cfg.shortSeconds))
             }
-            if (plan.runWhistle) {
-                report.put("whistle", runEngineEquivalenceSuite(SpeechModel.INCLUDED, track, cfg.shortSeconds))
+            if (plan.runCohere) {
+                report.put("cohere", runEngineEquivalenceSuite(SpeechModel.COHERE_NANO, track, cfg.shortSeconds))
             }
         }
         emitReport("test02-paired-5min", report)
@@ -693,14 +672,6 @@ class HandsetQualificationDeviceTest {
             "${model.name} post-Stop units (${headStart.postStopUnits}) < baseline (${baseline.postStopUnits})",
             headStart.postStopUnits < baseline.postStopUnits,
         )
-        if (model == SpeechModel.INCLUDED) {
-            WhistlePrefixAudit.verifyNoNeuralPrefixRedecode(
-                precomputedPrefixSpans = headStart.whistlePrecomputedSpans,
-                postStopCacheHitSpans = headStart.whistlePostStopCacheHitSpans,
-                postStopNeuralSpans = headStart.whistlePostStopNeuralSpans,
-                baselineTotalSegments = baseline.whistlePostStopNeural,
-            )
-        }
     }
 
     private data class PressureOutcome(val stopReason: PrecomputeStopReason, val lane: LaneResult)
@@ -742,11 +713,6 @@ class HandsetQualificationDeviceTest {
             .put("headStartPostStopUnits", headStart.postStopUnits)
             .put("headStartPrecomputeCheckpoints", headStart.precomputeCheckpoints)
             .put("headStartResumedFromMs", headStart.resumedFromMs)
-            .put("whistleBaselineNeuralSegments", baseline.whistlePostStopNeural)
-            .put("whistlePrecomputedPrefixSegments", headStart.whistlePrecomputedSpans.size)
-            .put("whistleHeadStartCacheHits", headStart.whistlePostStopCacheHits)
-            .put("whistleHeadStartPostStopNeuralSegments", headStart.whistlePostStopNeural)
-            .put("whistleRedecodedPrefixSegments", 0)
             .put("afterStopTelemetry", baseline.postStopTelemetry.toJson())
             .put("headStartPrecomputeTelemetry", headStart.precomputeTelemetry?.toJson())
             .put("headStartPostStopTelemetry", headStart.postStopTelemetry.toJson())
@@ -757,11 +723,6 @@ class HandsetQualificationDeviceTest {
     private data class LaneMetrics(
         val preCheckpoints: Int,
         val postUnits: Int,
-        val whistlePrecomputedSpans: List<String>,
-        val whistleCacheHitSpans: List<String>,
-        val whistleNeuralSpans: List<String>,
-        val whistleCacheHits: Int,
-        val whistleNeural: Int,
         val diarizerTurns: List<HandsetQualificationAudit.ComparableTurn>,
         val stopToPubSec: Double,
         val preSnap: HandsetTelemetryMonitor.Snapshot?,
@@ -779,11 +740,6 @@ class HandsetQualificationDeviceTest {
         val matchedVoices: List<String>,
         val precomputeCheckpoints: Int,
         val postStopUnits: Int,
-        val whistlePrecomputedSpans: List<String>,
-        val whistlePostStopCacheHitSpans: List<String>,
-        val whistlePostStopNeuralSpans: List<String>,
-        val whistlePostStopCacheHits: Int,
-        val whistlePostStopNeural: Int,
         val resumedFromMs: Long,
         val stopToPublishedSec: Double,
         val precomputeTelemetry: HandsetTelemetryMonitor.Snapshot?,
@@ -807,28 +763,17 @@ class HandsetQualificationDeviceTest {
         val preCheckpoints = AtomicInteger(0)
         val lastPreDoneMs = AtomicReference(0L)
         val checkpointSignal = Channel<Long>(Channel.CONFLATED)
-        val whistleSummaries = ArrayList<Bundle>()
         val activeMonitor = AtomicReference<HandsetTelemetryMonitor?>(null)
         val finalDiarizerTurns = AtomicReference<List<HandsetQualificationAudit.ComparableTurn>>(emptyList())
-        private val livePreWhistleSpans = ArrayList<String>()
-        private val postCacheHitSpans = ArrayList<String>()
-        private val postNeuralSpans = ArrayList<String>()
-
-        @Volatile var committedWhistleSpans: List<String> = emptyList()
-            private set
 
         fun recordCheckpoint(doneMs: Long): Int {
-            committedWhistleSpans = synchronized(livePreWhistleSpans) { livePreWhistleSpans.toList() }
             val count = preCheckpoints.incrementAndGet()
             lastPreDoneMs.set(doneMs)
             checkpointSignal.trySend(doneMs)
             return count
         }
 
-        fun clearPostStopWhistle() {
-            synchronized(whistleSummaries) { whistleSummaries.clear() }
-            synchronized(postCacheHitSpans) { postCacheHitSpans.clear() }
-            synchronized(postNeuralSpans) { postNeuralSpans.clear() }
+        fun resetFinalTurns() {
             finalDiarizerTurns.set(emptyList())
         }
 
@@ -837,27 +782,7 @@ class HandsetQualificationDeviceTest {
             TestHooks.enginesOverride = { _, raw, precompute ->
                 wrapCountingEngines(raw, precompute, preChunks, postChunks, finalDiarizerTurns, onChunk)
             }
-            TestHooks.onWhistleSegment = { seg, precompute -> recordWhistleSegment(seg, precompute) }
-            TestHooks.onWhistleFinish = { summary ->
-                synchronized(whistleSummaries) { whistleSummaries.add(summary) }
-                activeMonitor.get()?.recordWhistleWorkerCpuMs(summary.getLong("workerCpuMs"))
-            }
             TestHooks.onPrecomputeCheckpointed = { _, doneMs -> recordCheckpoint(doneMs) }
-        }
-
-        private fun recordWhistleSegment(seg: Bundle, precompute: Boolean) {
-            val span = WhistlePrefixAudit.spanKey(
-                seg.getLong("start"),
-                seg.getLong("end"),
-                seg.getString("pcmSha256").orEmpty(),
-            )
-            if (precompute) {
-                synchronized(livePreWhistleSpans) { livePreWhistleSpans.add(span) }
-            } else if (seg.getBoolean("cacheHit")) {
-                synchronized(postCacheHitSpans) { postCacheHitSpans.add(span) }
-            } else {
-                synchronized(postNeuralSpans) { postNeuralSpans.add(span) }
-            }
         }
 
         fun toMetrics(
@@ -865,17 +790,9 @@ class HandsetQualificationDeviceTest {
             preSnap: HandsetTelemetryMonitor.Snapshot?,
             postSnap: HandsetTelemetryMonitor.Snapshot,
         ): LaneMetrics {
-            val postWhistle = synchronized(whistleSummaries) { whistleSummaries.lastOrNull() }
-            val hitSpans = synchronized(postCacheHitSpans) { postCacheHitSpans.toList() }
-            val inferredSpans = synchronized(postNeuralSpans) { postNeuralSpans.toList() }
             return LaneMetrics(
                 preCheckpoints = preCheckpoints.get(),
                 postUnits = postChunks.get(),
-                whistlePrecomputedSpans = committedWhistleSpans,
-                whistleCacheHitSpans = hitSpans,
-                whistleNeuralSpans = inferredSpans,
-                whistleCacheHits = postWhistle?.getInt("cacheHits") ?: 0,
-                whistleNeural = postWhistle?.getInt("neuralTranscribes") ?: 0,
                 diarizerTurns = finalDiarizerTurns.get(),
                 stopToPubSec = stopToPubSec,
                 preSnap = preSnap,
@@ -901,7 +818,6 @@ class HandsetQualificationDeviceTest {
         val preMon = if (splitAfterSeconds != null) {
             HandsetTelemetryMonitor.start(
                 context,
-                isolatedWorkerCpuUnavailable = model == SpeechModel.INCLUDED,
             ).also(counters.activeMonitor::set)
         } else {
             null
@@ -921,7 +837,7 @@ class HandsetQualificationDeviceTest {
             assertEquals("AFTER_STOP must not run precompute", 0, counters.preCheckpoints.get())
         }
         val preSnap = preMon?.finish()
-        counters.clearPostStopWhistle()
+        counters.resetFinalTurns()
 
         val (doc, stopToPubSec, postSnap) = finishAndMeasureStopToPublished(active.noteId, counters.activeMonitor)
         val result = inspectPublishedLane(
@@ -969,7 +885,7 @@ class HandsetQualificationDeviceTest {
         withTimeout(ENCODE_TIMEOUT_MS) { source.tailCommitted.await() }
         TestHooks.injectedThermalThrottled.value = false
 
-        counters.clearPostStopWhistle()
+        counters.resetFinalTurns()
         val (doc, stopToPubSec, postSnap) = finishAndMeasureStopToPublished(active.noteId, counters.activeMonitor)
         val lane = inspectPublishedLane(active.noteId, model, doc, counters.toMetrics(stopToPubSec, null, postSnap))
         cleanupNote(active.noteId)
@@ -1028,7 +944,7 @@ class HandsetQualificationDeviceTest {
         )
 
         TestHooks.lowMemoryOverride = null
-        counters.clearPostStopWhistle()
+        counters.resetFinalTurns()
         val (doc, stopToPubSec, postSnap) = finishAndMeasureStopToPublished(active.noteId, counters.activeMonitor)
         val lane = inspectPublishedLane(active.noteId, model, doc, counters.toMetrics(stopToPubSec, null, postSnap))
         cleanupNote(active.noteId)
@@ -1106,7 +1022,7 @@ class HandsetQualificationDeviceTest {
     fun test03ThirtyMinuteContinuousQualification() = runBlocking {
         val cfg = requireQualConfig()
         val engineArg = cfg.longEngine
-        assumeTrue("Pass -e longEngine parakeet or whistle", engineArg == "parakeet" || engineArg == "whistle")
+        assumeTrue("Pass -e longEngine parakeet or cohere", engineArg == "parakeet" || engineArg == "cohere")
         grantRecordAudio()
 
         val model = prepareLongRunModel(engineArg)
@@ -1128,7 +1044,6 @@ class HandsetQualificationDeviceTest {
             TestHooks.opusReadHook = observer
             val recMonitor = HandsetTelemetryMonitor.start(
                 context,
-                isolatedWorkerCpuUnavailable = model == SpeechModel.INCLUDED,
             ).also(counters.activeMonitor::set)
             assertTrue(graph.recording.start("D1126 30min $engineArg"))
             val active = awaitRecordingState("30-min active") { it is RecordingState.Active } as RecordingState.Active
@@ -1136,12 +1051,12 @@ class HandsetQualificationDeviceTest {
             val health = withTimeout((cfg.longSeconds + 300L) * 1_000L) { observer.targetReached.await() }
             val recSnap = recMonitor.finish()
 
-            counters.clearPostStopWhistle()
+            counters.resetFinalTurns()
             val (doc, stopToPubSec, postSnap) = finishAndMeasureStopToPublished(active.noteId, counters.activeMonitor)
             assertLongCaptureInvulnerability(health, doc.audioDurationMs, cfg.longSeconds)
             val metrics = counters.toMetrics(stopToPubSec, recSnap, postSnap)
             val lane = inspectPublishedLane(active.noteId, model, doc, metrics)
-            verifyLongLaneOutput(model, lane, cfg.longSeconds * 1_000L)
+            verifyLongLaneOutput(lane, cfg.longSeconds * 1_000L)
             val report = buildThirtyMinuteReport(
                 engineArg,
                 cfg.longSeconds,
@@ -1157,7 +1072,7 @@ class HandsetQualificationDeviceTest {
         }
     }
 
-    private fun verifyLongLaneOutput(model: SpeechModel, lane: LaneResult, expectedDurationMs: Long) {
+    private fun verifyLongLaneOutput(lane: LaneResult, expectedDurationMs: Long) {
         HandsetQualificationAudit.verifyLongLaneProgress(
             HandsetQualificationAudit.LongLaneProgress(
                 expectedDurationMs = expectedDurationMs,
@@ -1167,22 +1082,11 @@ class HandsetQualificationDeviceTest {
                 lastWordEndMs = lane.words.maxOfOrNull { it.endMs } ?: 0L,
             ),
         )
-        if (model == SpeechModel.INCLUDED) {
-            WhistlePrefixAudit.verifyNoNeuralPrefixRedecode(
-                precomputedPrefixSpans = lane.whistlePrecomputedSpans,
-                postStopCacheHitSpans = lane.whistlePostStopCacheHitSpans,
-                postStopNeuralSpans = lane.whistlePostStopNeuralSpans,
-            )
-        }
     }
 
     private suspend fun prepareLongRunModel(engineArg: String): SpeechModel {
-        val model = if (engineArg == "whistle") SpeechModel.INCLUDED else SpeechModel.PARAKEET
-        if (model == SpeechModel.INCLUDED) {
-            val ok = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                WhistleDeviceCapability.current() == WhistleCapability.ELIGIBLE
-            check(ok) { "Whistle is not eligible on this device" }
-        }
+        val model = if (engineArg == "cohere") SpeechModel.COHERE_NANO else SpeechModel.PARAKEET
+        if (model == SpeechModel.COHERE_NANO) check(graph.cohere.readyBlocking())
         val parts = if (model == SpeechModel.PARAKEET) {
             setOf(ModelPart.SPEECH, ModelPart.SPEAKERS, ModelPart.VOICES)
         } else {
@@ -1227,10 +1131,6 @@ class HandsetQualificationDeviceTest {
         .put("precomputeUnitsDecoded", preUnitsDecoded)
         .put("postStopUnitsDecoded", lane.postStopUnits)
         .put("resumedFromMs", lane.resumedFromMs)
-        .put("whistlePrecomputedPrefixSegments", lane.whistlePrecomputedSpans.size)
-        .put("whistlePostStopCacheHits", lane.whistlePostStopCacheHits)
-        .put("whistlePostStopNeuralSegments", lane.whistlePostStopNeural)
-        .put("whistleRedecodedPrefixSegments", 0)
         .put("stopToPublishedSeconds", lane.stopToPublishedSec)
         .put("wordCount", lane.words.size)
         .put("turnCount", lane.turnCount)
@@ -1260,7 +1160,7 @@ class HandsetQualificationDeviceTest {
         val shortSeconds: Int,
         val longSeconds: Int,
         val runParakeet: Boolean,
-        val runWhistle: Boolean,
+        val runCohere: Boolean,
         val longEngine: String,
     )
 
@@ -1272,7 +1172,7 @@ class HandsetQualificationDeviceTest {
             shortSeconds = args.getString("shortSeconds")?.toIntOrNull() ?: 300,
             longSeconds = args.getString("longSeconds")?.toIntOrNull() ?: 1_800,
             runParakeet = args.getString("runParakeet") != "false",
-            runWhistle = args.getString("runWhistle") != "false",
+            runCohere = args.getString("runCohere") != "false",
             longEngine = args.getString("longEngine") ?: "none",
         )
     }
@@ -1344,7 +1244,7 @@ class HandsetQualificationDeviceTest {
         val captureFile = File(graph.paths.note(noteId), "capture.opus")
         val docFile = File(graph.paths.note(noteId), "document.opus")
         val captureSha = if (captureFile.isFile) sha256File(captureFile) else sha256AudioPackets(docFile)
-        val pcmSha = sha256DecodedPcm16k(docFile, included = model == SpeechModel.INCLUDED)
+        val pcmSha = sha256DecodedPcm16k(docFile, included = model == SpeechModel.COHERE_NANO)
 
         val speechMap = doc.manifest!!.getJSONObject("provenance").getJSONObject("speechToText")
         val speechProv = speechMap.getJSONObject(variantId)
@@ -1384,11 +1284,6 @@ class HandsetQualificationDeviceTest {
             matchedVoices = matchedVoices,
             precomputeCheckpoints = metrics.preCheckpoints,
             postStopUnits = metrics.postUnits,
-            whistlePrecomputedSpans = metrics.whistlePrecomputedSpans,
-            whistlePostStopCacheHitSpans = metrics.whistleCacheHitSpans,
-            whistlePostStopNeuralSpans = metrics.whistleNeuralSpans,
-            whistlePostStopCacheHits = metrics.whistleCacheHits,
-            whistlePostStopNeural = metrics.whistleNeural,
             resumedFromMs = resumedFromMs,
             stopToPublishedSec = metrics.stopToPubSec,
             precomputeTelemetry = metrics.preSnap,

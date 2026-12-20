@@ -59,7 +59,7 @@ internal fun BoardContent(slug: String) {
         "02-transcribing" -> NoteScreen(BoardFixtures.transcribing, onEvent = {})
         "03-read-and-listen" -> NoteScreen(BoardFixtures.readAndListen, onEvent = {})
         "04-name-a-speaker" -> SheetBoardFrame { NameSpeakerSheetContent(BoardFixtures.nameSpeaker, onEvent = {}) }
-        "05-model-download" -> ModelDownloadScreen(BoardFixtures.modelDownload, onEvent = {})
+        "05-model-download" -> ModelDownloadScreen(BoardFixtures.nanoSetup, onEvent = {})
         "06-note-actions-and-export" -> SheetBoardFrame {
             NoteActionsSheetContent(BoardFixtures.noteActions, onAction = {})
         }

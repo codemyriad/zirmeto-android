@@ -101,10 +101,10 @@ class SettingsModelDownloadTest {
         visitDetails()
         waitFor("ON-DEVICE MODELS")
         tapRow("Telling speakers apart")
-        waitFor("Download")
+        waitForDownload()
         rule.onNodeWithText("What can I download?").performFirstLinkClick()
         visitDetails()
-        waitFor("Download")
+        waitForDownload()
         rule.onNodeWithText("Telling speakers apart").assertExists()
         rule.onNodeWithText("Speech recognition").assertDoesNotExist()
         rule.onNodeWithText("Recognising saved voices").assertDoesNotExist()
@@ -127,13 +127,13 @@ class SettingsModelDownloadTest {
     @Test fun semanticRowRetriesAndRemovesOnlyTheSearchBundle() {
         openSettings()
         tapRow("Semantic search")
-        waitFor("Download")
-        rule.onNodeWithText("Download").performClick()
+        waitForDownload()
+        downloadButton().performClick()
         waitFor("Couldn’t download the search model. Search by words still works.")
         completeDownload = true
         tapRow("Semantic search")
-        waitFor("Download")
-        rule.onNodeWithText("Download").performClick()
+        waitForDownload()
+        downloadButton().performClick()
         val model = ModelCatalog.SEMANTIC_SEARCH
         waitUntil("search bundle installed") {
             rule.onAllNodes(hasContentDescription("Options for Semantic search")).fetchSemanticsNodes().isNotEmpty()
@@ -156,8 +156,8 @@ class SettingsModelDownloadTest {
         completeDownload = true
         openSettings()
         tapRow("Recognising saved voices")
-        waitFor("Download")
-        rule.onNodeWithText("Download").assertIsDisplayed().assertIsEnabled().performClick()
+        waitForDownload()
+        downloadButton().assertIsDisplayed().assertIsEnabled().performClick()
         waitUntil("voice model completion") {
             graph.models.status.value[ModelPart.VOICES] == ModelStatus.Ready && !graph.processing.state.value.downloading
         }
@@ -179,13 +179,13 @@ class SettingsModelDownloadTest {
 
         openSettings()
         tapRow("Telling speakers apart")
-        waitFor("Download")
-        rule.onNodeWithText("Download").performClick()
+        waitForDownload()
+        downloadButton().performClick()
         waitForReady(ModelPart.SPEAKERS)
         assertEquals(ModelStatus.Missing(false), graph.models.status.value[ModelPart.VOICES])
         rule.onNode(hasText("Recognising saved voices") and hasText("Not downloaded")).performScrollTo().performClick()
-        waitFor("Download")
-        rule.onNodeWithText("Download").performClick()
+        waitForDownload()
+        downloadButton().performClick()
         waitForReady(ModelPart.VOICES)
         assertEquals(listOf(ModelPart.SPEAKERS.primary.id, ModelPart.VOICES.primary.id), fetched.toList())
     }
@@ -193,10 +193,10 @@ class SettingsModelDownloadTest {
     @Test fun recreatedConsentStillDownloadsOnlyTheTappedModel() {
         openSettings()
         tapRow("Telling speakers apart")
-        waitFor("Download")
+        waitForDownload()
         rule.activityRule.scenario.recreate()
-        waitFor("Download")
-        rule.onNodeWithText("Download").performClick()
+        waitForDownload()
+        downloadButton().performClick()
         waitUntil("recreated speaker download") {
             graph.models.status.value[ModelPart.SPEAKERS] is ModelStatus.Failed &&
                 !graph.processing.state.value.downloading
@@ -207,7 +207,7 @@ class SettingsModelDownloadTest {
     @Test fun closingOptionalConsentDoesNotStartAnyModel() {
         openSettings()
         tapRow("Telling speakers apart")
-        waitFor("Download")
+        waitForDownload()
         rule.onNodeWithContentDescription("Close").performClick()
         waitFor("ON-DEVICE MODELS")
         rule.runOnIdle { assertEquals(emptyList<String>(), fetched.toList()) }
@@ -217,11 +217,11 @@ class SettingsModelDownloadTest {
         openSettings(part)
         repeat(2) { attempt ->
             tapRow(title)
-            waitFor("Download")
+            waitForDownload()
             for ((candidate, label) in PART_LABELS) {
                 rule.onAllNodes(hasText(label)).assertCountEquals(if (candidate == part) 1 else 0)
             }
-            rule.onNodeWithText("Download").assertIsDisplayed().assertIsEnabled().performClick()
+            downloadButton().assertIsDisplayed().assertIsEnabled().performClick()
             waitUntil("$part attempt ${attempt + 1}") {
                 fetched.size == attempt + 1 && graph.models.status.value[part] is ModelStatus.Failed &&
                     !graph.processing.state.value.downloading
@@ -254,6 +254,12 @@ class SettingsModelDownloadTest {
         waitFor(title)
         rule.onNodeWithText(title).performScrollTo().performClick()
     }
+
+    private fun waitForDownload() = waitUntil("download button") {
+        rule.onAllNodes(hasText("Download ", substring = true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun downloadButton() = rule.onNode(hasText("Download ", substring = true))
 
     private fun waitFor(text: String) = waitUntil("text '$text'") {
         rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()

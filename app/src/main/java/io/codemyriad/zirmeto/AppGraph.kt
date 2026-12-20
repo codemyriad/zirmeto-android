@@ -28,7 +28,6 @@ import io.codemyriad.zirmeto.core.models.ModelPlan
 import io.codemyriad.zirmeto.core.models.ParakeetSuggestion
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
-import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.data.AppPaths
 import io.codemyriad.zirmeto.data.NoteLocks
 import io.codemyriad.zirmeto.data.ZirmetoDispatchers
@@ -109,7 +108,6 @@ import io.codemyriad.zirmeto.recorder.LivePrecomputeSession
 import io.codemyriad.zirmeto.recorder.RecorderFeature
 import io.codemyriad.zirmeto.recorder.RecorderLivePrecomputeStore
 import io.codemyriad.zirmeto.recorder.RecorderLivePrecomputer
-import io.codemyriad.zirmeto.recorder.StreamingWavPrefixReader
 import io.codemyriad.zirmeto.recording.AndroidRecordingPlatform
 import io.codemyriad.zirmeto.recording.CaptureSource
 import io.codemyriad.zirmeto.recording.FactoryCaptureSource
@@ -129,7 +127,6 @@ import io.codemyriad.zirmeto.search.SemanticModelDownload
 import io.codemyriad.zirmeto.ui.format.Dates
 import io.codemyriad.zirmeto.ui.format.FormatSettings
 import io.codemyriad.zirmeto.ui.settings.ModelStatusUi
-import io.codemyriad.zirmeto.whistle.WhistleJobs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -223,8 +220,6 @@ class AppGraph(context: Context, val config: Config) {
         val environment: ((JobEnvironment) -> JobEnvironment)? = null,
         val engines: ((SpeechModel, JobEngines, Boolean) -> JobEngines)? = null,
         val onTranscribed: (suspend (String) -> Unit)? = null,
-        val onWhistleFinish: ((android.os.Bundle) -> Unit)? = null,
-        val onWhistleSegment: ((android.os.Bundle, Boolean) -> Unit)? = null,
         val onPrecomputeCheckpointed: ((String, Long) -> Unit)? = null,
         val onPrecomputeStopped: ((String, PrecomputeStopReason) -> Unit)? = null,
     )
@@ -260,7 +255,7 @@ class AppGraph(context: Context, val config: Config) {
         SettingsRepository.create(paths, CoroutineScope(appScope.coroutineContext + dispatchers.io))
     val models = ModelRepository(paths, settings, dispatchers, config.fetcher, config.clock)
 
-    /** The optional Cohere Transcribe 2 Nano download of Settings (D-1341), apart from the consented models. */
+    /** Cohere is downloaded once on explicit user consent and persisted across app updates. */
     val cohere = RepositoryCohereNanoStore.install(config.cohereStore?.invoke(this), this)
     val semantic: SemanticModelDownload = SemanticModelDownload(
         models,
@@ -284,13 +279,13 @@ class AppGraph(context: Context, val config: Config) {
         modelCheck,
         config.embeddingRuntime,
     )
-    val speech = SpeechSelection(app, settings, models, appScope, dispatchers.io, cohere)
+    val speech = SpeechSelection(settings, models, appScope, cohere)
     val parakeetRecommendation = ParakeetRecommendation(
         app,
         paths,
         models,
         settings,
-        speech.included,
+        CompletableDeferred(false),
         dispatchers.io,
     )
 
@@ -342,26 +337,7 @@ class AppGraph(context: Context, val config: Config) {
                 audio = DecoderAudioSource(AudioDecoder(app.contentResolver, paths.cache, included = true)),
             )
         } else {
-            requireUser(speech.included.await(), Failure.INCLUDED_UNAVAILABLE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val customReplay = if (precompute && file.name.endsWith(PART_FILE_SUFFIX)) {
-                    StreamingWavPrefixReader.whistleReplay(file)
-                } else {
-                    null
-                }
-                WhistleJobs.of(
-                    app,
-                    engines,
-                    paths.cache,
-                    file,
-                    segmentCacheFile,
-                    config.processing.onWhistleFinish ?: {},
-                    { seg -> config.processing.onWhistleSegment?.invoke(seg, precompute) },
-                    customReplay = customReplay,
-                )
-            } else {
-                throw UserFacingException(Failure.INCLUDED_UNAVAILABLE)
-            }
+            throw UserFacingException(Failure.INCLUDED_UNAVAILABLE)
         }
         return config.processing.engines?.invoke(model, raw, precompute) ?: raw
     }
@@ -372,12 +348,17 @@ class AppGraph(context: Context, val config: Config) {
     }
 
     suspend fun downloadPlan(model: SpeechModel? = null): ModelPlan {
+        val activeSpeech = (model ?: speech.selected()).speechPart
         val plan = models.plan()
-        return if (!(model ?: speech.selected()).needsParakeet) {
-            ModelPlan(plan.missing.filterNot { it.part == ModelPart.SPEECH })
-        } else {
-            plan
+        val choices = settings.speakerChoices.first()
+        val missing = plan.missing.filter {
+            when (it.part) {
+                ModelPart.SPEECH, ModelPart.COHERE -> it.part == activeSpeech
+                ModelPart.SPEAKERS -> choices.tellApart
+                ModelPart.VOICES -> choices.tellApart && choices.recognise
+            }
         }
+        return ModelPlan(missing)
     }
 
     /** Whether the UI may change the draft names of a note; the job closes it at step 6. */
@@ -857,7 +838,7 @@ class AppGraph(context: Context, val config: Config) {
             capture = hooks.capture ?: FactoryCaptureSource(app),
             platform = hooks.platform ?: AndroidRecordingPlatform(app),
             handoff = handoff,
-            consent = hooks.consent ?: SettingsConsent(models, settings) { !speech.selected().needsParakeet },
+            consent = hooks.consent ?: SettingsConsent(settings) { speech.consented(models) },
             defaultTitle = ::defaultTitle,
             clock = config.clock,
             timing = hooks.timing,
@@ -1206,7 +1187,6 @@ class AppGraph(context: Context, val config: Config) {
         private const val CLOSE_WAIT_MS = 10_000L
         private const val CLOSE_POLL_MS = 10L
         private const val PRECOMPUTE_POLL_MS = 500L
-        private const val PART_FILE_SUFFIX = ".part"
         private const val VISIBLE_PRECOMPUTE_NICE = 2
 
         // The startup steps in their order (architecture 4.8), as Config.onStartupStep names them.

@@ -104,21 +104,32 @@ class SettingsViewModel(private val ports: SettingsPorts) : ViewModel() {
     ) { preferences, modelState, voices, trash, facts ->
         val (language, backup) = preferences
         val (models, speech, cohere) = modelState
-        val speechStatus = models[ModelPart.SPEECH]
-        val canStartParakeet = speechStatus == ModelStatus.Ready || (speechStatus as? ModelStatus.Missing)?.consented == true
+        val activeSpeechPart = speech.selected.speechPart
+        val speechStatus = activeSpeechPart?.let(models::get)
+        val canStartSpeech = speechStatus == ModelStatus.Ready || (speechStatus as? ModelStatus.Missing)?.consented == true
+        val cohereModelStatus = models[ModelPart.COHERE]
+        val resolvedCohere = if (cohere == CohereNanoStatus.Unavailable) {
+            null
+        } else {
+            cohereModelStatus?.let(SettingsViewModel::status) ?: cohereRow(cohere)
+        }
         SettingsUiState(
             language = language,
             backup = backup,
             models = rows(models).map {
-                if ((!speech.selected.needsParakeet || !canStartParakeet) && it.status == ModelStatusUi.Pending) {
+                if ((activeSpeechPart == null || !canStartSpeech) && it.status == ModelStatusUi.Pending) {
                     it.copy(status = ModelStatusUi.NotDownloaded)
                 } else {
                     it
                 }
             }.toImmutableList(),
             speechModel = speechUi(speech.selected),
-            cohereNano = cohereRow(cohere),
-            cohereNanoBytes = ModelCatalog.cohereNanoBytes,
+            cohereNano = resolvedCohere,
+            cohereNanoBytes = if (resolvedCohere == ModelStatusUi.Ready) {
+                ModelCatalog.COHERE_NANO.artifactBytes
+            } else {
+                ModelCatalog.cohereNanoBytes
+            },
             includedAvailable = speech.includedAvailable,
             speechChecking = false,
             voices = voices,
@@ -306,7 +317,7 @@ class SettingsViewModel(private val ports: SettingsPorts) : ViewModel() {
     }
 
     private fun speakerChoice(event: SettingsEvent.SpeakerChoice) {
-        if (event.part == ModelPartUi.SPEECH) return
+        if (event.part == ModelPartUi.SPEECH || event.part == ModelPartUi.COHERE) return
         saveSpeakerChoice {
             val part = ModelPart.entries.single { Notices.partUi(it) == event.part }
             ports.setSpeakerChoice(part, event.enabled)
@@ -418,7 +429,14 @@ class SettingsViewModel(private val ports: SettingsPorts) : ViewModel() {
                     Log.w(TAG, "Cannot save the model choice", error)
                 }
             }
-            status.canOpenDownload -> emit(SettingsEffect.Open(OptionalDownloadKey(OptionalModel.NANO)))
+            status.canOpenDownload -> {
+                val key = if (state.value.speechModel == SpeechModelUi.COHERE_NANO) {
+                    ModelDownloadKey()
+                } else {
+                    ModelDownloadKey(part = ModelPart.COHERE)
+                }
+                emit(SettingsEffect.Open(key))
+            }
         }
     }
 

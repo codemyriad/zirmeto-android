@@ -6,7 +6,7 @@ import java.io.File
  * What a model download still has to install, with the sizes the Model download screen shows and the free space it
  * checks before the first byte.
  *
- * A part is missing when its primary model is not ready. A missing part brings every one of its models that is not
+ * A part is missing when a required model is not ready. A missing part brings every one of its models that is not
  * ready, extras included; an extra missing from a ready part is not in the plan (it is best effort).
  */
 data class ModelPlan(val missing: List<Item>) {
@@ -40,6 +40,12 @@ data class ModelPlan(val missing: List<Item>) {
     /** Every byte the plan fetches over the network. */
     val totalBytes: Long get() = missing.sumOf { it.downloadBytes }
 
+    /** Remaining compressed bytes to fetch across every missing part (accounting for verified/resumable files). */
+    val totalRemainingBytes: Long get() = missing.sumOf { it.remainingBytes }
+
+    /** [totalRemainingBytes] rounded up once in decimal MB (D-1662). */
+    val totalRemainingMegabytesCeil: Long get() = ModelCatalog.decimalMegabytesCeil(totalRemainingBytes)
+
     /**
      * The total the screen shows: the sum of the rounded part sizes, so the numbers on screen add up (450 + 62 + 26 =
      * 538 for a fresh install; `mebibytes(totalBytes)` would round the same bytes to 530).
@@ -69,11 +75,22 @@ data class ModelPlan(val missing: List<Item>) {
     companion object {
         /** The plan for the models [ready] reports, in [ModelPart] order. */
         fun of(ready: (ModelDescriptor) -> Boolean): ModelPlan = ModelPlan(
-            ModelPart.entries.filterNot { ready(it.primary) }.map { part -> Item(part, part.models.filterNot(ready)) },
+            ModelPart.entries.filterNot { it.ready(ready) }.map { part -> Item(part, part.models.filterNot(ready)) },
         )
 
         /** The plan for the models installed under [filesDir]. */
         fun of(filesDir: File): ModelPlan = of { it.ready(filesDir) }
+
+        /** The plan for [speech] plus speaker separation and saved-voice recognition, excluding other speech engines. */
+        fun forSpeech(speech: SpeechModel, ready: (ModelDescriptor) -> Boolean): ModelPlan {
+            val activeSpeech = speech.speechPart
+            return ModelPlan(
+                of(ready).missing.filterNot { it.part.isSpeech && it.part != activeSpeech },
+            )
+        }
+
+        /** The plan for [speech] installed under [filesDir]. */
+        fun forSpeech(speech: SpeechModel, filesDir: File): ModelPlan = forSpeech(speech) { it.ready(filesDir) }
     }
 }
 

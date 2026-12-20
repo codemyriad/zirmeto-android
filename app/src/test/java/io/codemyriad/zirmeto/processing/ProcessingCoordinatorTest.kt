@@ -662,10 +662,13 @@ class ProcessingCoordinatorTest {
             assertEquals("the Library offers Retry", DownloadError.STOPPED_BY_SYSTEM, failure.downloadFailure?.error)
             assertEquals(1, fetches.get())
 
-            // Retry starts it again; it finishes and every part is ready.
+            // Retry installs only the parts approved for Parakeet.
             coordinator.downloadModels().join()
             withTimeout(TIMEOUT_MS) { coordinator.awaitIdle() }
-            assertEquals(ModelPart.entries.associateWith { ModelStatus.Ready }, graph.models.status.value)
+            val expected = ModelPart.entries.associateWith {
+                if (it == ModelPart.COHERE) ModelStatus.Missing(false) else ModelStatus.Ready
+            }
+            assertEquals(expected, graph.models.status.value)
         } finally {
             held.countDown()
         }

@@ -10,12 +10,12 @@ never committed.
 
 | Script | Purpose |
 |---|---|
-| `setup.sh` | Prepares the native build inputs: the pinned libopus source, the sherpa-onnx AAR in `native/m2` and the Whistle inputs. Run it after a clone. |
+| `setup.sh` | Prepares the native build inputs: the pinned libopus source, the sherpa-onnx AAR in `native/m2` and the bundled Cohere and Silero assets. Run it after a clone. |
 | `fetch-native-aar.sh`, `fetch-opus-source.sh` | The download steps of `setup.sh`, each checked against its pin. |
 | `build-native-aar.sh` | Builds the sherpa-onnx AAR from source with `streaming-diarization.patch` ([`docs/native-runtime.md`](../docs/native-runtime.md)). |
 | `verify-native-runtime.sh` | Checks `native/m2` against `native-dependencies.json`, the patch and the version catalog. |
 | `native-common.sh` | Shared shell helpers of the native scripts (sourced, not run). |
-| `build-whistle-runtime.py`, `package-whistle.py`, `whistle_payload.py` | Build, verify and package the private Whistle runtime ([`whistle/README.md`](../whistle/README.md)). |
+| `package-cohere.py`, `apk_models.py` | Stage and verify the included speech assets and shared runtime headers. |
 | `package-native-sources.py` | Collects the pinned native sources that accompany a release. |
 | `cohere-grouping-check.sh` | Prints the Cohere word grouping of the patched transcribe.cpp source on the host, given a model file ([`docs/native-runtime.md`](../docs/native-runtime.md)). |
 

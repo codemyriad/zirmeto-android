@@ -40,15 +40,9 @@ internal fun TranscriptionSettings(state: SettingsUiState, onEvent: (SettingsEve
     SectionHeader(stringResource(R.string.ui_transcription_for_new), first = true)
     ParakeetNotices(state, onEvent)
     SettingsGroup(Modifier.selectableGroup()) {
-        SpeechChoiceRow(state, SpeechModelUi.INCLUDED, onEvent)
-        SpeechChoiceRow(state, SpeechModelUi.PARAKEET, onEvent)
         SpeechChoiceRow(state, SpeechModelUi.COHERE_NANO, onEvent)
+        SpeechChoiceRow(state, SpeechModelUi.PARAKEET, onEvent)
     }
-    // D117: after Remove of the speech model in use, where Whistle is supported.
-    if (state.speechRemovedFallback) HelperText(stringResource(R.string.ui_models_parakeet_removed_fallback))
-    if (state.cohereRemovedFallback) HelperText(stringResource(R.string.ui_model_cohere_nano_removed_fallback))
-    // D-1341: the tradeoffs of the optional Cohere Transcribe 2 Nano against Parakeet Ultra (shared draft copy).
-    if (state.cohereNano != null) HelperText(stringResource(R.string.ui_model_cohere_nano_tradeoff))
     HelperText(stringResource(R.string.ui_models_keep_transcript))
     if (state.speechModel == SpeechModelUi.COHERE_NANO) TranscriptStyleSettings(state.verbatim, onEvent)
     SectionHeader(stringResource(R.string.ui_transcription_after_recording), topPadding = 30.dp)
@@ -113,11 +107,6 @@ private val SpeechModelUi.description: Int
         SpeechModelUi.COHERE_NANO -> R.string.ui_model_cohere_nano_short
     }
 
-/**
- * A downloaded model's install status and size: Parakeet's from its model part, Cohere Transcribe 2 Nano's from its own
- * download (D-1341). Null for Whistle, which is in the app, for Parakeet before its part is read, and for Cohere on
- * a phone that cannot run it.
- */
 private fun SettingsUiState.downloaded(model: SpeechModelUi): Pair<ModelStatusUi, Long>? = when (model) {
     SpeechModelUi.INCLUDED -> null
     SpeechModelUi.PARAKEET -> models.firstOrNull { it.part == ModelPartUi.SPEECH }?.let { it.status to it.bytes }
@@ -130,7 +119,6 @@ private fun SpeechChoiceRow(state: SettingsUiState, model: SpeechModelUi, onEven
     val included = model == SpeechModelUi.INCLUDED
     val download = state.downloaded(model)
     val status = download?.first
-    // Whistle runs only where it is available; Cohere only where its runtime is (a null row status).
     val available = if (included) state.includedAvailable else model == SpeechModelUi.PARAKEET || status != null
     val enabled = !state.speechChecking && available && (included || status?.isInstalling != true)
     val selected = state.speechModel == model && !state.speechChecking

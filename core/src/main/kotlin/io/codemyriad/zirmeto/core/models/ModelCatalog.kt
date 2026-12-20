@@ -312,8 +312,11 @@ object ModelCatalog {
 
     val VOICEPRINT = ModelDescriptor("campplus-voxceleb-16k", voiceprintModel.sha256, listOf(voiceprintModel))
 
-    /** The models one consented download installs, in install order. The detector is fetched separately. */
+    /** The models one Parakeet-based consented download installs (matches scripts/ci-models.json). */
     val consented = listOf(PARAKEET, DIARIZATION, VOICEPRINT)
+
+    /** The models the default Cohere one-download setup installs together (D-1662 / D-1664). */
+    val defaultSetup = listOf(COHERE_NANO, DIARIZATION, VOICEPRINT)
 
     /**
      * The hosts a model download may reach (`RedirectPolicy`): the model host alone. An entry `*.example.com` would
@@ -331,6 +334,10 @@ object ModelCatalog {
     val speakerBytes = DIARIZATION.downloadBytes
     val voiceprintBytes = VOICEPRINT.downloadBytes
     val totalBytes = parakeetBytes + speakerBytes + voiceprintBytes
+    val defaultSetupBytes = cohereNanoBytes + speakerBytes + voiceprintBytes
+
+    /** Whole decimal MB, rounded up once (D-1662: e.g. 389,507,830 -> 390 MB; 27,138,478 -> 28 MB). */
+    fun decimalMegabytesCeil(bytes: Long): Long = if (bytes <= 0L) 0L else (bytes + 999_999L) / 1_000_000L
 
     /** Whole MiB, rounded to tens from 100 MiB up, as `models_size` is written. */
     fun mebibytes(

@@ -22,13 +22,13 @@ class RepositoryModelAccess(
     private val owner: ModelInstallOwner,
     private val network: NetworkCheck,
 ) : ModelAccess {
-    override suspend fun consented(): Boolean = models.speechConsented()
+    override suspend fun consented(): Boolean = models.cohereConsented() || models.speechConsented()
 
     override fun ready(part: ModelPart): Boolean = models.readyBlocking(part)
 
     override fun plan(): ModelPlan = ModelPlan(
         ModelPlan.of(modelRoot).missing.filter { item ->
-            item.part == ModelPart.SPEECH || models.optionalDownloadsConsented(item.part)
+            item.part.isSpeech || models.optionalDownloadsConsented(item.part)
         },
     )
 
@@ -56,13 +56,15 @@ class RepositoryModelStore(
 
     override fun ready(model: ModelDescriptor): Boolean = model.ready(modelRoot)
 
-    /** Free bytes on the model root's file system; a root not created yet counts as its nearest existing parent. */
-    override fun usableBytes(): Long =
-        generateSequence(modelRoot.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+    override fun usableBytes(): Long = modelRoot.usableModelBytes()
 
     override fun installBlocking(model: ModelDescriptor, progress: (Long, Boolean) -> Unit) =
         models.installModelBlocking(model, progress)
 
     override fun <T> session(parts: Set<ModelPart>, block: () -> T): T =
-        models.installSession(ModelCatalog.PARAKEET.takeIf { ModelPart.SPEECH in parts }, block)
+        models.installSession(parts.firstOrNull { it.isSpeech }?.primary, block)
 }
+
+/** Before first install the model root may not exist, so query its nearest existing parent. */
+internal fun File.usableModelBytes(): Long =
+    generateSequence(absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L

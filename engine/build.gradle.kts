@@ -32,9 +32,8 @@ android {
                 arguments += listOf(
                     "-DSENTENCEPIECE_SOURCE=${rootDir.resolve(".tools/sentencepiece/source").absolutePath}",
                     "-DOPUS_SOURCE=${opusSource.absolutePath}",
-                    // Optional: the arm64 Cohere Transcribe 2 Nano runtime is built only when this source exists.
                     "-DTRANSCRIBE_SOURCE=${rootDir.resolve(".tools/transcribe/source").absolutePath}",
-                    "-DWHISTLE_INCLUDES=${rootDir.resolve(".tools/whistle-package/include").absolutePath}",
+                    "-DORT_INCLUDES=${rootDir.resolve(".tools/cohere-package/include").absolutePath}",
                     "-DANDROID_STL=c++_static",
                     "-DCMAKE_BUILD_TYPE=Release",
                 )

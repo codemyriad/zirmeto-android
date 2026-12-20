@@ -16,9 +16,9 @@ import org.robolectric.annotation.Config
 import java.util.Locale
 
 private val guide = GuideState(
-    whistle = GuideModel(R.string.ui_model_whistle, ModelStatusUi.Ready, 0, selected = true),
+    whistle = null,
     parakeet = GuideModel(R.string.ui_model_parakeet, ModelStatusUi.NotDownloaded, 467_000_000),
-    nano = GuideModel(R.string.ui_model_cohere_nano, ModelStatusUi.NotDownloaded, 299_000_000),
+    nano = GuideModel(R.string.ui_model_cohere_nano, ModelStatusUi.Ready, 0, selected = true),
     speakers = GuideModel(R.string.ui_speakers_tell_apart, ModelStatusUi.Ready, 0),
     voices = GuideModel(R.string.ui_speakers_recognise, ModelStatusUi.NotDownloaded, 27_000_000),
     tellApart = true,

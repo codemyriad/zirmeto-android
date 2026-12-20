@@ -1,12 +1,7 @@
 # libzirmeto_transcribe (D-1341): a JNI shim over transcribe.cpp 0.6.0 (MIT, bundles ggml 1.1.0, MIT) for Cohere
-# Transcribe 2 Nano Q4_K_M. Built for arm64-v8a only, from the pinned source that scripts/fetch-transcribe-source.sh
-# unpacks into .tools/transcribe/source. Without that source, or on another ABI, nothing is built and the app reports
-# the model as unavailable on the phone (TranscribeNative.available).
-if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
-  return()
-endif()
+# Use baseline CPU kernels on x86_64 and runtime feature dispatch on arm64.
 if(NOT TRANSCRIBE_SOURCE OR NOT EXISTS "${TRANSCRIBE_SOURCE}/include/transcribe.h")
-  message(STATUS "transcribe.cpp source not found; libzirmeto_transcribe is not built")
+  message(FATAL_ERROR "Run scripts/setup.sh for transcribe.cpp")
   return()
 endif()
 # An incremental checkout may still contain the old source with only the

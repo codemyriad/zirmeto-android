@@ -112,7 +112,6 @@ LABELS = {
     'models_remove_title': ('confirm.removeModel.title', 'model'),
     'models_remove_body': ('confirm.removeModel.body', 'size'),
     'models_remove_primary': ('confirm.removeModel.primary', None),
-    'models_parakeet_removed_fallback': ('models.parakeetUltra.removedFallback', None),
 }
 # L-10 (D99): the Meeting header subtitle of an imported meeting is the catalog's `format.previewSubtitle` followed by
 # the words after `{duration}` of these entries. Android keeps building the day, time and duration itself (the "Date

@@ -7,7 +7,5 @@
     <string name="ui_transcript_style_help">Clean tries to skip fillers like “um”, false starts and repetitions. Verbatim tries to keep them. Both include punctuation, capitalization and word timings.</string>
     <string name="ui_transcript_style_upgrade">Clean is now the default for new transcriptions. Choose Verbatim to keep the previous style. Saved transcripts stay the same.</string>
     <string name="ui_model_cohere_nano">Cohere Transcribe 2 Nano</string>
-    <string name="ui_model_cohere_nano_removed_fallback">Cohere Transcribe 2 Nano was removed. New meetings use Whistle.</string>
     <string name="ui_model_cohere_nano_short">Compact, lower memory, tighter word timing. 14 languages (adds Arabic, Greek, Japanese, Korean, Vietnamese and Chinese).</string>
-    <string name="ui_model_cohere_nano_tradeoff">Compared with Parakeet Ultra: smaller download, less RAM, tighter word timing and 6 non-European languages, but 9 European languages instead of 25.</string>
 </resources>

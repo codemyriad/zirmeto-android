@@ -36,6 +36,7 @@ class SelectedModelAccessTest {
                 assertEquals(recognise, access.ready(ModelPart.VOICES))
                 val expected = buildSet {
                     add(ModelPart.SPEECH)
+                    add(ModelPart.COHERE)
                     if (tellApart) add(ModelPart.SPEAKERS)
                     if (recognise) add(ModelPart.VOICES)
                 }

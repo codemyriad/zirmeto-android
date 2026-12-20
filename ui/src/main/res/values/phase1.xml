@@ -117,7 +117,6 @@
     <string name="ui_models_remove_title">Remove %1$s?</string>
     <string name="ui_models_remove_body">Its files (%1$s) are deleted. You can download it again later.</string>
     <string name="ui_models_remove_primary">Remove</string>
-    <string name="ui_models_parakeet_removed_fallback">Parakeet Ultra was removed. New meetings use Whistle.</string>
     <string name="ui_subtitle_imported">Imported</string>
     <string name="ui_subtitle_imported_other_device">Imported · Transcribed on another device</string>
 </resources>

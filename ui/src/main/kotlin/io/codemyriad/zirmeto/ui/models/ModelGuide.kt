@@ -68,7 +68,7 @@ internal fun Explanation(label: Int) {
 @Composable
 internal fun Remaining(bytes: Long) {
     Text(
-        stringResource(R.string.ui_guide_remaining, Sizes.storage(bytes)),
+        stringResource(R.string.ui_guide_remaining, Sizes.downloadMegabytes(bytes)),
         style = ZirmetoTheme.type.button,
         color = ZirmetoTheme.colors.ink,
     )
@@ -154,7 +154,6 @@ private fun Speech(state: GuideState) {
         Question(R.string.ui_guide_nano_question)
         Explanation(R.string.ui_guide_nano)
         Model(it)
-        Explanation(R.string.ui_model_cohere_nano_tradeoff)
     }
     val ready = listOfNotNull(state.parakeet, state.nano, state.speakers, state.voices, state.search, state.title)
         .filter {

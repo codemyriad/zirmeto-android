@@ -25,12 +25,6 @@ class WhistleStream internal constructor(
         cachedSegment: (String, Int) -> ByteArray? = { _, _ -> null },
     ) : this(rate, probability, transcribe, { range, json, hash, _ -> segment(range, json, hash) }, cachedSegment)
 
-    constructor(
-        rate: Int,
-        segment: (WhistleSpeechSegment, ByteArray, String, Boolean) -> Unit,
-        cachedSegment: (String, Int) -> ByteArray? = { _, _ -> null },
-    ) : this(rate, WhistleNative::probability, WhistleNative::transcribe, segment, cachedSegment)
-
     private val raw = FloatArray(RING_SIZE)
     private var count = 0L
     private val filter = SileroInputFilter()

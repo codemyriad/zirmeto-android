@@ -48,7 +48,7 @@ class ModelDownloadFlowTest {
         compose.onNode(speech).performClick()
 
         compose.awaitUi(TIMEOUT_MS) { shows(text(UiR.string.ui_models_title)) }
-        compose.onNodeWithText(text(UiR.string.ui_models_download)).assertIsDisplayed()
+        compose.onNodeWithText(text(UiR.string.ui_models_download), substring = true).assertIsDisplayed()
         compose.onNodeWithText(text(UiR.string.ui_part_speech)).assertIsDisplayed()
         compose.onNodeWithText(text(UiR.string.ui_part_speakers)).assertDoesNotExist()
 

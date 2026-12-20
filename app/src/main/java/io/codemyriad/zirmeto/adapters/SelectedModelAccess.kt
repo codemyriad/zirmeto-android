@@ -9,7 +9,10 @@ import io.codemyriad.zirmeto.engine.job.ModelAccess
 class SelectedModelAccess(
     private val delegate: ModelAccess,
     private val choices: SpeakerChoices,
+    private val consentedCheck: (suspend () -> Boolean)? = null,
 ) : ModelAccess by delegate {
+    override suspend fun consented(): Boolean = consentedCheck?.invoke() ?: delegate.consented()
+
     override fun ready(part: ModelPart): Boolean = choices.enabled(part) && delegate.ready(part)
 
     override fun plan(): ModelPlan = ModelPlan(delegate.plan().missing.filter { choices.enabled(it.part) })

@@ -2,7 +2,7 @@
 # Prepare the native inputs of the build:
 #   1. the pinned libopus source in .tools/opus/source (Gradle compiles libzirmeto_opus.so from it);
 #   2. the pinned transcribe.cpp source in .tools/transcribe/source (Gradle compiles libzirmeto_transcribe.so, the
-#      arm64 runtime of the optional Cohere Transcribe 2 Nano model, from it);
+#      runtime of the downloaded Cohere Transcribe 2 Nano model, from it);
 #   3. the pinned sherpa-onnx AAR in native/m2, taken from the first source that works:
 #      native/m2 itself, the legacy app/libs copy, the GitHub release, a build from source.
 #
@@ -27,10 +27,7 @@ scripts/fetch-opus-source.sh
 scripts/fetch-opus-source.sh sentencepiece
 scripts/fetch-opus-source.sh llama.cpp
 scripts/fetch-transcribe-source.sh
-# Whistle is bundled offline; prepare only pinned build inputs, never fetch from the installed app.
-# The AAR recipe can use a different ANDROID_NDK; Whistle requires the project's pinned SDK NDK.
-whistle_ndk=$(ANDROID_NDK='' ndk_directory) || { printf 'Install the pinned SDK NDK before preparing Whistle.\n' >&2; exit 1; }
-scripts/heavy-lock.sh python3 scripts/package-whistle.py --ndk "$whistle_ndk"
+scripts/heavy-lock.sh python3 scripts/package-cohere.py
 
 if ! $from_source; then
     if scripts/verify-native-runtime.sh --quiet; then

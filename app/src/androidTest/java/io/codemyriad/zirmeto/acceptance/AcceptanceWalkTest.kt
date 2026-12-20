@@ -41,6 +41,7 @@ import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
+import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.ModelPlan
 import io.codemyriad.zirmeto.engine.job.JobPhase
@@ -426,7 +427,7 @@ class AcceptanceWalkTest {
             graph.awaitCatalogue().notes.rename(id, SUPPLIER_CALL)
         }
         library()
-        // Whistle is bundled even on an empty download root. Exercise the real optional Parakeet download action.
+        // Exercise the optional Parakeet download separately from the default setup.
         rule.onNode(hasContentDescription(rule.text(UiR.string.ui_library_settings))).performClick()
         val parakeet = hasText("Parakeet Ultra") and hasClickAction()
         rule.waitShown(parakeet)
@@ -435,7 +436,7 @@ class AcceptanceWalkTest {
         // 05 Model download: Settings requests only the missing speech model, with its pinned catalog size.
         see(rule.text(UiR.string.ui_models_title))
         val speech = ModelPlan.of { false }.missing.single { it.part == ModelPart.SPEECH }
-        see(speech.mebibytes.toString(), substring = true)
+        see(ModelCatalog.decimalMegabytesCeil(speech.downloadBytes).toString(), substring = true)
         see(rule.text(UiR.string.ui_part_speech))
         val unrelated = hasText(rule.text(UiR.string.ui_part_speakers)) or hasText(rule.text(UiR.string.ui_part_voices))
         assertTrue(
@@ -451,7 +452,7 @@ class AcceptanceWalkTest {
             Step.Fail(Failure.SPACE, online = true),
             Step.Fail(Failure.VERIFY, online = true),
         )
-        val start = hasText(rule.text(UiR.string.ui_models_download)) and hasClickAction()
+        val start = hasText(rule.text(UiR.string.ui_models_download), substring = true) and hasClickAction()
         rule.onNode(start).performClick()
         // Standalone consent returns to Settings; progress/error banners belong to Library.
         library()

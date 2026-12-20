@@ -283,6 +283,7 @@
 
     <!-- Model download (board 05, features.md section 5). -->
     <string name="ui_models_download">Baixar</string>
+    <string name="ui_models_download_size">Baixar %1$s</string>
     <string name="ui_part_downloading_speech">Baixando reconhecimento de fala — %1$d%%</string>
     <string name="ui_part_downloading_speakers">Baixando separação de locutores — %1$d%%</string>
     <string name="ui_part_downloading_voices">Baixando reconhecimento de voz — %1$d%%</string>

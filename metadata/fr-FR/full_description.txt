@@ -11,8 +11,8 @@ Enregistrez et partagez
 • Exportez du texte, des sous-titres SRT ou WebVTT, ou un fichier Opus contenant l’audio et la transcription.
 
 Transcrivez hors connexion
-Sur les appareils compatibles, vous pouvez commencer sans télécharger de modèle. Un modèle facultatif reconnaît 25 langues européennes. Une fois téléchargé, il fonctionne hors connexion.
-Pour distinguer les personnes et suggérer leurs noms, téléchargez les deux modèles dédiés. Avec Parakeet Ultra, cela représente environ 530 Mo à télécharger au total.
+Vous pouvez enregistrer avant la configuration. Un seul téléchargement permet de transcrire hors connexion avec Cohere Transcribe 2 Nano, de distinguer les personnes et de suggérer des noms pour les voix enregistrées.
+Vérifiez la taille restante avant de décider. Pour transcrire dans 25 langues européennes, vous pouvez télécharger Parakeet Ultra séparément.
 
 Vos enregistrements et votre vie privée
 Zirmeto transcrit sur votre téléphone, sans compte, sans publicité et sans suivi d’utilisation. Android peut inclure les enregistrements, les transcriptions et les voix enregistrées dans les sauvegardes chiffrées et les transférer vers un autre téléphone. Vous pouvez modifier ces options dans les paramètres.

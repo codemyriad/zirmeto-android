@@ -283,6 +283,7 @@
 
     <!-- Model download (board 05, features.md section 5). -->
     <string name="ui_models_download">Transferir</string>
+    <string name="ui_models_download_size">Transferir %1$s</string>
     <string name="ui_part_downloading_speech">A transferir o reconhecimento de fala — %1$d%%</string>
     <string name="ui_part_downloading_speakers">A transferir a separação de oradores — %1$d%%</string>
     <string name="ui_part_downloading_voices">A transferir o reconhecimento de voz — %1$d%%</string>
