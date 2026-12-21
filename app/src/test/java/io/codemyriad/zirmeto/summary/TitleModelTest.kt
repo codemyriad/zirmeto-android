@@ -32,10 +32,12 @@ import io.codemyriad.zirmeto.data.db.WordEntity
 import io.codemyriad.zirmeto.data.models.ModelFetcher
 import io.codemyriad.zirmeto.engine.llm.SummarySession
 import io.codemyriad.zirmeto.models.PhoneMemory
+import io.codemyriad.zirmeto.models.guide
 import io.codemyriad.zirmeto.processing.AppVisibility
 import io.codemyriad.zirmeto.testing.NoUncaughtCoroutines
 import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.note.SummaryStatus
+import io.codemyriad.zirmeto.ui.settings.ModelStatusUi
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +59,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** D-1535: the opt-in title model in a normal build, from its Settings row to a published title. */
 @RunWith(RobolectricTestRunner::class)
@@ -82,6 +86,9 @@ class TitleModelTest {
 
     @Volatile
     private var digest = titleModel.sourceSha256
+
+    @Volatile
+    private var onFetch: (() -> Unit)? = null
     private val visibility = object : AppVisibility {
         override val visible = MutableStateFlow(false)
     }
@@ -92,6 +99,7 @@ class TitleModelTest {
             dispatchers = ZirmetoDispatchers(Dispatchers.IO, Dispatchers.Default, Dispatchers.Unconfined),
             fetcher = ModelFetcher { model, directory, progress ->
                 fetched += model.id
+                onFetch?.invoke()
                 failure?.let { throw UserFacingException(it) }
                 writeArtifact(model, directory)
                 progress(model.downloadBytes, true)
@@ -306,6 +314,95 @@ class TitleModelTest {
         rule.onNodeWithText("Remove").performClick()
         rule.waitUntil(TIMEOUT) { rule.onAllNodesWithText(name).fetchSemanticsNodes().isEmpty() }
         assertFalse(gemma.directory(root).exists())
+    }
+
+    @Test fun lockedSettingsHidesFreshOfferAndLeftoverSummaryListsOnlyItself() {
+        assertTrue(models.offered(ModelFiles(eligible = setOf(titleModel.id)), offer = false).isEmpty())
+        assertEquals(listOf(titleModel), models.offered(ModelFiles(partial = setOf(titleModel.id)), offer = false))
+        assertEquals(listOf(titleModel), models.offered(ModelFiles(operation = titleModel.id), offer = false))
+        val gemma = phoneModels.first()
+        assertEquals(listOf(gemma), models.offered(ModelFiles(partial = setOf(gemma.id)), offer = false))
+
+        runBlocking(Dispatchers.IO) { models.refresh() }
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                SummarySettings(models, preview = false, offer = false) { models.install(titleModel) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodesWithText("Qwen3.5 0.8B").assertCountEquals(0)
+        rule.onAllNodesWithText("Download").assertCountEquals(0)
+        rule.onAllNodesWithText("Cancel").assertCountEquals(0)
+    }
+
+    @Test fun lockedSettingsKeepsRemoveForInstalledTitleModel() {
+        runBlocking(Dispatchers.IO) { install() }
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                SummarySettings(models, preview = false, offer = false) { models.install(titleModel) }
+            }
+        }
+        waitForText("Ready")
+        rule.onNodeWithText("Qwen3.5 0.8B").assertIsDisplayed()
+        rule.onAllNodesWithText("Download").assertCountEquals(0)
+        val options = "Options for Qwen3.5 0.8B"
+        rule.onNodeWithContentDescription(options).performClick()
+        rule.onNodeWithText("Remove…").performClick()
+        rule.onNodeWithText("Remove").performClick()
+        rule.waitUntil(TIMEOUT) { rule.onAllNodesWithText("Qwen3.5 0.8B").fetchSemanticsNodes().isEmpty() }
+        rule.onAllNodesWithText("Download").assertCountEquals(0)
+        assertFalse(titleModel.directory(root).exists())
+    }
+
+    @Test fun lockedSettingsKeepsCancelWhileDownloadingAndRemoveForPartialFiles() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        onFetch = {
+            started.countDown()
+            release.await(TIMEOUT, TimeUnit.MILLISECONDS)
+        }
+        try {
+            models.install(titleModel)
+            assertTrue(started.await(TIMEOUT, TimeUnit.MILLISECONDS))
+            rule.setContent {
+                ZirmetoTheme(darkTheme = false) {
+                    SummarySettings(models, preview = false, offer = false) { models.install(titleModel) }
+                }
+            }
+            waitForText("Cancel")
+            rule.onNodeWithText("Qwen3.5 0.8B").assertIsDisplayed()
+            rule.onAllNodesWithText("Download").assertCountEquals(0)
+            rule.onNodeWithText("Cancel").performClick()
+            val options = "Options for Qwen3.5 0.8B"
+            rule.waitUntil(TIMEOUT) {
+                rule.onAllNodes(hasContentDescription(options)).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onAllNodesWithText("Download").assertCountEquals(0)
+            rule.onAllNodesWithText("Cancel").assertCountEquals(0)
+
+            models.probe = { PhoneMemory(5.5, 2.0, 0.5) }
+            runBlocking(Dispatchers.IO) { models.refresh() }
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Download").assertCountEquals(0)
+            rule.onAllNodesWithText("Not enough storage space to download the title model.").assertCountEquals(0)
+
+            rule.onNodeWithContentDescription(options).performClick()
+            rule.onNodeWithText("Remove…").performClick()
+            rule.onNodeWithText("Remove").performClick()
+            rule.waitUntil(TIMEOUT) { rule.onAllNodesWithText("Qwen3.5 0.8B").fetchSemanticsNodes().isEmpty() }
+            assertFalse(titleModel.directory(root).exists())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test fun guideHidesUninstalledTitleWhileLockedButShowsUnlockedAndInstalled() = runBlocking(Dispatchers.IO) {
+        assertNull(graph.guide(pending = false).first().title)
+        graph.settings.unlockExperimental()
+        assertEquals(ModelStatusUi.NotDownloaded, graph.guide(pending = false).first().title?.status)
+        install()
+        graph.settings.setExperimentalFeatures(false)
+        assertEquals(ModelStatusUi.Ready, graph.guide(pending = false).first().title?.status)
     }
 
     private fun waitForText(text: String) =

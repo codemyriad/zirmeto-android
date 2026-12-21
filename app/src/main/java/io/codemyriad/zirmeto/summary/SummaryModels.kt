@@ -113,9 +113,17 @@ internal class SummaryModels(private val graph: AppGraph) {
     /** What this build installs. The row of any other model only removes its files. */
     val installable = if (titlesOnly) listOf(titleModel) else phoneModels
 
-    /** The rows of Settings. A normal build offers the title model, and lists a summary model only to remove its files. */
-    fun offered(files: ModelFiles) =
-        if (titlesOnly) installable + phoneModels.filter { it.id in files.partial } else installable
+    /** Settings rows: offers the title model when [offer] is true, and keeps existing or active files removable. */
+    fun offered(files: ModelFiles, offer: Boolean = true) = if (titlesOnly) {
+        val title = if (offer || titleModel.id in files.partial || files.operation == titleModel.id) {
+            installable
+        } else {
+            emptyList()
+        }
+        title + phoneModels.filter { it.id in files.partial || files.operation == it.id }
+    } else {
+        installable
+    }
 
     val lock = Mutex()
     private val inspection = Mutex()
