@@ -78,10 +78,12 @@ fun SettingsRoute(
             extraRow = recorderRow,
             summary = {
                 val preview = graph.config.summaryPreview
-                if (preview || showTitleDownload(state.experimentalUnlocked, preview)) {
-                    io.codemyriad.zirmeto.summary.SummarySettings(graph.summaries.models, preview) {
-                        navigator.open(OptionalDownloadKey(OptionalModel.TITLE))
-                    }
+                io.codemyriad.zirmeto.summary.SummarySettings(
+                    graph.summaries.models,
+                    preview,
+                    offer = showTitleDownload(state.experimentalUnlocked, preview),
+                ) {
+                    navigator.open(OptionalDownloadKey(OptionalModel.TITLE))
                 }
             },
             onExtraRow = { navigator.open(RecorderKey) },

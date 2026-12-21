@@ -78,23 +78,32 @@ internal fun ModelFiles.problem(): SummaryStatus? = when {
 }
 
 @Composable
-internal fun SummarySettings(models: SummaryModels, preview: Boolean, download: () -> Unit) {
+internal fun SummarySettings(
+    models: SummaryModels,
+    preview: Boolean,
+    offer: Boolean = !preview,
+    download: () -> Unit,
+) {
     val files by models.state.collectAsStateWithLifecycle()
     LaunchedEffect(models) { models.refresh() }
+    val rows = models.offered(files, offer)
+    if (rows.isEmpty()) return
     Column(Modifier.padding(20.dp)) {
         Text(stringResource(if (preview) R.string.ui_summary_heading else R.string.ui_title_label))
         Text(stringResource(if (preview) R.string.ui_summary_automatic else R.string.ui_title_refinement))
         files.error?.let { Text(stringResource(it)) }
-        models.offered(files).forEach { model -> ModelRow(model, files, models, preview, download) }
+        rows.forEach { model -> ModelRow(model, files, models, preview, offer, download) }
     }
 }
 
 @Composable
+@Suppress("LongParameterList") // Model descriptor, file state, controller, mode flags, and download callback.
 private fun ModelRow(
     model: ModelDescriptor,
     files: ModelFiles,
     models: SummaryModels,
     preview: Boolean,
+    offer: Boolean,
     download: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -114,6 +123,7 @@ private fun ModelRow(
             SummaryModelOptions(name, installedSize) { models.remove(model) }
         }
     }
+    val eligible = files.eligible
     if (files.operation == model.id) {
         LinearProgressIndicator(
             progress = { files.percent / 100f },
@@ -121,14 +131,23 @@ private fun ModelRow(
             trackColor = ZirmetoTheme.colors.line,
         )
         TextButton(stringResource(R.string.ui_action_cancel), { models.cancel() })
-    } else if (files.operation == null && files.eligible != null && model in models.installable) {
-        if (model.id !in files.eligible) {
+    } else if (eligible != null && canOfferInstall(model, files, models, offer)) {
+        if (model.id !in eligible) {
             Text(stringResource(limit(model, files, preview)))
         } else if (model.id !in files.installed) {
             InstallAction(model, models, download)
         }
     }
 }
+
+private fun canOfferInstall(
+    model: ModelDescriptor,
+    files: ModelFiles,
+    models: SummaryModels,
+    offer: Boolean,
+): Boolean = files.operation == null &&
+    model in models.installable &&
+    (model != titleModel || offer)
 
 private fun limit(model: ModelDescriptor, files: ModelFiles, preview: Boolean): Int {
     val disk = model.id in files.diskLimited

@@ -82,21 +82,21 @@ internal fun AppGraph.guide(pending: Boolean) = combine(
 }.flowOn(dispatchers.io)
 
 private fun AppGraph.titleOffer() = summaries.models.state.combine(experimentalChoices) { files, choices ->
-    if (showTitleDownload(choices.unlocked, config.summaryPreview)) {
-        titleGuide(files.operation, files.percent)
-    } else {
+    if (config.summaryPreview) {
         null
+    } else {
+        titleGuide(files.operation, files.percent, offer = showTitleDownload(choices.unlocked, config.summaryPreview))
     }
 }
 
 internal fun showTitleDownload(unlocked: Boolean, summaryPreview: Boolean) = unlocked && !summaryPreview
 
-private suspend fun AppGraph.titleGuide(operation: String?, percent: Int): GuideModel? {
+private suspend fun AppGraph.titleGuide(operation: String?, percent: Int, offer: Boolean): GuideModel? {
     val tiers = summaries.models.tiers()
     val status = when {
         tiers.select() != null -> ModelStatusUi.Ready
         operation == titleModel.id -> ModelStatusUi.Downloading(percent)
-        titleModel.id in tiers.eligible || titleModel.id in tiers.diskLimited -> ModelStatusUi.NotDownloaded
+        offer && (titleModel.id in tiers.eligible || titleModel.id in tiers.diskLimited) -> ModelStatusUi.NotDownloaded
         else -> return null
     }
     val bytes = if (status == ModelStatusUi.Ready) 0L else titleModel.remainingBytes(paths.modelRoot)
