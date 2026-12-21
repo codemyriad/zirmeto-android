@@ -13,14 +13,14 @@ object CheckpointData {
     }
     fun floats(value: FloatArray): String {
         val buffer = ByteBuffer.allocate(value.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        value.forEach(buffer::putFloat)
+        buffer.asFloatBuffer().put(value)
         return bytes(buffer.array())
     }
     fun floats(value: String, maximum: Int): FloatArray {
         val data = bytes(value)
         require(data.size % 4 == 0 && data.size / 4 <= maximum)
         val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        return FloatArray(data.size / 4) { buffer.float }
+        return FloatArray(data.size / 4).also { buffer.asFloatBuffer().get(it) }
     }
     fun strings(value: JSONObject) = value.keys().asSequence().associateWith { value.getString(it) }
 }

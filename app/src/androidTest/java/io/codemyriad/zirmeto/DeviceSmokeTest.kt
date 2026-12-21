@@ -16,6 +16,7 @@ import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmBuilder
 import io.codemyriad.zirmeto.core.audio.PcmFile
+import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
@@ -449,11 +450,11 @@ class DeviceSmokeTest {
             lateinit var history: List<SpeakerTurn>
             SortformerStream(models.path(ModelCatalog.DIARIZATION)).use {
                 it.process(PcmAudio(all.copyOfRange(0, 28 * 16000), 16000), 0)
-                saved = JSONObject(it.checkpoint().toString())
+                saved = JSONObject(CheckpointState.json(it.checkpoint()).toString())
                 expected = it.process(PcmAudio(all.copyOfRange(26 * 16000, all.size), 16000), 26000)
                 history = it.turns
             }
-            SortformerStream(models.path(ModelCatalog.DIARIZATION), saved).use {
+            SortformerStream(models.path(ModelCatalog.DIARIZATION), CheckpointState.diarizer(saved)).use {
                 assertEquals(expected, it.process(PcmAudio(all.copyOfRange(26 * 16000, all.size), 16000), 26000))
                 assertEquals(history, it.turns)
             }
