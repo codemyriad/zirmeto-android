@@ -8,7 +8,7 @@ import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.resampleTo16k
-import io.codemyriad.zirmeto.core.checkpoint.CheckpointData
+import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.core.speakers.Diarization
 import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
@@ -21,7 +21,11 @@ import io.codemyriad.zirmeto.engine.job.NativeBudget
  * [NativeBudget] from construction until after [close]. [restored] and [checkpoint] are the `diarizer` member of
  * checkpoint.json; the saved native state is capped at [SpeakerBudget.DIARIZER_STATE_FLOATS] floats.
  */
-class SortformerStream(model: String, restored: org.json.JSONObject? = null) : AutoCloseable {
+class SortformerStream(
+    model: String,
+    restored: DiarizerState? = null,
+    threads: Int = 2,
+) : AutoCloseable {
     companion object {
         /** Speaker turns of a whole recording in one native call. Takes [NativeBudget] itself. */
         fun turns(audio: PcmAudio, model: String, threads: Int = 2, progress: (Int, Int) -> Unit = { _, _ -> }): List<SpeakerTurn> {
@@ -62,27 +66,31 @@ class SortformerStream(model: String, restored: org.json.JSONObject? = null) : A
         )
     }
 
-    private val diarizer = OfflineSpeakerDiarization(config = config(model, 2))
+    private val diarizer = OfflineSpeakerDiarization(config = config(model, threads.also { require(it > 0) }))
     var elapsedMs = 0L
         private set
     private val history: TurnHistory
     init {
-        var restoredTurns = emptyList<SpeakerTurn>()
-        restored?.let {
-            try {
-                require(diarizer.restoreStreamingState(CheckpointData.floats(it.getString("cache"), SpeakerBudget.DIARIZER_STATE_FLOATS)))
-                elapsedMs = it.getLong("elapsedMs")
-                val turns = it.getJSONArray("turns")
-                restoredTurns = (0 until turns.length()).map { i ->
-                    val turn = turns.getJSONArray(i)
-                    SpeakerTurn(turn.getLong(0), turn.getLong(1), turn.getInt(2))
-                }
-            } catch (error: Throwable) { diarizer.release(); throw error }
+        try {
+            restored?.let {
+                require(it.cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
+                require(diarizer.restoreStreamingState(it.cache))
+                elapsedMs = it.elapsedMs
+            }
+            history = TurnHistory(restored?.turns.orEmpty())
+        } catch (error: Throwable) {
+            diarizer.release()
+            throw error
         }
-        history = TurnHistory(restoredTurns)
     }
-    fun checkpoint() = org.json.JSONObject().put("cache", CheckpointData.floats(diarizer.saveStreamingState()))
-        .put("elapsedMs", elapsedMs).put("turns", org.json.JSONArray(history.turns.map { org.json.JSONArray(listOf(it.startMs, it.endMs, it.speaker)) }))
+
+    // JNI returns a fresh array and TurnHistory snapshots its list. Only the disk writer needs JSON.
+    fun checkpoint(): DiarizerState {
+        val cache = diarizer.saveStreamingState()
+        require(cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
+        return DiarizerState(cache, elapsedMs, history.turns)
+    }
+
     val turns: List<SpeakerTurn> get() = history.turns
 
     fun process(audio: PcmAudio, startMs: Long): List<SpeakerTurn> {

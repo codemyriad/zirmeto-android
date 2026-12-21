@@ -151,11 +151,19 @@ android {
         abi { enableSplit = true }
         language { enableSplit = false }
     }
+    if (providers.gradleProperty("pixelEncoderProbe").isPresent) {
+        packaging.jniLibs.useLegacyPackaging = true
+    }
     sourceSets {
         // Device tests read the committed CC-BY-4.0 FLEURS clip from fixtures/audio. The local-only YouTube clips
         // (tools/fetch-youtube-audio.sh output in src/androidTest/assets) are packaged when present and never
         // committed. The private meeting clips (tools/private-fixtures) go into the :bench APK only.
         getByName("androidTest") {
+            if (providers.gradleProperty("pixelEncoderProbe").isPresent) {
+                java.srcDir(rootDir.resolve("tools/pixel-encoder"))
+                jniLibs.srcDir(rootDir.resolve(".tools/pixel/jni"))
+                assets.directories.add(rootDir.resolve(".tools/pixel/assets").path)
+            }
             assets.directories.add(rootDir.resolve("fixtures/audio").path)
             assets.directories.add(rootDir.resolve("third_party/zirmeto-ux/vectors/transcription-parity").path)
             // Opt-in paired and comparable native benchmarks. The reference library and comparable WAVs

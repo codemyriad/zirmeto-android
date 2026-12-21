@@ -5,6 +5,8 @@
     <!-- Plain HTTP to 127.0.0.1 only, for ModelDownloadDeviceTest's loopback model host (src/instrumented/res). -->
     <application android:label="@string/debug_app_name" android:networkSecurityConfig="@xml/loopback_network"
         tools:replace="android:label">
+        <!-- Allow the instrumentation-only LiteRT probe to request Tensor dispatch on supported Pixels. -->
+        <uses-native-library android:name="libedgetpu_litert.so" android:required="false" />
         <!-- Exported so that adb shell am start reaches it; a release build has no such entry point. A visible
              start is also what lets it start the processing service on Android 12 and later. -->
         <activity android:name=".debug.DebugCommandActivity" android:exported="true"

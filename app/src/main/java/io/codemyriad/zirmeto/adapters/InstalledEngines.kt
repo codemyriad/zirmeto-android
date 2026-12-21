@@ -45,7 +45,7 @@ object InstalledEngines {
             },
             detector = { detector(modelRoot, check) },
         ),
-        diarizers = SortformerDiarizers {
+        diarizers = SortformerDiarizers(threads = { speakerThreads(context) }) {
             check(ModelCatalog.DIARIZATION)
             only(ModelCatalog.DIARIZATION, modelRoot)
         },
