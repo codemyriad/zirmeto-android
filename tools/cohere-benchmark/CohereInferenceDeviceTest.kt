@@ -12,11 +12,13 @@ import io.codemyriad.zirmeto.core.models.ModelCheck
 import io.codemyriad.zirmeto.data.AppPaths
 import io.codemyriad.zirmeto.engine.asr.WhistleDeviceCapability
 import io.codemyriad.zirmeto.engine.cohere.COHERE_REFERENCE_BUILD
+import io.codemyriad.zirmeto.engine.cohere.CohereDecoder
 import io.codemyriad.zirmeto.engine.cohere.ReferenceNative
 import io.codemyriad.zirmeto.engine.cohere.TranscribeNative
 import io.codemyriad.zirmeto.engine.cohere.TranscribeSession
 import io.codemyriad.zirmeto.engine.cohere.TranscribeWords
 import io.codemyriad.zirmeto.engine.cohere.WeightVerification
+import io.codemyriad.zirmeto.qualification.CohereComparableBenchmark
 import io.codemyriad.zirmeto.qualification.HandsetQualificationAudit
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +116,123 @@ class CohereInferenceDeviceTest {
         val stream = "\nZIRMETO_HANDSET_QUAL_BEGIN:cohere\n$report\nZIRMETO_HANDSET_QUAL_END:cohere\n"
         instrumentation.sendStatus(0, Bundle().apply { putString("stream", stream) })
     }
+
+    /**
+     * Cross-platform comparable benchmark on the pinned transcribe.cpp public fixtures (`samples/fleurs-en.wav` and
+     * `samples/jfk.wav`) using Nano Q4_K_M, auto language, Verbatim, word timestamps, one warm-up per clip, and at
+     * least three measured passes (D-1684). Independent of the Pixel TPU prototype.
+     */
+    @Test
+    fun comparableInference() {
+        check(TranscribeNative.available) { "libzirmeto_transcribe is not available" }
+        val i8mm = if (ReferenceNative.available) hasI8mm() else null
+        val cpu = WhistleDeviceCapability.cpu()
+        val cpuPath = CohereComparableBenchmark.resolveCpuPath(cpu, i8mm)
+        val physicalCores = CohereDecoder.physicalCores()
+        val requestedThreadsArg = args.getString("cohereThreads")?.toInt()
+        val requestedThreads = requestedThreadsArg ?: CohereComparableBenchmark.DEFAULT_THREADS
+        val actualThreads = CohereComparableBenchmark.resolveThreads(requestedThreadsArg, physicalCores)
+        val passes = args.getString("coherePasses", CohereComparableBenchmark.MIN_MEASURED_PASSES.toString())
+            .toInt()
+            .also {
+                require(it >= CohereComparableBenchmark.MIN_MEASURED_PASSES) {
+                    "coherePasses must be at least ${CohereComparableBenchmark.MIN_MEASURED_PASSES}, got $it"
+                }
+            }
+
+        val path = modelPath()
+        // Decode pinned public WAV fixtures outside the inference timers.
+        val clips = CohereComparableBenchmark.FIXTURES.map { fixture ->
+            val bytes = instrumentation.context.assets.open(fixture.assetPath).use { it.readBytes() }
+            fixture to CohereComparableBenchmark.decodeMono16kPcm16Wav(bytes)
+        }
+
+        val thermalBeforeLoad = thermalStatus()
+        val loadCpuStart = Process.getElapsedCpuTime()
+        val loadStartNs = SystemClock.elapsedRealtimeNanos()
+        val session = TranscribeNative.open(path, actualThreads)
+        val loadUs = (SystemClock.elapsedRealtimeNanos() - loadStartNs) / 1_000L
+        val loadCpuMs = Process.getElapsedCpuTime() - loadCpuStart
+        val thermalAfterLoad = thermalStatus()
+
+        val clipMeasurements = session.use { active ->
+            clips.map { (fixture, samples) ->
+                val clip = Clip(samples, verbatim = true)
+                val warmupResult = clip.run(active)
+                val expected = CohereComparableBenchmark.WordSnapshot(
+                    texts = warmupResult.words.texts,
+                    startsMs = warmupResult.words.startsMs,
+                    endsMs = warmupResult.words.endsMs,
+                )
+                check(CohereWords.fromRun(expected.texts, expected.startsMs, expected.endsMs).isNotEmpty()) {
+                    "${fixture.name} warm-up produced no timed words"
+                }
+                val warmupPass = CohereComparableBenchmark.PassMeasurement(
+                    pass = 0,
+                    wallUs = warmupResult.us,
+                    cpuMs = warmupResult.cpuMs,
+                    thermalStatus = thermalStatus(),
+                    wordCount = expected.texts.size,
+                )
+                val measuredPasses = (1..passes).map { passIndex ->
+                    val runResult = clip.run(active)
+                    val actual = CohereComparableBenchmark.WordSnapshot(
+                        texts = runResult.words.texts,
+                        startsMs = runResult.words.startsMs,
+                        endsMs = runResult.words.endsMs,
+                    )
+                    CohereComparableBenchmark.verifyWordStability(expected, actual, fixture.name, passIndex)
+                    CohereComparableBenchmark.PassMeasurement(
+                        pass = passIndex,
+                        wallUs = runResult.us,
+                        cpuMs = runResult.cpuMs,
+                        thermalStatus = thermalStatus(),
+                        wordCount = actual.texts.size,
+                    )
+                }
+                CohereComparableBenchmark.ClipMeasurement(
+                    name = fixture.name,
+                    samples = samples.size,
+                    warmup = warmupPass,
+                    measuredPasses = measuredPasses,
+                    wordCount = expected.texts.size,
+                    stableAcrossPasses = true,
+                )
+            }
+        }
+
+        val environment = CohereComparableBenchmark.Environment(
+            device = Build.MODEL,
+            manufacturer = Build.MANUFACTURER,
+            brand = Build.BRAND,
+            hardware = Build.HARDWARE,
+            socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else "",
+            abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+            api = Build.VERSION.SDK_INT,
+            physicalCores = physicalCores,
+            cpuPath = cpuPath,
+            backend = CohereComparableBenchmark.BACKEND_CPU,
+            runtimeVersion = TranscribeNative.version(),
+            runtimeCommit = CohereComparableBenchmark.TRANSCRIBE_COMMIT_PIN,
+            modelFile = ModelCatalog.COHERE_NANO_FILE,
+            modelRevision = ModelCatalog.COHERE_NANO_REVISION,
+            requestedThreads = requestedThreads,
+            actualThreads = actualThreads,
+        )
+        val loading = CohereComparableBenchmark.LoadMeasurement(
+            loadUs = loadUs,
+            loadCpuMs = loadCpuMs,
+            thermalStatusBefore = thermalBeforeLoad,
+            thermalStatusAfter = thermalAfterLoad,
+        )
+        val report = CohereComparableBenchmark.buildReport(environment, loading, clipMeasurements)
+        HandsetQualificationAudit.ReportStore.append(context.filesDir, report)
+        val stream = CohereComparableBenchmark.formatStream(report)
+        instrumentation.sendStatus(0, Bundle().apply { putString("stream", stream) })
+    }
+
+    private fun thermalStatus(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) power.currentThermalStatus else -1
 
     /** Run last. A session stays cancelled until it is closed. Always join the sender before closing. */
     private fun timeAbort(session: TranscribeSession, pcm: FloatArray): JSONObject = runBlocking {
