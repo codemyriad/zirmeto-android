@@ -138,9 +138,12 @@ private class IncrementalRecognizerSeam(
 }
 
 /** [StreamingDiarizer]s over `SortformerStream`, with the installed diarizer model at [model]. */
-class SortformerDiarizers(private val model: () -> String) : DiarizerFactory {
+class SortformerDiarizers(
+    private val threads: () -> Int = { 2 },
+    private val model: () -> String,
+) : DiarizerFactory {
     override fun open(restored: DiarizerState?): StreamingDiarizer =
-        SortformerSeam(SortformerStream(model(), restored))
+        SortformerSeam(SortformerStream(model(), restored, threads()))
 }
 
 private class SortformerSeam(private val stream: SortformerStream) : StreamingDiarizer {

@@ -247,3 +247,44 @@ restart and play. Export portable Opus and verify playback, word timings and
 provenance in a second app. Exercise low storage, download verification and
 optional Parakeet install, cancellation, selection and removal. These device
 checks and Play Console confirmation remain untested in this local build.
+
+## Continuous meeting speech and speakers
+
+Use the AMI Meeting Corpus mixed-headset recordings EN2001a and ES2002a.
+The benchmark reads minutes 3 through 8 from each. Each input contains five
+minutes of continuous speech, pauses and speaker changes. The test starts
+from mono PCM, opens both models and runs the app's Silero speech detection,
+Cohere Clean transcription with word times, streaming Sortformer, speaker
+assignment and in-memory speaker checkpoint conversion. It omits recording,
+voice matching, checkpoint disk writes and final export. The second meeting
+shares the process with the first. The model check may reuse a verified file.
+
+Install the debug and instrumentation APKs with direct adb install. Run
+`scripts/meeting-inference.sh SERIAL NANO.gguf silero_vad.onnx model.int8.onnx AMI_ROOT`.
+The last argument contains `EN2001a/audio.wav` and `ES2002a/audio.wav`.
+The script verifies the two PCM excerpts and the model files by SHA-256.
+It writes only under the debug application's cache. Each report gives
+wall-clock milliseconds, stage times, windows, words and speaker slots.
+Counts alone cannot establish transcription or speaker accuracy.
+
+To isolate speaker threading after staging, run the following command.
+The test reuses VAD spans, reverses thread order on the second meeting
+and checks every returned turn, including slot and time boundaries.
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r \
+  -e class io.codemyriad.zirmeto.MeetingInferenceDeviceTest#speakerThreads \
+  io.codemyriad.zirmeto.debug.test/io.codemyriad.zirmeto.ZirmetoTestRunner
+```
+
+| Device | Two threads | Four threads | Process CPU time, two → four |
+| --- | ---: | ---: | ---: |
+| Pixel 10 Pro | 31.41 s | 18.34 s | 62.12 → 71.78 s |
+| iPlay 70 mini Ultra | 29.42 s | 21.98 s | 58.46 → 87.08 s |
+
+These are summed Sortformer processing times across both excerpts, with
+35 and 53 windows. Both devices returned identical speaker turns across
+thread counts. Four threads saved wall time at higher CPU cost. The app
+chooses four at session start only for Tensor G5 and SM7675 when Android
+reports charging, no thermal pressure and Battery Saver off. A connected
+USB cable alone does not establish charging. Other sessions use two threads.

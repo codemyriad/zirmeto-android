@@ -21,7 +21,11 @@ import io.codemyriad.zirmeto.engine.job.NativeBudget
  * [NativeBudget] from construction until after [close]. [restored] and [checkpoint] are the `diarizer` member of
  * checkpoint.json; the saved native state is capped at [SpeakerBudget.DIARIZER_STATE_FLOATS] floats.
  */
-class SortformerStream(model: String, restored: DiarizerState? = null) : AutoCloseable {
+class SortformerStream(
+    model: String,
+    restored: DiarizerState? = null,
+    threads: Int = 2,
+) : AutoCloseable {
     companion object {
         /** Speaker turns of a whole recording in one native call. Takes [NativeBudget] itself. */
         fun turns(audio: PcmAudio, model: String, threads: Int = 2, progress: (Int, Int) -> Unit = { _, _ -> }): List<SpeakerTurn> {
@@ -62,7 +66,7 @@ class SortformerStream(model: String, restored: DiarizerState? = null) : AutoClo
         )
     }
 
-    private val diarizer = OfflineSpeakerDiarization(config = config(model, 2))
+    private val diarizer = OfflineSpeakerDiarization(config = config(model, threads.also { require(it > 0) }))
     var elapsedMs = 0L
         private set
     private val history: TurnHistory
