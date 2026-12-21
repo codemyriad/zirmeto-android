@@ -301,15 +301,28 @@ class VoiceRepository(
     }
 
     /**
-     * "Remember this voice" on a sealed note: enrols the print of [speakerId] into [voiceId] (a new person when null
-     * or unknown) called [name], and marks the print CONFIRMED. Returns the saved person, or null when there is no
-     * print, `people.json` is read-only or a file could not be written.
+     * "Remember this voice" on a sealed note enrols the print of [speakerId] into [voiceId] and marks it CONFIRMED.
+     * Only a null [voiceId] asks to create a person called [name]. Returns null if the person or print is gone,
+     * `people.json` is read-only or a file could not be written.
      */
     suspend fun enrol(noteId: String, variantId: String, speakerId: String, voiceId: String?, name: String): Voice? {
         val file = notesFile(noteId)
         val key = NoteVoiceCodec.prefix(variantId) + speakerId
         return writing(null) {
             locked(paths.people) { locked(file) { enrolLocked(noteId, key, voiceId, name.trim()) } }
+        }
+    }
+
+    /**
+     * Move one confirmed print per person to another speaker of the same variant. Read every source before
+     * changing any match, including when two speakers exchange people. Returns the changes for Undo, an empty
+     * list if all moves were already scrubbed, or null if the request was stale or could not be saved.
+     */
+    suspend fun moveEnrolments(noteId: String, variantId: String, bindings: List<VoiceBinding>): List<VoiceBinding>? {
+        val file = notesFile(noteId)
+        val prefix = NoteVoiceCodec.prefix(variantId)
+        return writing(null) {
+            locked(paths.people) { locked(file) { moveEnrolmentsLocked(noteId, prefix, bindings) } }
         }
     }
 
@@ -581,7 +594,8 @@ class VoiceRepository(
             VoiceCodec.enrol(
                 voices,
                 previous?.id,
-                name,
+                // Another form or Settings may have renamed the person since this label was chosen.
+                previous?.name ?: name,
                 MODEL,
                 print.embedding,
                 print.seconds,
@@ -597,30 +611,52 @@ class VoiceRepository(
         return next to Match(voiceId, score, Match.State.CONFIRMED)
     }
 
+    private fun moveEnrolmentsLocked(noteId: String, prefix: String, bindings: List<VoiceBinding>): List<VoiceBinding>? {
+        val people = peopleLocked()
+        val read = (files.readNote(notesFile(noteId)) as? FileRead.Loaded)?.value
+        if (people.readOnly || read == null || read.model != MODEL) return null
+        val moved = bindings.resolveMoves(read.prints, people.voices, clock(), prefix)
+        if (moved != null && moved.bindings.isNotEmpty()) {
+            saveBindingsLocked(noteId, read, moved.prints, moved.voices, people.nextColourIndex)
+        }
+        return moved?.bindings
+    }
+
     private fun enrolLocked(noteId: String, key: String, voiceId: String?, name: String): Voice? {
         val people = peopleLocked()
+        // Forget can win the lock before the open name sheet observes the change.
+        if (voiceId != null && people.voices.none { it.id == voiceId }) return null
         val read = (files.readNote(notesFile(noteId)) as? FileRead.Loaded)?.value?.takeUnless { people.readOnly }
         val print = read?.prints?.get(key)
-        val target = voiceId?.takeIf { id -> people.voices.any { it.id == id } } ?: newVoiceId()
+        val target = voiceId ?: newVoiceId()
         val result = if (read != null && print != null) {
             enrolOne(people.voices, target, name, print, people.nextColourIndex)
         } else {
             null
         }
         if (result != null && read != null && print != null) {
-            // The match first: when the people.json write fails after it, the match is put back, so the note never
-            // shows a CONFIRMED match that people.json does not count ("Not this person" would then take back a print
-            // that was never added). A retry enrols the print once.
-            writeNoteLocked(noteId, read.model, read.prints + (key to print.copy(match = result.second)))
-            try {
-                val next = VoiceCodec.advanceColourIndex(people.nextColourIndex, people.voices.none { it.id == target })
-                savePeopleLocked(result.first, next)
-            } catch (error: IOException) {
-                writeNoteLocked(noteId, read.model, read.prints)
-                throw error
-            }
+            val next = VoiceCodec.advanceColourIndex(people.nextColourIndex, people.voices.none { it.id == target })
+            val prints = read.prints + (key to print.copy(match = result.second))
+            saveBindingsLocked(noteId, read, prints, result.first, next)
         }
         return result?.first?.firstOrNull { it.id == target }
+    }
+
+    /** Restore the old matches and links if people.json could not count the new prints. */
+    private fun saveBindingsLocked(
+        noteId: String,
+        read: NotePrints,
+        prints: Map<String, SpeakerPrint>,
+        voices: List<Voice>,
+        nextColourIndex: Long,
+    ) {
+        writeNoteLocked(noteId, read.model, prints)
+        try {
+            savePeopleLocked(voices, nextColourIndex)
+        } catch (error: IOException) {
+            writeNoteLocked(noteId, read.model, read.prints)
+            throw error
+        }
     }
 
     private class UnenrolStep(val outcome: UnenrolOutcome, val rollback: UnenrolRollback?)

@@ -27,6 +27,7 @@ import io.codemyriad.zirmeto.data.voices.SavedVoice
 import io.codemyriad.zirmeto.data.voices.SavedVoices
 import io.codemyriad.zirmeto.data.voices.UnenrolOutcome
 import io.codemyriad.zirmeto.data.voices.UnenrolRollback
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.data.voices.VoiceProblem
 import io.codemyriad.zirmeto.engine.job.BatteryLine
 import io.codemyriad.zirmeto.engine.job.DraftState
@@ -73,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -1357,6 +1359,181 @@ class NoteViewModelTest {
         assertTrue(ports.voiceOps.isEmpty())
     }
 
+    @Test fun anUnvisitedDocumentSpeakerCannotPickAVoiceForgottenInSettings() = runTest(dispatcher) {
+        forgetBeforeSelectingAnotherSpeaker(first = "c", next = "b")
+    }
+
+    @Test fun anUnvisitedDraftSpeakerCannotPickAVoiceForgottenInSettings() = runTest(dispatcher) {
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), namingDraft()))
+        forgetBeforeSelectingAnotherSpeaker(first = "s2", next = "s1")
+    }
+
+    private fun TestScope.forgetBeforeSelectingAnotherSpeaker(first: String, next: String) {
+        val vm = NoteViewModel(saved, NoteKey(NOTE), ports, CLOCK, dispatcher)
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        val route = backgroundScope.launch { vm.state.collect {} }
+        vm.onVisible(true)
+        runCurrent()
+        send(
+            vm,
+            NoteEvent.SpeakerTap(first),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.OpenSettings),
+        )
+        assertEquals("Anna Ricci", sheet().voices.single().name)
+        vm.onVisible(false)
+        route.cancel()
+        // The route, then its cached transcript, stop collecting after five seconds each.
+        advanceTimeBy(11_000)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        runCurrent()
+
+        vm.onVisible(true)
+        vm.onResume()
+        backgroundScope.launch { vm.state.collect {} }
+        // Select from the retained sheet before the transcript has rebuilt on the compute dispatcher.
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(next)))
+        val selected = sheet()
+        assertEquals(next, selected.speakerId)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        assertEquals(selected.name, sheet().name)
+        assertTrue(selected.voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(first)))
+        assertEquals("Luca", sheet().name)
+        assertTrue(sheet().voices.isEmpty())
+    }
+
+    @Test fun forgettingEveryoneInSettingsRemovesSavedVoicesAndPrintsFromEveryOpenForm() = runTest(dispatcher) {
+        ports.voiceModelReady.value = false
+        ports.printRows.value += "c" to ports.printRows.value.getValue("b")
+        val vm = viewModel()
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(
+            vm,
+            NoteEvent.SpeakerTap("c"),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marta")),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("b")),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.OpenSettings),
+        )
+        assertEquals(NoteEffect.OpenSettings, effects.last())
+        assertEquals(RememberReason.NO_MODEL, sheet().rememberReason)
+        assertEquals("Anna Ricci", sheet().voices.single().name)
+        vm.onVisible(false)
+        advanceUntilIdle()
+        // Forget everyone removes the note prints before publishing the empty saved voices list.
+        ports.printRows.value = emptyMap()
+        ports.saved.value = SavedVoices(emptyList(), null)
+        ports.voiceModelReady.value = true
+        vm.onVisible(true)
+        vm.onResume()
+        advanceUntilIdle()
+
+        assertEquals("Luca", sheet().name)
+        assertTrue(sheet().voices.isEmpty())
+        assertFalse(sheet().rememberEnabled)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")))
+        assertEquals("Marta", sheet().name)
+        assertEquals(RememberReason.NO_PRINT, sheet().rememberReason)
+        assertFalse(sheet().rememberEnabled)
+        assertTrue(sheet().voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Luca", "c" to "Marta")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAPickedVoiceDoesNotTurnItsConsentIntoANewEnrolment() = runTest(dispatcher) {
+        val reading = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val source = object : NotePorts by ports {
+            override suspend fun prints(id: String, variantId: String): Map<String, SpeakerPrint> {
+                if (ports.saved.value.voices.isEmpty()) {
+                    reading.complete(Unit)
+                    resume.await()
+                }
+                return ports.printRows.value
+            }
+        }
+        val vm = viewModel(notePorts = source)
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        assertTrue(sheet().remember)
+        // Forgetting a single person leaves the speaker's own print intact.
+        ports.saved.value = SavedVoices(emptyList(), null)
+        advanceUntilIdle()
+
+        assertTrue(reading.isCompleted)
+        assertEquals("Anna Ricci", sheet().name)
+        assertFalse(sheet().remember)
+        assertTrue(sheet().voices.isEmpty())
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.NameChanged("Anna R.")))
+        resume.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Anna R.", sheet().name)
+        assertTrue(sheet().rememberEnabled)
+        assertFalse(sheet().remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Anna R.")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingThePersonInAnUnansweredQuestionDoesNotChooseSomeoneElse() = runTest(dispatcher) {
+        val vm = viewModel()
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Anna")))
+        assertEquals("Anna Ricci", (vm.now().sheet as NoteSheet.NameSpeaker).ui.samePerson)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        advanceUntilIdle()
+        val sheet = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        assertNull(sheet.samePerson)
+        assertFalse(sheet.remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Anna")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAConfirmedVoiceInSettingsClearsItsRenameQuestionButKeepsTheName() = runTest(dispatcher) {
+        ports.voiceModelReady.value = false
+        val print = ports.printRows.value.getValue("b")
+        ports.printRows.value = mapOf("b" to print.copy(match = Match("anna", 0.9f, Match.State.CONFIRMED)))
+        val vm = viewModel()
+        fun sheet() = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")))
+        assertEquals("Anna Ricci", sheet().renameSaved)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.OpenSettings))
+        vm.onVisible(false)
+        advanceUntilIdle()
+        ports.printRows.value = mapOf("b" to print)
+        ports.saved.value = SavedVoices(emptyList(), null)
+        ports.voiceModelReady.value = true
+        vm.onVisible(true)
+        vm.onResume()
+        advanceUntilIdle()
+
+        assertEquals("Luca", sheet().name)
+        assertNull(sheet().renameSaved)
+        assertNull(sheet().notName)
+        assertTrue(sheet().rememberEnabled)
+        assertFalse(sheet().remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf(mapOf("b" to "Luca")), ports.relabels)
+        assertTrue(ports.voiceOps.isEmpty())
+    }
+
+    @Test fun forgettingAnUnrelatedPersonKeepsThePickedVoiceAndItsConsent() = runTest(dispatcher) {
+        val anna = ports.saved.value
+        ports.saved.value = SavedVoices(anna.voices + SavedVoice(voice("other", "Other"), 1, false), null)
+        val vm = viewModel()
+        send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        ports.saved.value = anna
+        advanceUntilIdle()
+
+        val sheet = (vm.now().sheet as NoteSheet.NameSpeaker).ui
+        assertEquals("anna", sheet.voices.single().id)
+        assertTrue(sheet.remember)
+        send(vm, NoteEvent.NameSheet(NameSheetEvent.Save))
+        assertEquals(listOf("enrol:v1:b:anna:Anna Ricci"), ports.voiceOps)
+    }
+
     @Test fun removingTheVoiceModelBeforeSavePreventsEnrolmentButStillSavesTheName() = runTest(dispatcher) {
         val vm = viewModel()
         send(vm, NoteEvent.SpeakerTap("b"), NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marta")))
@@ -1579,7 +1756,7 @@ class NoteViewModelTest {
 
         send(viewModel, NoteEvent.SnackbarUndo)
         assertEquals(
-            listOf("unenrol:v1:b", "restoreUnenrol:v1:b:bob", "unenrol:v1:a", "restoreUnenrol:v1:a:alice"),
+            listOf("unenrol:v1:b", "moveEnrolments:v1", "restoreUnenrol:v1:a:alice"),
             stateful.voiceOps,
         )
         assertEquals(1, stateful.voices["alice"]?.count)
@@ -1589,6 +1766,173 @@ class NoteViewModelTest {
         assertEquals(Match("bob", 0.9f, Match.State.CONFIRMED), stateful.printRows.value["b"]?.match)
         assertEquals(mapOf("c" to false), stateful.backgrounds.last())
         assertEquals(bobInOtherNote, stateful.otherNoteMatches["v1/s1"])
+    }
+
+    @Test fun transferringASolePrintKeepsThePersonAndUndoInEitherRowOrder() = runTest(dispatcher) {
+        checkRebinding("a", "b", swap = false)
+        checkRebinding("b", "a", swap = false)
+    }
+
+    @Test fun swappingTwoConfirmedSpeakersKeepsBothPeopleAndUndoInEitherRowOrder() = runTest(dispatcher) {
+        checkRebinding("a", "b", swap = true)
+        checkRebinding("b", "a", swap = true)
+    }
+
+    private fun bindingStore(b: Match?, c: Match?): StatefulVoicePorts {
+        val luca = voice("luca", "Luca")
+        val anna = voice("anna", "Anna")
+        val store = StatefulVoicePorts(listOf(luca, anna), mutableMapOf())
+        val matches = mapOf("a" to Match(luca.id, 0.9f, Match.State.CONFIRMED), "b" to b, "c" to c)
+        store.details.value = documentNote().copy(
+            speakers = SPEAKERS.map { row ->
+                val owner = matches[row.speakerId]?.voiceId?.let(store.voices::get)
+                if (owner == null) row else row.copy(label = owner.name, isPlaceholder = false)
+            } + SpeakerEntity(NOTE, "v1", "d", 3, "Tina", isPlaceholder = false, speakingMs = 4_000, wordCount = 2),
+        )
+        store.printRows.value = matches.mapValues { (id, match) ->
+            val unit = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[id.single() - 'a'] = 1f }
+            SpeakerPrint(unit, 12.0, match)
+        }
+        return store
+    }
+
+    /** A background change makes the combined Save offer Undo. */
+    private fun TestScope.saveWithUndo(vm: NoteViewModel) {
+        send(
+            vm,
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("d")),
+            NoteEvent.NameSheet(NameSheetEvent.BackgroundChanged(true)),
+            NoteEvent.NameSheet(NameSheetEvent.Save),
+        )
+        assertNotNull(vm.now().snackbar)
+    }
+
+    @Test fun aRemovalScrubbingTheTransferRecipientDoesNotBreakSaveOrUndo() = runTest(dispatcher) {
+        val store = bindingStore(Match("anna", 0.8f, Match.State.AUTO), Match("anna", 0.9f, Match.State.CONFIRMED))
+        val before = store.printRows.value
+        val vm = viewModel(notePorts = store)
+        send(
+            vm,
+            NoteEvent.SpeakerTap("a"),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marco")),
+            NoteEvent.NameSheet(NameSheetEvent.SomeoneElse),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("b")),
+            NoteEvent.NameSheet(NameSheetEvent.PickVoice("luca")),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Chiara")),
+            NoteEvent.NameSheet(NameSheetEvent.SomeoneElse),
+        )
+        saveWithUndo(vm)
+        assertTrue("unenrolWithRollback:v1:c" in store.voiceOps)
+        assertEquals("luca", store.printRows.value["b"]?.match?.voiceId)
+        assertEquals(setOf("Luca", "Marco", "Chiara"), store.voices.values.map { it.name }.toSet())
+        send(vm, NoteEvent.SnackbarUndo)
+        assertEquals(before, store.printRows.value)
+        assertEquals(setOf("luca", "anna"), store.voices.keys)
+    }
+
+    @Test fun forgettingTheMovedVoiceStillSavesANewPersonAndAnUnrelatedChoice() = runTest(dispatcher) {
+        val store = bindingStore(null, null)
+        store.forgetBeforeMove = "luca"
+        val vm = viewModel(notePorts = store)
+        send(
+            vm,
+            NoteEvent.SpeakerTap("a"),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marco")),
+            NoteEvent.NameSheet(NameSheetEvent.SomeoneElse),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("b")),
+            NoteEvent.NameSheet(NameSheetEvent.PickVoice("luca")),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")),
+            NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")),
+        )
+        saveWithUndo(vm)
+        assertTrue("moveEnrolments:v1" in store.voiceOps)
+        assertEquals(setOf("Marco", "Anna"), store.voices.values.map { it.name }.toSet())
+        assertNull(store.printRows.value["b"]?.match)
+        assertEquals("anna", store.printRows.value["c"]?.match?.voiceId)
+        store.voiceOps.clear()
+        send(vm, NoteEvent.SnackbarUndo)
+        assertEquals(setOf("anna"), store.voices.keys)
+        assertTrue(store.printRows.value.values.all { it.match == null })
+        assertFalse(store.voiceOps.any { it.startsWith("setMatch:") || it.startsWith("moveEnrolments:") })
+    }
+
+    @Test fun aSwapAfterForgettingOnePersonMovesOnlyTheSurvivorInBothDirections() = runTest(dispatcher) {
+        val anna = Match("anna", 0.9f, Match.State.CONFIRMED)
+        val store = bindingStore(anna, null)
+        store.forgetBeforeMove = "luca"
+        val vm = viewModel(notePorts = store)
+        send(
+            vm,
+            NoteEvent.SpeakerTap("a"),
+            NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("b")),
+            NoteEvent.NameSheet(NameSheetEvent.PickVoice("luca")),
+        )
+        saveWithUndo(vm)
+        assertTrue("moveEnrolments:v1" in store.voiceOps)
+        assertEquals("anna", store.printRows.value["a"]?.match?.voiceId)
+        assertNull(store.printRows.value["b"]?.match)
+        send(vm, NoteEvent.SnackbarUndo)
+        assertNull(store.printRows.value["a"]?.match)
+        assertEquals(anna, store.printRows.value["b"]?.match)
+        assertEquals(setOf("anna"), store.voices.keys)
+    }
+
+    private fun TestScope.checkRebinding(source: String, receiver: String, swap: Boolean) {
+        val luca = voice("luca", "Luca").copy(colourIndex = 1, seconds = 12.0)
+        val anna = voice("anna", "Anna").copy(
+            colourIndex = 2,
+            seconds = 12.0,
+            mean = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[1] = 1f },
+        )
+        val originals = if (swap) listOf(luca, anna) else listOf(luca)
+        val other = originals.associate { it.id to Match(it.id, 0.85f, Match.State.AUTO) }
+        val store = StatefulVoicePorts(originals, other.toMutableMap())
+        val owners = mapOf(source to luca, receiver to anna.takeIf { swap })
+        store.details.value = documentNote().copy(
+            speakers = SPEAKERS.map { row ->
+                owners[row.speakerId]?.let { row.copy(label = it.name, isPlaceholder = false) } ?: row
+            },
+        )
+        val prints = owners.mapValues { (id, person) ->
+            val unit = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[if (id == source) 0 else 1] = 1f }
+            SpeakerPrint(unit, 12.0, person?.let { Match(it.id, 0.9f, Match.State.CONFIRMED) })
+        }
+        store.printRows.value = prints
+        val vm = viewModel(notePorts = store)
+        send(vm, NoteEvent.SpeakerTap(source))
+        if (swap) {
+            send(vm, NoteEvent.NameSheet(NameSheetEvent.PickVoice("anna")))
+        } else {
+            send(
+                vm,
+                NoteEvent.NameSheet(NameSheetEvent.NameChanged("Marco")),
+                NoteEvent.NameSheet(NameSheetEvent.SomeoneElse),
+            )
+        }
+        send(
+            vm,
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker(receiver)),
+            NoteEvent.NameSheet(NameSheetEvent.NameChanged("Luca")),
+            NoteEvent.NameSheet(NameSheetEvent.SamePerson),
+            NoteEvent.NameSheet(NameSheetEvent.SelectSpeaker("c")),
+            NoteEvent.NameSheet(NameSheetEvent.BackgroundChanged(true)),
+            NoteEvent.NameSheet(NameSheetEvent.Save),
+        )
+        assertNotNull(vm.now().snackbar)
+        assertEquals(1, store.voices["luca"]?.count)
+        assertEquals("luca", store.printRows.value[receiver]?.match?.voiceId)
+        val target = if (swap) "anna" else store.voices.values.single { it.name == "Marco" }.id
+        assertEquals(1, store.voices[target]?.count)
+        assertEquals(target, store.printRows.value[source]?.match?.voiceId)
+        assertTrue(store.printRows.value.values.all { it.match?.state == Match.State.CONFIRMED })
+        assertEquals(other, store.otherNoteMatches)
+        send(vm, NoteEvent.SnackbarUndo)
+        store.assertRestored(originals)
+        assertEquals(prints, store.printRows.value)
+        assertEquals(other, store.otherNoteMatches)
+        assertEquals(mapOf("c" to false), store.backgrounds.last())
     }
 
     /** Round-1 review #4: Save -> switch transcript version -> Undo still rolls back the edited variant. */
@@ -2020,6 +2364,7 @@ class NoteViewModelTest {
     ) : FakeNotePorts() {
         val voices = initialVoices.associateByTo(LinkedHashMap()) { it.id }
         private var nextId = 1
+        var forgetBeforeMove: String? = null
 
         init {
             publishSaved()
@@ -2029,17 +2374,53 @@ class NoteViewModelTest {
             saved.value = SavedVoices(voices.values.map { SavedVoice(it, 1, false) }, null)
         }
 
+        fun assertRestored(originals: List<Voice>) {
+            assertEquals(originals.map { it.id }.toSet(), voices.keys)
+            for (original in originals) {
+                val restored = voices.getValue(original.id)
+                assertTrue(original.mean.contentEquals(restored.mean))
+                assertEquals(original, restored.copy(mean = original.mean, updatedAt = original.updatedAt))
+            }
+        }
+
+        private fun scrubPrints(voiceId: String): Map<String, Match> {
+            val removed = printRows.value.mapNotNull { (key, print) ->
+                print.match?.takeIf { it.voiceId == voiceId }?.let { key to it }
+            }.toMap()
+            printRows.value = printRows.value.mapValues { (key, print) ->
+                if (key in removed) print.copy(match = null) else print
+            }
+            return removed
+        }
+
+        override suspend fun moveEnrolments(
+            id: String,
+            variantId: String,
+            bindings: List<VoiceBinding>,
+        ): List<VoiceBinding>? {
+            forgetBeforeMove?.let {
+                forgetBeforeMove = null
+                voices.remove(it)
+                scrubPrints(it)
+                publishSaved()
+            }
+            val applied = super.moveEnrolments(id, variantId, bindings) ?: return null
+            saved.value.voices.forEach { voices[it.id] = it.voice }
+            return applied
+        }
+
         override suspend fun enrol(id: String, variantId: String, speakerId: String, voiceId: String?, name: String): Voice? {
             calls += "enrol:$speakerId:$voiceId:$name"
             voiceOps += "enrol:$variantId:$speakerId:$voiceId:$name"
             val target = voiceId?.let(voices::get)
+            val print = printRows.value[speakerId]
+            if (print == null || (voiceId != null && target == null)) return null
             val updated = if (target != null) {
                 target.copy(count = target.count + 1)
             } else {
                 voice("new-${nextId++}", name).copy(count = 1)
             }
             voices[updated.id] = updated
-            val print = printRows.value[speakerId] ?: return null
             printRows.value = printRows.value + (speakerId to print.copy(match = Match(updated.id, 1f, Match.State.CONFIRMED)))
             publishSaved()
             return updated
@@ -2069,6 +2450,7 @@ class NoteViewModelTest {
             printRows.value = printRows.value + (speakerId to print.copy(match = null))
             val result = if (current == null || current.count <= 1) {
                 voices.remove(match.voiceId)
+                val local = scrubPrints(match.voiceId)
                 val scrubbed = otherNoteMatches.filterValues { it.voiceId == match.voiceId }
                 scrubbed.keys.forEach(otherNoteMatches::remove)
                 val rollback = UnenrolRollback(
@@ -2078,7 +2460,7 @@ class NoteViewModelTest {
                     voice = current,
                     forgotten = true,
                     match = match,
-                    scrubbedNotes = if (scrubbed.isEmpty()) emptyMap() else mapOf("other-note" to scrubbed),
+                    scrubbedNotes = mapOf(id to local, "other-note" to scrubbed).filterValues { it.isNotEmpty() },
                 )
                 UnenrolOutcome.Forgotten to rollback
             } else {
@@ -2106,6 +2488,10 @@ class NoteViewModelTest {
                 voices[v.id] = existing?.copy(count = existing.count + 1) ?: v
             }
             rollback.scrubbedNotes["other-note"]?.forEach { (key, m) -> otherNoteMatches.putIfAbsent(key, m) }
+            val local = rollback.scrubbedNotes[rollback.noteId].orEmpty()
+            printRows.value = printRows.value.mapValues { (key, print) ->
+                if (print.match == null && key in local) print.copy(match = local[key]) else print
+            }
             printRows.value[rollback.speakerId]?.let { print ->
                 printRows.value = printRows.value + (rollback.speakerId to print.copy(match = rollback.match))
             }

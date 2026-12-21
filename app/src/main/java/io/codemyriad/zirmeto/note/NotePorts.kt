@@ -36,6 +36,7 @@ import io.codemyriad.zirmeto.data.notes.TranscriptExport
 import io.codemyriad.zirmeto.data.voices.SavedVoices
 import io.codemyriad.zirmeto.data.voices.UnenrolOutcome
 import io.codemyriad.zirmeto.data.voices.UnenrolRollback
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.data.voices.VoiceEdit
 import io.codemyriad.zirmeto.engine.job.JobFailure
 import io.codemyriad.zirmeto.inAppLanguage
@@ -209,6 +210,9 @@ interface NotePorts {
     suspend fun copyPrints(id: String, fromVariant: String, toVariant: String, without: String?): Boolean
 
     suspend fun enrol(id: String, variantId: String, speakerId: String, voiceId: String?, name: String): Voice?
+
+    /** The changes actually made, empty if the people were already forgotten, or null if the move failed. */
+    suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>): List<VoiceBinding>?
 
     suspend fun unenrol(id: String, variantId: String, speakerId: String): UnenrolOutcome
 
@@ -429,6 +433,9 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
 
     override suspend fun enrol(id: String, variantId: String, speakerId: String, voiceId: String?, name: String) =
         graph.awaitCatalogue().voices.enrol(id, variantId, speakerId, voiceId, name)
+
+    override suspend fun moveEnrolments(id: String, variantId: String, bindings: List<VoiceBinding>) =
+        graph.awaitCatalogue().voices.moveEnrolments(id, variantId, bindings)
 
     override suspend fun unenrol(id: String, variantId: String, speakerId: String): UnenrolOutcome =
         graph.awaitCatalogue().voices.unenrol(id, variantId, speakerId)

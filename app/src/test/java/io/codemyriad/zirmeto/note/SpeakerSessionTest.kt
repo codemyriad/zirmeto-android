@@ -175,6 +175,40 @@ class SpeakerSessionTest {
         assertFalse(SpeakerNaming.ui(toggled).canBackground)
     }
 
+    @Test fun decliningRememberNeverMovesAConfirmedEnrolmentToAnotherSpeaker() {
+        val matched = Match(anna.id, 0.9f, Match.State.CONFIRMED)
+        val old = input("s1", SpeakerNameUi.Named(anna.name), match = matched)
+        val edited = NamingSession.of(SpeakerNaming.open(old), chips)
+            .on(NamingEvent.NameChanged("Marco"), NamingEvent.KeepSaved)
+            .select("s2")
+            .on(NamingEvent.PickVoice(anna.id), NamingEvent.RememberToggled(false))
+        val effects = SpeakerNaming.reduce(edited, NamingEvent.Save).effects
+        assertTrue(NamingEffect.Unenrol("s1") in effects)
+        assertFalse(effects.any { it is NamingEffect.MoveEnrolments })
+        assertFalse(effects.any { it is NamingEffect.RememberVoice && it.speakerId == "s2" })
+    }
+
+    @Test fun draftRebindingOnlyRecordsConsentedChoicesInEitherOrder() {
+        val matched = Match(anna.id, 0.9f, Match.State.CONFIRMED)
+        val old = input("s1", SpeakerNameUi.Named(anna.name), draft = true, match = matched)
+        for (row in listOf(chips, chips.reversed())) {
+            val edited = NamingSession.of(SpeakerNaming.open(old), row)
+                .on(NamingEvent.NameChanged("Marco"), NamingEvent.KeepSaved)
+                .show(SpeakerNaming.open(input("s2", draft = true)))
+                .on(NamingEvent.NameChanged("Anna"))
+            assertEquals(listOf(NamingEffect.FocusQuestion), SpeakerNaming.reduce(edited, NamingEvent.Save).effects)
+            for (remember in listOf(true, false)) {
+                val choice = edited.on(NamingEvent.SamePerson, NamingEvent.RememberToggled(remember))
+                val effects = SpeakerNaming.reduce(choice, NamingEvent.Save).effects
+                assertTrue(effects.all { it is NamingEffect.DraftName || it == NamingEffect.Close })
+                val names = effects.filterIsInstance<NamingEffect.DraftName>().associateBy { it.speakerId }
+                assertEquals("", names.getValue("s1").voiceId)
+                assertEquals(anna.id.takeIf { remember }, names.getValue("s2").voiceId)
+                assertEquals(remember, names.getValue("s2").confirm)
+            }
+        }
+    }
+
     @Test fun undoTakesBackAnEnrolmentAndRestoresTheEarlierMatch() {
         val earlier = Match("anna", 0.4f, Match.State.SUGGESTED)
         val form = SpeakerNaming.open(input("s3", match = earlier))

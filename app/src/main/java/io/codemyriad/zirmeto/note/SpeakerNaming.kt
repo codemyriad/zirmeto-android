@@ -5,10 +5,12 @@ import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.NameMatch
 import io.codemyriad.zirmeto.core.speakers.SampleWindow
+import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.SpeakerTint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceStaleness
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
+import io.codemyriad.zirmeto.data.voices.VoiceBinding
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.note.MergeTargetUi
 import io.codemyriad.zirmeto.ui.note.MergeUi
@@ -140,6 +142,43 @@ data class NamingSession(
         },
     )
 
+    /** Forget removes the binding, never the typed name. Consent to one person cannot create another. */
+    fun withSavedVoices(voices: List<Voice>, readOnly: Boolean, removed: Set<String>): NamingSession = copy(
+        forms = forms.mapValues { (_, state) ->
+            val input = state.input
+            val match = input.match?.takeUnless { it.voiceId in removed }
+            val lost = when {
+                removed.isEmpty() -> false
+                state.boundVoiceId != null -> state.boundVoiceId in removed
+                else -> state.initialBound in removed || match != input.match || SpeakerNaming.samePerson(state)?.id in removed
+            }
+            state.copy(
+                input = input.copy(voices = voices, voicesReadOnly = readOnly, match = match),
+                boundVoiceId = state.boundVoiceId?.takeUnless { it in removed },
+                initialBound = state.initialBound?.takeUnless { it in removed },
+                remember = state.remember && !lost,
+                initialRemember = state.initialRemember && !lost,
+                renameAnswer = state.renameAnswer.takeIf { match != null },
+            )
+        },
+    )
+
+    /** A later read can invalidate a print, but must never substitute another speaker's print. */
+    fun retainingPrints(prints: Map<String, SpeakerPrint>): NamingSession = copy(
+        forms = forms.mapValues { (id, state) ->
+            val print = state.input.print
+            if (print == null || print.contentEquals(prints[id]?.embedding)) {
+                state
+            } else {
+                state.copy(
+                    input = state.input.copy(print = null, printSeconds = 0.0, match = null),
+                    remember = false,
+                    initialRemember = false,
+                )
+            }
+        },
+    )
+
     companion object {
         fun of(state: NamingState, chips: List<SessionChip>): NamingSession =
             NamingSession(chips, mapOf(state.input.speakerId to state), state.input.speakerId)
@@ -233,6 +272,9 @@ sealed interface NamingEffect {
 
     /** Sealed: take back the CONFIRMED enrolment of [speakerId] (it was confirmed as someone else). */
     data class Unenrol(val speakerId: String) : NamingEffect
+
+    /** Existing people losing and gaining a print in this same Save, including swaps. */
+    data class MoveEnrolments(val bindings: List<VoiceBinding>) : NamingEffect
 
     /**
      * "Not <name>": [voiceId] is rejected for [speakerId]; [unenrol] takes a CONFIRMED enrolment back first, and
@@ -456,9 +498,35 @@ object SpeakerNaming {
             states.none { it.second == FormChange.READY } -> SessionResult(session)
             else -> {
                 val effects = states.filter { it.second == FormChange.READY }.flatMap { formEffects(it.first) }
-                SessionResult(null, effects + NamingEffect.Close)
+                SessionResult(null, moveEnrolments(session, effects) + NamingEffect.Close)
             }
         }
+    }
+
+    /**
+     * Pair one departure and arrival for each shared voice. Removing its last print first would forget the
+     * person, while enrolling first would overwrite the very match we need to remove in a swap.
+     */
+    private fun moveEnrolments(session: NamingSession, effects: List<NamingEffect>): List<NamingEffect> {
+        fun input(id: String) = session.forms.getValue(id).input
+        val leaving = effects.filterIsInstance<NamingEffect.Unenrol>()
+            .associateBy { input(it.speakerId).match?.voiceId }
+        val joining = effects.filterIsInstance<NamingEffect.RememberVoice>().associateBy { it.voiceId }
+        val shared = leaving.keys.intersect(joining.keys).filterNotNull()
+        if (shared.isEmpty()) return effects
+
+        val sources = shared.map { leaving.getValue(it) }.associateBy { it.speakerId }
+        val targets = shared.map { joining.getValue(it) }.associateBy { it.speakerId }
+        val rest = effects - sources.values.toSet() - targets.values.toSet()
+        // A recipient can leave a different, unpaired voice first. A source may join a new person afterwards.
+        val (removals, remaining) = rest.partition { it is NamingEffect.Unenrol }
+        val bindings = (sources.keys + targets.keys).map { id ->
+            val speaker = input(id)
+            val prior = speaker.match?.takeUnless { id !in sources && it.state == Match.State.CONFIRMED }
+            val target = targets[id]?.voiceId?.let { Match(it, scores(speaker)[it] ?: 1f, Match.State.CONFIRMED) }
+            VoiceBinding(id, SpeakerPrint(checkNotNull(speaker.print), speaker.printSeconds, prior), target)
+        }
+        return removals + NamingEffect.MoveEnrolments(bindings) + remaining
     }
 
     /**

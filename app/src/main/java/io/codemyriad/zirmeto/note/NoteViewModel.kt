@@ -238,21 +238,17 @@ class NoteViewModel(
         details.map { loaded -> loaded?.details?.let { NoteMapping.selected(it)?.variantId } }.distinctUntilChanged(),
         printsVersion,
     ) { variant, _ -> variant }
-        .mapLatest { variant ->
-            if (variant == null) {
-                emptyMap()
-            } else {
-                try {
-                    ports.prints(noteId, variant)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
-                    Log.w(TAG, "Voiceprints cannot be read", error)
-                    emptyMap()
-                }
-            }
-        }
+        .mapLatest(::readPrints)
         .onStart { emit(emptyMap()) }
+
+    private suspend fun readPrints(variant: String?): Map<String, SpeakerPrint> = try {
+        if (variant == null) emptyMap() else ports.prints(noteId, variant)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+        Log.w(TAG, "Voiceprints cannot be read", error)
+        emptyMap()
+    }
 
     private val sealedTranscript: Flow<SealedShown?> = combine(
         sealedWords,
@@ -337,6 +333,7 @@ class NoteViewModel(
         launch { loadActionsBytes() }
         launch { askVoicesQuestion() }
         launch { followNamingModel() }
+        launch { followNamingVoices() }
         key.start?.takeIf { saved.get<Boolean>(KEY_STARTED) != true }?.let { row ->
             saved[KEY_STARTED] = true
             launch { startRow(row) }
@@ -1333,6 +1330,25 @@ class NoteViewModel(
 
     // Naming. --------------------------------------------------------------------------------------------------------
 
+    /** Settings can forget a person or erase every print while the form is still open. */
+    private suspend fun followNamingVoices() {
+        local.map { it.naming != null }.distinctUntilChanged().collectLatest { open ->
+            if (!open) return@collectLatest
+            people.map { saved -> saved.voices.map { it.voice } to saved.readOnly }.distinctUntilChanged()
+                .collect { (voices, readOnly) ->
+                    val session = local.value.naming ?: return@collect
+                    val removed = session.forms.values.asSequence().flatMap { it.input.voices }
+                        .map { it.id }.toSet() - voices.map { it.id }.toSet()
+                    local.update { it.copy(naming = it.naming?.withSavedVoices(voices, readOnly, removed)) }
+                    // Forgetting the last person keeps the note's prints. Forget everyone deletes them.
+                    if (removed.isNotEmpty() && session.forms.values.any { it.input.print != null }) {
+                        val prints = readPrints(details.value?.details?.let(NoteMapping::selected)?.variantId)
+                        local.update { it.copy(naming = it.naming?.retainingPrints(prints)) }
+                    }
+                }
+        }
+    }
+
     /**
      * The name sheet stays open in the ViewModel while Settings covers the note. A model download can finish
      * there or after Back. A running job that skipped matching cannot start collecting voice clips mid-run.
@@ -1391,8 +1407,17 @@ class NoteViewModel(
         local.update { it.copy(sheet = SheetKind.NAME, naming = session) }
     }
 
-    private suspend fun namingInput(core: Core, details: NoteDetails, speakerId: String): NamingInput? =
-        if (NoteMapping.showsDraft(core.mode)) draftInput(core, speakerId) else sealedInput(core, details, speakerId)
+    private suspend fun namingInput(core: Core, details: NoteDetails, speakerId: String): NamingInput? {
+        val input = if (NoteMapping.showsDraft(core.mode)) {
+            draftInput(core, speakerId)
+        } else {
+            sealedInput(core, details, speakerId)
+        }
+        // Core can still contain the pre-Settings list. While the sheet is open, followNamingVoices keeps people
+        // live. Read it after all suspending work so a new form cannot miss a refresh during the switch.
+        val savedVoices = people.value
+        return input?.copy(voices = savedVoices.voices.map { it.voice }, voicesReadOnly = savedVoices.readOnly)
+    }
 
     /**
      * A chip of the speaker row (D112 / L-86): the form of [speakerId], kept as it was left, or a new one. The
@@ -1446,8 +1471,6 @@ class NoteViewModel(
             print = print?.embedding,
             printSeconds = print?.seconds ?: 0.0,
             match = print?.match,
-            voices = core.people.voices.map { it.voice },
-            voicesReadOnly = core.people.readOnly,
             voiceModelReady = ports.voiceModelReady.first(),
             rememberDefault = ports.rememberVoices.first(),
             mergeTargets = targets,
@@ -1477,8 +1500,6 @@ class NoteViewModel(
             draft = true,
             willHavePrint = modelReady && canMatchDraft(core.job),
             match = draft.live[speakerId],
-            voices = core.people.voices.map { it.voice },
-            voicesReadOnly = core.people.readOnly,
             voiceModelReady = modelReady,
             rememberDefault = ports.rememberVoices.first(),
             remembered = draft.rememberChoice(speakerId),
@@ -1596,11 +1617,17 @@ class NoteViewModel(
             }
         }
         for (effect in effects) {
-            val refused = applyEffect(effect, details, variant, draft, recorder)
-            if (refused != null) {
-                showReadOnly(refused)
-                break
+            val savedEffect = if (effect is NamingEffect.MoveEnrolments) {
+                // Later enrolments depend on the source having been released by this move.
+                val moved = variant?.let { ports.moveEnrolments(noteId, it, effect.bindings) }
+                if (moved != null) recorder?.onMoved(effect.bindings, moved)
+                moved != null
+            } else {
+                val refused = applyEffect(effect, details, variant, draft, recorder)
+                if (refused != null) showReadOnly(refused)
+                refused == null
             }
+            if (!savedEffect) break
         }
         printsVersion.update { it + 1 }
         undo?.copy(voiceOps = recorder?.ops().orEmpty())?.takeIf { it.summary != null }?.let(::offerUndo)
@@ -1665,6 +1692,7 @@ class NoteViewModel(
                 op.previousMatch?.let { ports.setMatch(noteId, variant, op.speakerId, it) }
             }
             is VoiceUndoOp.RestoreUnenrol -> ports.restoreUnenrol(op.rollback)
+            is VoiceUndoOp.MoveEnrolments -> ports.moveEnrolments(noteId, variant, op.bindings)
             is VoiceUndoOp.RestoreMatch -> ports.setMatch(noteId, variant, op.speakerId, op.match)
             is VoiceUndoOp.RenameVoice -> ports.renameVoice(op.voiceId, op.previousName)
         }
@@ -1696,7 +1724,7 @@ class NoteViewModel(
             is NamingEffect.DraftName -> error("Draft names must be saved together")
             is NamingEffect.PlayRange, NamingEffect.StopSample, is NamingEffect.Relabel, is NamingEffect.Reject,
             is NamingEffect.MergeSealed, is NamingEffect.Background, NamingEffect.FocusQuestion,
-            NamingEffect.Close -> Unit
+            is NamingEffect.MoveEnrolments, NamingEffect.Close -> Unit
         }
     }
 
