@@ -33,6 +33,8 @@ object TranscribeNative : TranscribeRuntime {
         override fun run(pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int =
             nativeRun(live(), pcm, count, language, verbatim)
 
+        override fun fullText(): String? = nativeFullText(live())?.let { String(it, Charsets.UTF_8) }
+
         override fun words(): TranscribeWords {
             val texts = nativeWordTexts(live()).map { String(it, Charsets.UTF_8) }.toTypedArray()
             val times = nativeWordTimes(live())
@@ -62,6 +64,8 @@ object TranscribeNative : TranscribeRuntime {
     @JvmStatic private external fun nativeLoad(model: String, threads: Int, status: IntArray): Long
 
     @JvmStatic private external fun nativeRun(handle: Long, pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int
+
+    @JvmStatic private external fun nativeFullText(handle: Long): ByteArray?
 
     @JvmStatic private external fun nativeWordTexts(handle: Long): Array<ByteArray>
 

@@ -215,8 +215,8 @@ scripts/device-smoke.sh \
 app APK excludes both the reference library and the benchmark WAV assets.
 Loading (`TranscribeNative.open`) is timed separately from decode-through-word
 retrieval (`session.run` + `session.words`), which includes JNI copies. Every
-measured pass verifies that word texts and millisecond timestamps match the
-warm-up pass without logging transcripts. The test appends a
+measured pass verifies that the full transcript, word texts and millisecond
+timestamps match the warm-up pass without logging transcripts. The test appends a
 `cohere-comparable-v1` JSON object to `handset-qual-reports.json` and emits it
 between `ZIRMETO_HANDSET_QUAL_BEGIN:cohere-comparable` and
 `ZIRMETO_HANDSET_QUAL_END:cohere-comparable`, recording hardware, CPU path

@@ -81,12 +81,15 @@ class CohereComparableBenchmarkTest {
     @Test
     fun verifiesWordStabilityWithoutLoggingTranscriptText() {
         val secret = "SUPER_SECRET_SPOKEN_TOKEN"
+        val referenceFullText = "$secret, world!"
         val reference = CohereComparableBenchmark.WordSnapshot(
+            fullText = referenceFullText,
             texts = arrayOf(secret, "world"),
             startsMs = longArrayOf(100L, 420L),
             endsMs = longArrayOf(380L, 710L),
         )
         val identical = CohereComparableBenchmark.WordSnapshot(
+            fullText = referenceFullText,
             texts = arrayOf(secret, "world"),
             startsMs = longArrayOf(100L, 420L),
             endsMs = longArrayOf(380L, 710L),
@@ -94,6 +97,7 @@ class CohereComparableBenchmarkTest {
         CohereComparableBenchmark.verifyWordStability(reference, identical, "samples/fleurs-en.wav", passIndex = 1)
 
         val changedText = CohereComparableBenchmark.WordSnapshot(
+            fullText = referenceFullText,
             texts = arrayOf("DIFFERENT_SECRET_TOKEN", "world"),
             startsMs = longArrayOf(100L, 420L),
             endsMs = longArrayOf(380L, 710L),
@@ -110,6 +114,7 @@ class CohereComparableBenchmarkTest {
         assertFalse(textError.message.orEmpty().contains("DIFFERENT_SECRET_TOKEN"))
 
         val shiftedTime = CohereComparableBenchmark.WordSnapshot(
+            fullText = referenceFullText,
             texts = arrayOf(secret, "world"),
             startsMs = longArrayOf(100L, 430L),
             endsMs = longArrayOf(380L, 710L),
@@ -123,6 +128,51 @@ class CohereComparableBenchmarkTest {
             )
         }
         assertFalse(timeError.message.orEmpty().contains(secret))
+    }
+
+    @Test
+    fun rejectsFullTextDriftEvenWhenTimedWordsMatch() {
+        val secret = "SUPER_SECRET_SPOKEN_TOKEN"
+        val reference = CohereComparableBenchmark.WordSnapshot(
+            fullText = "$secret, world!",
+            texts = arrayOf(secret, "world"),
+            startsMs = longArrayOf(100L, 420L),
+            endsMs = longArrayOf(380L, 710L),
+        )
+        // Native alignment can omit standalone punctuation, so timed words may match even when the full transcript
+        // changed. Stability verification must reject this without leaking transcript contents.
+        val driftedFullText = CohereComparableBenchmark.WordSnapshot(
+            fullText = "$secret -- world?",
+            texts = arrayOf(secret, "world"),
+            startsMs = longArrayOf(100L, 420L),
+            endsMs = longArrayOf(380L, 710L),
+        )
+        val fullTextError = assertThrows(IllegalStateException::class.java) {
+            CohereComparableBenchmark.verifyWordStability(
+                expected = reference,
+                actual = driftedFullText,
+                clipName = "samples/fleurs-en.wav",
+                passIndex = 2,
+            )
+        }
+        assertFalse(fullTextError.message.orEmpty().contains(secret))
+        assertFalse(fullTextError.message.orEmpty().contains("world"))
+
+        val missingFullText = CohereComparableBenchmark.WordSnapshot(
+            fullText = null,
+            texts = arrayOf(secret, "world"),
+            startsMs = longArrayOf(100L, 420L),
+            endsMs = longArrayOf(380L, 710L),
+        )
+        val missingFullTextError = assertThrows(IllegalStateException::class.java) {
+            CohereComparableBenchmark.verifyWordStability(
+                expected = reference,
+                actual = missingFullText,
+                clipName = "samples/fleurs-en.wav",
+                passIndex = 2,
+            )
+        }
+        assertFalse(missingFullTextError.message.orEmpty().contains(secret))
     }
 
     @Test

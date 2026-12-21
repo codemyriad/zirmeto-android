@@ -23,6 +23,7 @@ class FakeTranscribe(
         opened = model to threads
         return object : TranscribeSession {
             private var last = 0
+            private var hasResult = false
 
             override fun run(pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int {
                 runs += pcm.copyOf(count)
@@ -30,8 +31,12 @@ class FakeTranscribe(
                 languages += language
                 onRun()
                 last = count
-                return statusForPcm?.invoke(pcm) ?: runStatus
+                val status = statusForPcm?.invoke(pcm) ?: runStatus
+                hasResult = status == 0
+                return status
             }
+
+            override fun fullText(): String? = if (hasResult) words().texts.joinToString(" ") else null
 
             override fun words(): TranscribeWords {
                 val seconds = (last / RATE).coerceAtLeast(1)

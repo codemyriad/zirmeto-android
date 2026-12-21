@@ -26,6 +26,9 @@ interface TranscribeSession : AutoCloseable {
      */
     fun run(pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int
 
+    /** The full transcript text of the last [run], or null when no result is published. */
+    fun fullText(): String?
+
     /** The words of the last [run]. */
     fun words(): TranscribeWords
 

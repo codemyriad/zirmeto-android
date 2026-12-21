@@ -100,8 +100,9 @@ object CohereComparableBenchmark {
         val stableAcrossPasses: Boolean,
     )
 
-    /** Snapshot of one decode's words and timestamps for in-memory stability checks. Never logged. */
+    /** Snapshot of one decode's full transcript, words, and timestamps for in-memory stability checks. Never logged. */
     class WordSnapshot(
+        val fullText: String?,
         val texts: Array<String>,
         val startsMs: LongArray,
         val endsMs: LongArray,
@@ -192,10 +193,20 @@ object CohereComparableBenchmark {
     }
 
     /**
-     * Verifies that [actual] has non-empty words and matches [expected] in word count, UTF-8 word text, start
-     * timestamps, and end timestamps without ever logging or embedding transcript text in error messages.
+     * Verifies that [actual] has non-empty full text and words and matches [expected] in full transcript, word count,
+     * UTF-8 word text, start timestamps, and end timestamps without ever logging or embedding transcript text in error
+     * messages.
      */
     fun verifyWordStability(expected: WordSnapshot, actual: WordSnapshot, clipName: String, passIndex: Int) {
+        check(!expected.fullText.isNullOrBlank()) {
+            "$clipName reference full transcript is empty"
+        }
+        check(!actual.fullText.isNullOrBlank()) {
+            "$clipName pass $passIndex produced no full transcript"
+        }
+        check(actual.fullText == expected.fullText) {
+            "$clipName pass $passIndex full transcript changed"
+        }
         check(expected.texts.size == expected.startsMs.size && expected.texts.size == expected.endsMs.size) {
             "$clipName reference word arrays have mismatched lengths"
         }

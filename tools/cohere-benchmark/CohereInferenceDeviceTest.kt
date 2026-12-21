@@ -65,7 +65,7 @@ class CohereInferenceDeviceTest {
                 for (clip in cases) {
                     // Both libraries have their own sessions and the OS file cache is shared.
                     // Exclude warm-up. Reverse the order on alternate pairs to balance drift.
-                    val expected = clip.run(reference).words
+                    val expected = clip.run(reference)
                     clip.run(candidate).checkSame(expected)
                     repeat(pairs) { index ->
                         val first = index % 2 == 0
@@ -77,7 +77,7 @@ class CohereInferenceDeviceTest {
                             JSONObject()
                                 .put("samples", clip.samples.size)
                                 .put("verbatim", clip.verbatim)
-                                .put("words", expected.texts.size)
+                                .put("words", expected.words.texts.size)
                                 .put("referenceFirst", first)
                                 .put("referenceUs", if (first) a.us else b.us)
                                 .put("candidateUs", if (first) b.us else a.us)
@@ -89,6 +89,7 @@ class CohereInferenceDeviceTest {
                     // Out-of-range JNI calls must discard the result before the next clip.
                     check(candidate.run(clip.samples, clip.samples.size + 1, null, false) != 0)
                     check(candidate.words().texts.isEmpty())
+                    check(candidate.fullText() == null)
                 }
                 if (args.getString("cohereCancel").toBoolean()) {
                     cancellation.put("reference", timeAbort(reference, long))
@@ -97,6 +98,7 @@ class CohereInferenceDeviceTest {
                 candidate.abort()
                 check(candidate.run(short, short.size, null, false) == CohereWords.STATUS_ABORTED)
                 check(candidate.words().texts.isEmpty())
+                check(candidate.fullText() == null)
             }
         }
         val report = JSONObject()
@@ -160,10 +162,14 @@ class CohereInferenceDeviceTest {
                 val clip = Clip(samples, verbatim = true)
                 val warmupResult = clip.run(active)
                 val expected = CohereComparableBenchmark.WordSnapshot(
+                    fullText = warmupResult.fullText,
                     texts = warmupResult.words.texts,
                     startsMs = warmupResult.words.startsMs,
                     endsMs = warmupResult.words.endsMs,
                 )
+                check(!expected.fullText.isNullOrBlank()) {
+                    "${fixture.name} warm-up produced no full transcript"
+                }
                 check(CohereWords.fromRun(expected.texts, expected.startsMs, expected.endsMs).isNotEmpty()) {
                     "${fixture.name} warm-up produced no timed words"
                 }
@@ -177,6 +183,7 @@ class CohereInferenceDeviceTest {
                 val measuredPasses = (1..passes).map { passIndex ->
                     val runResult = clip.run(active)
                     val actual = CohereComparableBenchmark.WordSnapshot(
+                        fullText = runResult.fullText,
                         texts = runResult.words.texts,
                         startsMs = runResult.words.startsMs,
                         endsMs = runResult.words.endsMs,
@@ -247,6 +254,7 @@ class CohereInferenceDeviceTest {
         val result = JSONObject().put("requestAfterUs", (sent - start) / 1_000).put("status", status)
         if (status == CohereWords.STATUS_ABORTED) {
             check(session.words().texts.isEmpty())
+            check(session.fullText() == null)
             result.put("returnAfterUs", (end - sent) / 1_000)
         } else {
             // A late request can miss the run entirely. Never count that as a fast abort.
@@ -293,12 +301,14 @@ class CohereInferenceDeviceTest {
         return path
     }
 
-    private class Result(val words: TranscribeWords, val us: Long, val cpuMs: Long) {
-        fun checkSame(expected: TranscribeWords) {
+    private class Result(val fullText: String?, val words: TranscribeWords, val us: Long, val cpuMs: Long) {
+        fun checkSame(expected: Result) {
+            check(!fullText.isNullOrBlank())
+            check(fullText == expected.fullText) { "Transcript mismatch" }
             check(words.texts.isNotEmpty())
-            check(words.texts.contentEquals(expected.texts)) { "Word mismatch" }
-            check(words.startsMs.contentEquals(expected.startsMs)) { "Start timestamp mismatch" }
-            check(words.endsMs.contentEquals(expected.endsMs)) { "End timestamp mismatch" }
+            check(words.texts.contentEquals(expected.words.texts)) { "Word mismatch" }
+            check(words.startsMs.contentEquals(expected.words.startsMs)) { "Start timestamp mismatch" }
+            check(words.endsMs.contentEquals(expected.words.endsMs)) { "End timestamp mismatch" }
         }
     }
 
@@ -310,7 +320,9 @@ class CohereInferenceDeviceTest {
             check(status == 0) { session.describe(status) }
             val words = session.words()
             val us = (SystemClock.elapsedRealtimeNanos() - start) / 1_000
-            return Result(words, us, Process.getElapsedCpuTime() - cpuStart)
+            val cpuMs = Process.getElapsedCpuTime() - cpuStart
+            val fullText = session.fullText()
+            return Result(fullText, words, us, cpuMs)
         }
     }
 
