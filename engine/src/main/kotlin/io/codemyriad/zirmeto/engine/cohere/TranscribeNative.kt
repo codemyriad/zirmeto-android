@@ -7,6 +7,7 @@ import android.util.Log
  * built for arm64-v8a only, so on another ABI, or in a build without the pinned source, [available] is false and the
  * app offers Cohere Transcribe 2 Nano as unavailable on the phone.
  */
+@Suppress("TooManyFunctions") // One JNI entry point per C session function.
 object TranscribeNative : TranscribeRuntime {
     override val available: Boolean by lazy {
         try {
