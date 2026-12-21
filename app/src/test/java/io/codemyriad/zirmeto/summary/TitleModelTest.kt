@@ -317,7 +317,7 @@ class TitleModelTest {
     }
 
     @Test fun lockedSettingsHidesFreshOfferAndLeftoverSummaryListsOnlyItself() {
-        assertEquals(emptyList<ModelDescriptor>(), models.offered(ModelFiles(eligible = setOf(titleModel.id)), offer = false))
+        assertTrue(models.offered(ModelFiles(eligible = setOf(titleModel.id)), offer = false).isEmpty())
         assertEquals(listOf(titleModel), models.offered(ModelFiles(partial = setOf(titleModel.id)), offer = false))
         assertEquals(listOf(titleModel), models.offered(ModelFiles(operation = titleModel.id), offer = false))
         val gemma = phoneModels.first()
@@ -374,7 +374,9 @@ class TitleModelTest {
             rule.onAllNodesWithText("Download").assertCountEquals(0)
             rule.onNodeWithText("Cancel").performClick()
             val options = "Options for Qwen3.5 0.8B"
-            rule.waitUntil(TIMEOUT) { rule.onAllNodes(hasContentDescription(options)).fetchSemanticsNodes().isNotEmpty() }
+            rule.waitUntil(TIMEOUT) {
+                rule.onAllNodes(hasContentDescription(options)).fetchSemanticsNodes().isNotEmpty()
+            }
             rule.onAllNodesWithText("Download").assertCountEquals(0)
             rule.onAllNodesWithText("Cancel").assertCountEquals(0)
 
