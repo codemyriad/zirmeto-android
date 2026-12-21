@@ -7,6 +7,7 @@ import android.util.Log
  * built for arm64-v8a only, so on another ABI, or in a build without the pinned source, [available] is false and the
  * app offers Cohere Transcribe 2 Nano as unavailable on the phone.
  */
+@Suppress("TooManyFunctions") // One JNI entry point per C session function.
 object TranscribeNative : TranscribeRuntime {
     override val available: Boolean by lazy {
         try {
@@ -32,6 +33,8 @@ object TranscribeNative : TranscribeRuntime {
     private class NativeSession(private var handle: Long) : TranscribeSession {
         override fun run(pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int =
             nativeRun(live(), pcm, count, language, verbatim)
+
+        override fun fullText(): String? = nativeFullText(live())?.let { String(it, Charsets.UTF_8) }
 
         override fun words(): TranscribeWords {
             val texts = nativeWordTexts(live()).map { String(it, Charsets.UTF_8) }.toTypedArray()
@@ -62,6 +65,8 @@ object TranscribeNative : TranscribeRuntime {
     @JvmStatic private external fun nativeLoad(model: String, threads: Int, status: IntArray): Long
 
     @JvmStatic private external fun nativeRun(handle: Long, pcm: FloatArray, count: Int, language: String?, verbatim: Boolean): Int
+
+    @JvmStatic private external fun nativeFullText(handle: Long): ByteArray?
 
     @JvmStatic private external fun nativeWordTexts(handle: Long): Array<ByteArray>
 

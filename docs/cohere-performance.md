@@ -189,6 +189,42 @@ battery drain requires separate instrumentation. The Device Farm
 qualification script accepts the same test class, `--skip-build`,
 `--no-cohere`, `--no-parakeet` and the `--arg` options.
 
+## Comparable cross-platform benchmark (D-1684)
+
+To collect comparable handset numbers alongside desktop runs without replacing
+the Italian paired tests, `CohereInferenceDeviceTest#comparableInference`
+benchmarks the packaged `TranscribeNative` CPU runtime on the pinned
+`transcribe.cpp` (`fcdf11ce`) public fixtures `samples/fleurs-en.wav` and
+`samples/jfk.wav`. It uses Cohere Transcribe 2 Nano Q4_K_M, automatic language
+detection, Verbatim style, word timestamps, four CPU threads where supported
+(clamped to physical cores by default, or overridden with `cohereThreads`), one
+warm-up per clip and at least three measured passes (`coherePasses`, default
+`3`). It is independent of the Pixel TPU prototype.
+
+```sh
+scripts/cohere-cpu-check.sh comparable
+ZIRMETO_APK=app/build/outputs/apk/debug/app-arm64-v8a-debug.apk \
+ZIRMETO_TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+scripts/device-smoke.sh \
+  --class 'io.codemyriad.zirmeto.CohereInferenceDeviceTest#comparableInference' \
+  --arg cohereThreads=4 --arg coherePasses=3
+```
+
+`scripts/cohere-cpu-check.sh comparable` stages `samples/fleurs-en.wav` and
+`samples/jfk.wav` into the opt-in `androidTest` APK only and verifies that the
+app APK excludes both the reference library and the benchmark WAV assets.
+Loading (`TranscribeNative.open`) is timed separately from decode-through-word
+retrieval (`session.run` + `session.words`), which includes JNI copies. Every
+measured pass verifies that the full transcript, word texts and millisecond
+timestamps match the warm-up pass without logging transcripts. The test appends a
+`cohere-comparable-v1` JSON object to `handset-qual-reports.json` and emits it
+between `ZIRMETO_HANDSET_QUAL_BEGIN:cohere-comparable` and
+`ZIRMETO_HANDSET_QUAL_END:cohere-comparable`, recording hardware, CPU path
+(`I8MM`, `ASIMDDP` or `BASELINE_NEON`), backend, runtime version and pinned
+commit, thread count, thermal state, per-clip medians and audio durations, and
+throughput (`totalAudioDurationMs / sumMedianMs`). The offline reporting logic
+is covered by `CohereComparableBenchmarkTest` in `:app:testDebugUnitTest`.
+
 ## Download qualification (D-1664)
 
 Check the universal APK, ABI APKs, AAB and generated Play splits with `scripts/apk_models.py`.

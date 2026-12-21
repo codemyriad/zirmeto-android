@@ -65,6 +65,17 @@ Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeRun(
     return status;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeFullText(JNIEnv * env, jobject, jlong ptr) {
+    const char * text = zi_full_text(from(ptr));
+    if (text == nullptr) return nullptr;
+    auto len = static_cast<jsize>(std::strlen(text));
+    jbyteArray out = env->NewByteArray(len);
+    if (out == nullptr) return nullptr;
+    if (len > 0) env->SetByteArrayRegion(out, 0, len, reinterpret_cast<const jbyte *>(text));
+    return out;
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeWordTexts(JNIEnv * env, jobject, jlong ptr) {
     zi_session * handle = from(ptr);
