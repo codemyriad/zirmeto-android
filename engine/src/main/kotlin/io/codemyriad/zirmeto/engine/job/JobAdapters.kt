@@ -83,22 +83,27 @@ class CohereRecognizers(
     private val scratchDir: File? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     private val accelerated: (() -> Boolean)? = null,
-    private val finalRuntime: TranscribeRuntime? = null,
+    private val finalRuntime: ((remainingSpeechSamples: Long) -> TranscribeRuntime?)? = null,
 ) : RecognizerFactory {
     override fun open(restored: RecognitionState?, callbacks: Recognizer.Callbacks): Recognizer {
         val detectorModel = detector()
         // Check before reading audio. A recording may run for hours before the decoder opens.
         model()
-        val scratch = scratchDir?.takeUnless { callbacks.recordingJob != null }?.let { dir ->
+        val recording = callbacks.recordingJob != null
+        val segments = cache(recording)
+        // The CPU may have already transcribed most of a recording. Reuse its
+        // verified segments and keep one runtime for all cache misses.
+        val select = finalRuntime?.takeIf { !recording && segments === CohereRawCache.Empty }
+        val scratch = scratchDir?.takeUnless { recording }?.let { dir ->
             File.createTempFile("zirmeto-cohere-pcm-", ".f32", dir)
         }
         return CohereFinalRecognizer(
             accelerated = accelerated,
             style = style,
-            openDecoder = {
+            openDecoder = { remaining ->
                 CohereDecoder(
                     model(),
-                    if (callbacks.recordingJob == null) finalRuntime ?: runtime else runtime,
+                    select?.invoke(remaining) ?: runtime,
                     warn = warn,
                     expectedSha256 = expectedModelSha256,
                     style = style,
@@ -107,7 +112,7 @@ class CohereRecognizers(
             },
             openVad = { openVad(detectorModel) },
             callbacks = callbacks,
-            cache = cache(callbacks.recordingJob != null),
+            cache = segments,
             pcmScratch = scratch,
             restored = restored,
             replay = replay,

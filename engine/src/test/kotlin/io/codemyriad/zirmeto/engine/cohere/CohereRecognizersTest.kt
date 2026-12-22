@@ -187,7 +187,7 @@ class CohereRecognizersTest {
             model = { model },
             detector = { "fake-vad" },
             runtime = standard,
-            finalRuntime = final,
+            finalRuntime = { final },
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
         )
@@ -206,6 +206,60 @@ class CohereRecognizersTest {
         assertEquals(model, final.opened?.first)
         assertEquals(1, final.closes)
         assertEquals(1, standard.closes)
+    }
+
+    @Test fun theFinalChoiceCountsSpeechOnceAndIgnoresTheContainerDuration() {
+        val cpu = FakeTranscribe()
+        val gpu = FakeTranscribe()
+        val choices = mutableListOf<Long>()
+        val path = folder.newFile().absolutePath
+        val factory = CohereRecognizers(
+            model = { path },
+            detector = { "fake-vad" },
+            runtime = cpu,
+            finalRuntime = { samples ->
+                choices.add(samples)
+                gpu.takeIf { samples >= 25L * RATE }
+            },
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+        )
+        for (seconds in listOf(20, 32)) {
+            val speech = voiced(seconds)
+            factory.open(null, callbacks).use {
+                it.accept(speech, speech.size)
+                it.finish(1_800_000L)
+            }
+        }
+        assertEquals(1, cpu.closes)
+        assertEquals(1, gpu.closes)
+        assertEquals(listOf(cpu, gpu).map { run -> run.runs.sumOf { it.size.toLong() } }, choices)
+    }
+
+    @Test fun aCpuRecordingCacheAvoidsAcceleratorStartupAndSkipsVerifiedAudio() {
+        val cpu = FakeTranscribe()
+        val path = folder.newFile().absolutePath
+        val dir = folder.newFolder()
+        val factory = CohereRecognizers(
+            model = { path },
+            detector = { "fake-vad" },
+            runtime = cpu,
+            cache = { recording -> FileCohereRawCache(dir, recording) },
+            finalRuntime = { error("Accelerator must not replace the recording cache") },
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+        )
+        val audio = voiced(20)
+        factory.open(null, preview(Job())).use { it.accept(audio, audio.size) }
+        assertEquals(1, cpu.runs.size)
+        val saved = cpu.runs.single().size
+        factory.open(null, callbacks).use { rec ->
+            rec.accept(audio, audio.size)
+            assertTrue(rec.finish(20_000L).words.isNotEmpty())
+        }
+        assertEquals(2, cpu.runs.size)
+        assertTrue("Only the tail needs the CPU after capture", cpu.runs.last().size < saved)
+        assertEquals(2, cpu.closes)
     }
 
     @Test fun liveProgressKeepsEarlierSnapshotsStableAcrossSeveralClosedSpans() {

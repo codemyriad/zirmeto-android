@@ -40,7 +40,7 @@ import java.io.File
  */
 @Suppress("LongParameterList")
 class CohereFinalRecognizer(
-    openDecoder: () -> NativeWordDecoder,
+    openDecoder: (remainingSpeechSamples: Long) -> NativeWordDecoder,
     private val openVad: () -> FrameProbabilityVad,
     private val callbacks: Recognizer.Callbacks,
     private val cache: CohereRawCache = CohereRawCache.Empty,
@@ -62,7 +62,16 @@ class CohereFinalRecognizer(
     private val spans = ArrayList<CohereSpan>()
     private var vad: FrameProbabilityVad? = null
     private val session = CohereDecodeSession(
-        openDecoder,
+        // Loaded once, on the first uncached span. Finalization has already validated
+        // the checkpoint. Live recognition has no plan for the rest of the recording.
+        {
+            val remaining = if (live == null) {
+                spans.subList(completedGroups, spans.size).sumOf { it.sampleCount }
+            } else {
+                0L
+            }
+            openDecoder(remaining)
+        },
         callbacks.cancellationJob,
         accelerated.takeIf { live == null },
     )
