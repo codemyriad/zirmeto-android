@@ -295,12 +295,14 @@ object NoteTranscripts {
                 }
             }
             val over = ReadingText.over(row) { displayName(made(it).name, placeholderLabel) }
+            val endMs = maxOf(row.startMs, turnWords.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: row.startMs)
             TurnUi(
                 id = id,
                 speakerId = row.speaker,
                 name = speaker.name,
                 tone = speaker.tone,
                 startMs = row.startMs,
+                endMs = endMs,
                 auto = speaker.auto,
                 words = turnWords.toImmutableList(),
                 suggestion = speaker.suggestion?.takeIf { row.key == row.turnKey && offered.add(row.speaker) },

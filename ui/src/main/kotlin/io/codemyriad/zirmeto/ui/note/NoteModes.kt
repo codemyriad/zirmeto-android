@@ -35,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -317,9 +319,13 @@ private fun ColumnScope.DraftItems(
     val scrollingHeader = state.search == null
     val headerItems = if (scrollingHeader) 1 else 0
     val matches = remember(state.search) { state.search?.byTurn() ?: emptyMap() }
+    val match = remember { ActiveLine() }
+    val onMatchLine = remember { { top: Float -> match.top = top } }
+    val onMatchPlaced = remember { { coordinates: LayoutCoordinates -> match.paragraph = coordinates } }
+    val timeIndex = remember(turns) { TurnTimeIndex.build(turns) }
     val momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = if (state.playback == null) {
         { moment ->
-            coveredTurnIndex(turns, moment.atMs)?.let { turnIndex ->
+            timeIndex.coveredTurnIndex(moment.atMs)?.let { turnIndex ->
                 {
                     onScrollToTurn(turnIndex + headerItems)
                 }
@@ -328,7 +334,7 @@ private fun ColumnScope.DraftItems(
     } else {
         null
     }
-    SearchScroll(turns, state.search, listState, headerItems)
+    SearchScroll(turns, state.search, listState, headerItems, match)
     LazyColumn(
         modifier = Modifier
             .weight(1f)
@@ -339,6 +345,10 @@ private fun ColumnScope.DraftItems(
                 if (!scrollingHeader && state.mode !is NoteMode.Processing) {
                     drawRect(c.line, Offset.Zero, Size(size.width, 1.dp.toPx()))
                 }
+            }
+            .onGloballyPositioned {
+                match.list = it
+                match.height = it.size.height
             },
         state = listState,
         contentPadding = PaddingValues(bottom = 16.dp + bottom),
@@ -349,7 +359,15 @@ private fun ColumnScope.DraftItems(
             }
         }
         items(turns, key = { it.id }, contentType = { "turn" }) { turn ->
-            DraftTurn(turn, matches = matches[turn.id] ?: TurnMatches.None, onEvent = onEvent)
+            val turnMatches = matches[turn.id] ?: TurnMatches.None
+            val hasCurrentMatch = turnMatches.current != null
+            DraftTurn(
+                turn = turn,
+                matches = turnMatches,
+                onEvent = onEvent,
+                onMatchLine = if (hasCurrentMatch) onMatchLine else null,
+                onParagraphPlaced = if (hasCurrentMatch) onMatchPlaced else null,
+            )
         }
     }
 }
@@ -360,7 +378,13 @@ private fun ColumnScope.DraftItems(
  * words in lighter ink (`text4`) and search hits highlighted. The words are not playback seek links.
  */
 @Composable
-private fun DraftTurn(turn: TurnUi, matches: TurnMatches, onEvent: (NoteEvent) -> Unit) {
+private fun DraftTurn(
+    turn: TurnUi,
+    matches: TurnMatches,
+    onEvent: (NoteEvent) -> Unit,
+    onMatchLine: ((Float) -> Unit)? = null,
+    onParagraphPlaced: ((LayoutCoordinates) -> Unit)? = null,
+) {
     val name = turn.name.display()
     val onSpeaker = if (turn.renamable) ({ onEvent(NoteEvent.SpeakerTap(turn.speakerId)) }) else null
     Column(Modifier.padding(horizontal = 20.dp).testTag("transcript-turn-${turn.id}")) {
@@ -408,10 +432,13 @@ private fun DraftTurn(turn: TurnUi, matches: TurnMatches, onEvent: (NoteEvent) -
             words = turn.words,
             activeIndex = null,
             onWordTap = {},
-            modifier = Modifier.padding(top = if (suggestion != null) 6.dp else ParagraphGap),
+            modifier = Modifier
+                .then(if (onParagraphPlaced != null) Modifier.onGloballyPositioned(onParagraphPlaced) else Modifier)
+                .padding(top = if (suggestion != null) 6.dp else ParagraphGap),
             mode = TurnMode.Draft,
             unsettledFrom = turn.unsettledFrom,
             matches = matches,
+            onMatchLine = onMatchLine,
         )
     }
 }

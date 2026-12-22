@@ -2428,6 +2428,85 @@ class NoteViewModelTest {
         assertEquals(450, vm.now().turns.sumOf { it.words.size })
     }
 
+    @Test fun sameVariantMetadataEditKeepsTurnsPopulatedWhileReloading() = runTest(dispatcher) {
+        val reloadGate = CompletableDeferred<List<WordEntity>>()
+        val words = List(450) { i -> WordEntity(NOTE, "v1", i, i * 100L, i * 100L + 80L, "a", "word$i") }
+        var loads = 0
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> {
+                loads++
+                return if (loads <= 2) words.drop(from).take(limit) else reloadGate.await().drop(from).take(limit)
+            }
+        }
+        val initial = documentNote(variants = 1).let { d ->
+            d.copy(variants = d.variants.map { it.copy(wordCount = words.size) })
+        }
+        gatedPorts.details.value = initial
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+
+        // A metadata edit rewrites documentSignature on the same variant and word count.
+        gatedPorts.details.value = initial.copy(note = initial.note.copy(documentSignature = "1:2:edited"))
+        runCurrent()
+        assertEquals("same-variant reload must not blank turns", 450, vm.now().turns.sumOf { it.words.size })
+
+        reloadGate.complete(words)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+    }
+
+    @Test fun delayedSecondVariantVoiceprintsDoNotAttachPreviousVariantSuggestions() = runTest(dispatcher) {
+        val v2PrintsGate = CompletableDeferred<Map<String, SpeakerPrint>>()
+        val alice = voice("voice-alice", "Alice")
+        val v1Print = SpeakerPrint(
+            speakerId = "a",
+            vector = FloatArray(4) { 1f },
+            speakingMs = 5_000L,
+            match = Match(alice.id, 0.9f, Match.State.SUGGESTED),
+        )
+        val v2Speaker = SpeakerEntity(NOTE, "v2", "a", 0, "Speaker 1", isPlaceholder = true, placeholderNumber = 1)
+        val v2Words = listOf(WordEntity(NOTE, "v2", 0, 0, 500, "a", "Fresh"))
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> =
+                (if (variantId == "v1") WORDS else v2Words).drop(from).take(limit)
+
+            override suspend fun prints(id: String, variantId: String): Map<String, SpeakerPrint> =
+                if (variantId == "v1") mapOf("a" to v1Print) else v2PrintsGate.await()
+        }
+        gatedPorts.saved.value = SavedVoices(listOf(SavedVoice(alice, 1)), null)
+        gatedPorts.details.value = documentNote(variants = 1).let { d ->
+            d.copy(
+                speakers = d.speakers.map { s ->
+                    if (s.speakerId == "a") {
+                        s.copy(label = "Speaker 1", isPlaceholder = true, placeholderNumber = 1)
+                    } else {
+                        s
+                    }
+                },
+            )
+        }
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertNotNull("v1 suggestion shown", vm.now().turns.first().suggestion)
+
+        // Switch to v2 while v2's voiceprints are still loading -> v1's suggestion must NOT attach to v2's speaker "a".
+        gatedPorts.details.value = documentNote(variants = 2).let { d ->
+            d.copy(
+                note = d.note.copy(selectedVariant = "v2", documentSignature = "2:2:def"),
+                variants = d.variants.map { v -> if (v.variantId == "v2") v.copy(wordCount = v2Words.size) else v },
+                speakers = d.speakers + v2Speaker,
+            )
+        }
+        runCurrent()
+        assertEquals("Fresh", vm.now().turns.single().words.single().text)
+        assertNull("stale v1 voiceprint must not attach to v2", vm.now().turns.single().suggestion)
+
+        v2PrintsGate.complete(emptyMap())
+        advanceUntilIdle()
+        assertNull(vm.now().turns.single().suggestion)
+    }
+
     private fun progress() = RunningProgress(
         headline = EngineHeadline.FINDING_WORDS,
         rangeStartMs = 0,

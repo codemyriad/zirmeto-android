@@ -234,12 +234,12 @@ class NoteViewModel(
         }
 
     /** The voiceprints and matches of the selected variant; again after every voice edit. */
-    private val prints: Flow<Map<String, SpeakerPrint>> = combine(
+    private val prints: Flow<LoadedPrints> = combine(
         details.map { loaded -> loaded?.details?.let { NoteMapping.selected(it)?.variantId } }.distinctUntilChanged(),
         printsVersion,
     ) { variant, _ -> variant }
-        .mapLatest(::readPrints)
-        .onStart { emit(emptyMap()) }
+        .mapLatest { variant -> LoadedPrints(variant, readPrints(variant)) }
+        .onStart { emit(LoadedPrints(null, emptyMap())) }
 
     private suspend fun readPrints(variant: String?): Map<String, SpeakerPrint> = try {
         if (variant == null) emptyMap() else ports.prints(noteId, variant)
@@ -258,19 +258,20 @@ class NoteViewModel(
         }.distinctUntilChanged(),
         prints,
         people,
-    ) { words, speakersAndTiming, prints, people ->
+    ) { words, speakersAndTiming, loadedPrints, people ->
         val (speakers, bounded) = speakersAndTiming
         words?.let { loaded ->
             val shown = speakers.filter { it.variantId == loaded.key.variantId }
+            val matchingPrints = if (loadedPrints.variantId == loaded.key.variantId) loadedPrints.prints else emptyMap()
             val transcript = NoteTranscripts.sealed(
                 loaded.words,
                 shown,
-                prints,
+                matchingPrints,
                 people.voices.map { it.voice },
                 ports::placeholderLabel,
                 bounded,
             )
-            SealedShown(loaded.key, transcript, prints)
+            SealedShown(loaded.key, transcript, matchingPrints)
         }
     }.flowOn(compute)
 
@@ -376,6 +377,8 @@ class NoteViewModel(
 
     private data class LoadedWords(val key: WordsKey, val words: List<Word>)
 
+    private data class LoadedPrints(val variantId: String?, val prints: Map<String, SpeakerPrint>)
+
     private data class InfoKey(val signature: String?, val variantId: String?) {
         constructor(details: NoteDetails) : this(
             details.note.documentSignature,
@@ -428,7 +431,9 @@ class NoteViewModel(
         val currentSealed: SealedShown?
             get() {
                 val expected = details?.let(WordsKey::of) ?: return null
-                return sealed?.takeIf { it.key == expected }
+                return sealed?.takeIf {
+                    it.key == expected || (it.key.variantId == expected.variantId && it.key.words == expected.words)
+                }
             }
         val card get() = NoteMapping.card(job?.phase)
         val mode: NoteMode get() = details?.let { NoteMapping.mode(it, job, card) } ?: NoteMode.Loading

@@ -112,6 +112,7 @@ fun TurnParagraph(
     onMarkMoment: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     onActiveLine: ((top: Float) -> Unit)? = null,
+    onMatchLine: ((top: Float) -> Unit)? = null,
 ) {
     val probe = LocalTurnParagraphProbe.current
     if (probe != null) SideEffect { probe() }
@@ -130,10 +131,18 @@ fun TurnParagraph(
     val measurer = rememberTextMeasurer()
     val line by rememberUpdatedState(onActiveLine)
     val currentActive by rememberUpdatedState(active)
+    val currentMatch = matches.current?.let(matches.ranges::getOrNull)
+    val matchLine by rememberUpdatedState(onMatchLine)
+    val currentMatchRange by rememberUpdatedState(currentMatch)
     if (active != null && onActiveLine != null) {
         // A new active word does not lay out the text again, so this effect reports its line too.
         LaunchedEffect(active) {
             snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, active, line) }
+        }
+    }
+    if (currentMatch != null && onMatchLine != null) {
+        LaunchedEffect(currentMatch) {
+            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, currentMatch, matchLine) }
         }
     }
     // The same callback and tap modifier in each composition, so a new active word does not update the text node
@@ -144,6 +153,7 @@ fun TurnParagraph(
             highlights.glyphLayout = if (mode == TurnMode.Read) measurer.highlightLayout(result) else result
             highlights.chips = chipBackgrounds(words, starts, result, c)
             reportActiveLine(result, currentActive, line)
+            reportActiveLine(result, currentMatchRange, matchLine)
         }
     }
     val taps = remember(words, starts, mode, highlights) {

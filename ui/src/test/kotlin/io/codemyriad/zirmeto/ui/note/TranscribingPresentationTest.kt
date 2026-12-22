@@ -316,6 +316,40 @@ class TranscribingPresentationTest {
         rule.onNodeWithTag("transcript-turn-turn-18").assertIsDisplayed()
     }
 
+    @Test fun draftSearchScrollsWithinLongParagraphToRevealLateMatch() {
+        val body = buildString {
+            append("needle ")
+            repeat(180) { append("padding ") }
+            append("needle")
+        }
+        val longTurn = BoardFixtures.transcribing.turns.first().copy(
+            id = "long-0",
+            startMs = 0L,
+            suggestion = null,
+            words = TranscriptFixtures.words(body, 0L),
+        )
+        val firstStart = 0
+        val secondStart = body.lastIndexOf("needle")
+        val matches = persistentListOf(
+            TranscriptMatch("long-0", firstStart until firstStart + 6),
+            TranscriptMatch("long-0", secondStart until secondStart + 6),
+        )
+        state = state.copy(
+            turns = persistentListOf(longTurn),
+            search = TranscriptSearchUi("needle", matches, current = 0),
+        )
+        show()
+        rule.waitForIdle()
+        val before = rule.onNodeWithTag("transcribing-draft").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
+
+        rule.runOnIdle { state = state.copy(search = TranscriptSearchUi("needle", matches, current = 1)) }
+        rule.waitForIdle()
+        val after = rule.onNodeWithTag("transcribing-draft").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
+        assertTrue("advancing to a late match in a tall paragraph must scroll down ($before -> $after)", after > before)
+    }
+
     private fun timedTurn(index: Int, prefix: String = "turn") =
         BoardFixtures.transcribing.turns.first().copy(
             id = "$prefix-$index",

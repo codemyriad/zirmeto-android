@@ -20,18 +20,100 @@ import kotlinx.coroutines.isActive
 /** Where the user was reading in the draft before transcription finished. */
 internal data class DraftScrollAnchor(val turnId: String, val startMs: Long, val offset: Int)
 
-/** The latest timestamp (ms) covered by [turn]. */
-internal fun turnEndMs(turn: TurnUi): Long =
+/** The latest timestamp (ms) covered by [turn], using the precomputed [TurnUi.endMs] when available. */
+internal fun turnEndMs(turn: TurnUi): Long = if (turn.endMs > turn.startMs) {
+    turn.endMs
+} else {
     maxOf(turn.startMs, turn.words.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: turn.startMs)
+}
+
+/**
+ * Timestamp index over [TurnUi] rows ordered by [TurnUi.startMs], supporting O(log n) lookup for marked moments
+ * even when turns overlap or contain zero-duration words.
+ */
+internal class TurnTimeIndex private constructor(
+    private val starts: LongArray,
+    private val ends: LongArray,
+    private val prefixMaxEnds: LongArray,
+) {
+    /**
+     * The index of the first turn covering [atMs], or null when no turn covers [atMs] (before the first spoken turn,
+     * inside a silence gap between turns, or past the latest transcribed word).
+     */
+    fun coveredTurnIndex(atMs: Long): Int? {
+        if (starts.isEmpty()) return null
+        val hi = lastIndexAtOrBefore(atMs)
+        if (hi < 0 || prefixMaxEnds[hi] < atMs) return null
+        val lo = firstIndexWithMaxEndAtLeast(atMs, hi)
+        var result: Int? = null
+        var i = lo
+        while (i <= hi && result == null) {
+            val start = starts[i]
+            val end = ends[i]
+            if (atMs in start..end && (end > atMs || start == atMs)) result = i
+            i++
+        }
+        return result
+    }
+
+    private fun lastIndexAtOrBefore(atMs: Long): Int {
+        var lo = 0
+        var hi = starts.lastIndex
+        var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (starts[mid] <= atMs) {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans
+    }
+
+    private fun firstIndexWithMaxEndAtLeast(atMs: Long, maxHi: Int): Int {
+        var lo = 0
+        var hi = maxHi
+        var ans = maxHi
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (prefixMaxEnds[mid] >= atMs) {
+                ans = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        return ans
+    }
+
+    companion object {
+        fun build(turns: List<TurnUi>): TurnTimeIndex {
+            val n = turns.size
+            val starts = LongArray(n)
+            val ends = LongArray(n)
+            val prefixMaxEnds = LongArray(n)
+            var runningMax = Long.MIN_VALUE
+            for (i in 0 until n) {
+                val turn = turns[i]
+                val end = turnEndMs(turn)
+                starts[i] = turn.startMs
+                ends[i] = end
+                if (end > runningMax) runningMax = end
+                prefixMaxEnds[i] = runningMax
+            }
+            return TurnTimeIndex(starts, ends, prefixMaxEnds)
+        }
+    }
+}
 
 /**
  * The index of the turn in [turns] covering [atMs], or null when no turn covers [atMs] (before the first spoken turn,
  * inside a silence gap between turns, or past the latest transcribed word).
  */
-internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? = turns.indexOfFirst { turn ->
-    val end = turnEndMs(turn)
-    atMs in turn.startMs..end && (end > atMs || turn.startMs == atMs)
-}.takeIf { it >= 0 }
+internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? =
+    TurnTimeIndex.build(turns).coveredTurnIndex(atMs)
 
 /**
  * The sealed turn index matching [anchor], or null while the sealed transcript is still empty or only on its first
