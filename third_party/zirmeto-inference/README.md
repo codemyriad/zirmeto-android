@@ -12,6 +12,11 @@ x86-64 and Arm64. For Mac and iOS, this repository exports patches to
 transcribe.cpp for the CPU decoder, Arm kernels and Metal shader loading.
 The [Intel Mac build](#intel-macs) adds a CPU path for AVX2-capable Macs.
 
+[Compare device speeds](BENCHMARKS.md) for CPU, GPU and TPU inference and
+for Android meetings with speaker labels. Experimental options include
+[Linux GPU backends](#experimental-linux-gpu-backends), [Android Vulkan](tools/android-vulkan/)
+and the [Pixel 10 Pro TPU](tools/tensor/).
+
 The apps handle recording, model downloads and verification, speech
 detection and transcript display. This library takes audio samples and
 a local model. Parakeet runs separately through sherpa-onnx.
@@ -176,8 +181,8 @@ the staged bundle and checks the symbols, ABI sizes and initialization.
 
 Linux x86-64 source builds can add ggml modules alongside the CPU variants.
 Use the patched source above, CMake 3.19 or later, Vulkan development
-headers and loader, glslc and SPIRV-Headers. See the [RTX 5060 results and
-paired commands](BENCHMARKS.md#experimental-linux-vulkan-on-a-physical-rtx-5060).
+headers and loader, glslc and SPIRV-Headers. See the [GPU results](BENCHMARKS.md#gpu-and-tpu-performance)
+and [paired commands](docs/linux-vulkan.md).
 
 ```sh
 cmake -S . -B build/vk -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -255,7 +260,9 @@ cmake --build build/linux --target zi-benchmark
 build/linux/zi-benchmark 4 6 clean weights.gguf short.f32 long.f32 > clean.jsonl
 ```
 
-The Android target links statically. Run it in an isolated test directory
+The CPU-only Android benchmark links statically. The [Android Vulkan
+build](tools/android-vulkan/) uses the device loader and a Pixel 10 Pro
+profile for accurate results on PowerVR. Run it in an isolated test directory
 on the phone with the same arguments. Choose `clean` or `verbatim` and 1 to
 1,000 passes. Standard output contains one JSON record for opening the model,
 then one per clip and pass. Pass 0 is the warm-up for that clip. Later passes

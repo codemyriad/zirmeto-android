@@ -1,4 +1,4 @@
-# Pixel 10 Pro word timing
+# Pixel 10 series word timing
 
 The standalone CLI and opt-in Android development builds can use Tensor G5
 with Nano Q4_K_M. Normal builds use the CPU. The model pack is separate
@@ -13,8 +13,8 @@ from both the GGUF and the application.
 
 The compact timing graph consumes the original mel buffer and block 18
 directly on the TPU. Scaling before variance reduction limits half-precision
-overflow. The short and meeting graphs return 4 and 24 KiB of boundary
-scores respectively. Block 8 supplies 192 KiB or 1,152 KiB of states
+overflow. The 64, 192 and 384-frame graphs return 4, 12 and 24 KiB of boundary
+scores respectively. Block 8 supplies 192, 576 and 1,152 KiB of states
 for CTC. Selecting rows after decoding works
 because every admissible alignment visits every frame once. The softmax
 normalization changes by the same amount for every path. The path can
@@ -22,15 +22,21 @@ still differ at floating-point ties, and compact scores cannot be used as
 full-vocabulary confidence estimates.
 
 The encoder uses valid-frame masks at each convolution stride, attention
-and depthwise convolution. The selected graphs accept up to 512 or 3,072
+and depthwise convolution. The selected graphs accept up to 512, 1,536 or 3,072
 mel frames. Longer inputs, internal long-form mode and tensor dumps use CPU. Do not concatenate independent windows to
 simulate full-context inference. The test requires full TPU delegation.
 A failed compilation or nonfinite output fails the run.
 
-### Continuous 30-second excerpts
+### Meeting windows
 
-The 384-frame encoder fuses the decoder projection into its last block.
-Every attention layer sees the whole input. The boundary graph splits
+Android hands the recognizer up to 15.008 seconds of speech at a time.
+A 192-frame encoder covers this with 1,536 mel frames. It halves the padded
+sequence length relative to the 30-second benchmark, keeping the complete
+speech window and its timing context. The boundary graph fits in one piece.
+Both meeting encoders fuse the decoder projection into the last block.
+
+For continuous 30-second excerpts, use the 384-frame graph.
+Every attention layer sees the whole input. Its boundary graph splits
 the temporal axis into two equal parts to keep intermediate tensors small.
 It computes a shared mean and variance across both halves, masks padding
 and adds two dilation lengths of context at each convolution seam.
@@ -69,14 +75,13 @@ mode order for the second pass. Timings sum mel, encode and decode
 (including alignment) after one warm-up per mode. Initial graph compilation
 can take tens of seconds. The performance figures exclude diarization.
 
-
-Set `LONG_MEETINGS` to a directory with `EN2001a.pcm` and `ES2002a.pcm`
-for the 30-second test. Each file should start at minute 3 of the AMI
-meeting and contain at least one minute of 16 kHz mono signed little-endian
-PCM16. This mode takes two 30-second clips per meeting and selects Clean
-style. It takes precedence over MEETINGS. Use a separate working directory
-for each graph size. A 384-frame graph also runs shorter clips but pays
-for the whole window.
+Set `MEETING_WINDOWS` to a directory containing `EN2001a.pcm` and `ES2002a.pcm`
+for the 192-frame test. Each file should start at minute 3 of the AMI meeting
+and contain at least one minute of 16 kHz mono signed little-endian PCM16.
+This mode takes four 15-second clips per meeting in Clean style. To test
+two 30-second clips per meeting instead, set `LONG_MEETINGS` to the same
+directory and leave `MEETING_WINDOWS` unset. Both take precedence over
+`MEETINGS`. Use a separate working directory for each graph size.
 
 ## Startup and compiled graphs
 
@@ -102,8 +107,7 @@ on this phone. The original GGUF is still needed for CPU decoding.
 
 Each intermediate activation goes directly into the next stage's input
 buffer. Checking its shape without allocating a second output removes
-24 redundant buffer requests of 384 × 768 float32 values each in meeting
-mode (27 MiB of requested storage). Actual resident memory depends on
+24 redundant buffer requests (13.5 MiB at 192 frames, 27 MiB at 384). Actual resident memory depends on
 the driver.
 
 ## Android application builds
@@ -114,10 +118,13 @@ Link the latter with LiteRT and Android log as `libzirmeto_pixel.so`.
 Set `ZIRMETO_PIXEL_DISPATCH` to the APK's extracted native library directory
 and `ZIRMETO_PIXEL_ENCODER` to the private precompiled graph directory before
 starting inference. Leave the encoder variable unset for CPU. The plugin
-accepts only the 384-frame compact pack, with no runtime compilation.
+accepts only a 192-frame compact pack, with no runtime compilation. Build both
+libraries together and use a separate graph directory for this shape. The
+plugin checks the host's window and timing layout before writing results.
+LiteRT tensor dimensions and sizes are checked when the pack loads.
 
-The normal C session and JNI entry points are unchanged. Windows of at least nine seconds that fit the graph
-use the TPU encoder and boundary graph. The decoder and compact word
+The normal C session and JNI entry points are unchanged. Windows of at
+least three seconds that fit the graph use the TPU encoder and boundary graph. The decoder and compact word
 alignment run on CPU. Other windows use the regular CPU encoder. If the
 plugin cannot load or reports failure, the app discards its output and
 uses the original mel features on CPU for this window and the remaining
@@ -125,3 +132,16 @@ process. A truncated compact transcript is decoded again on CPU before
 publication. Cancellation is checked either side of TPU execution.
 The CLI still fails on a requested TPU error so fallback cannot count as
 a successful benchmark.
+
+### Check host and plugin compatibility on Linux
+
+In a scratch directory with the LiteRT SDK, its `linux_x86_64` libraries and
+the generated headers from `benchmark.sh`, run the layout checks without a
+phone. Each process loads the actual plugin and tries every incompatible
+combination of window size and timing layout.
+
+```sh
+g++ -std=c++17 -O2 -shared -fPIC -Iheaders -Ilitert_cc_sdk \
+    "$TOOLS/pixel_encoder.cpp" -Llinux_x86_64 -lLiteRt -o libpixel.so
+LD_LIBRARY_PATH="$PWD/linux_x86_64" python3 "$TOOLS/test_layout.py" libpixel.so
+```

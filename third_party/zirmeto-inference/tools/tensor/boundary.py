@@ -106,7 +106,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--frames", type=int, default=64, choices=[64, 384])
+    parser.add_argument("--frames", type=int, default=64, choices=[64, 192, 384])
     args = parser.parse_args()
     path = args.model
     with path.open("rb") as f:

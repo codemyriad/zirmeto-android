@@ -1,53 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="355" viewBox="0 0 920 355" role="img" aria-labelledby="title desc">
-  <title id="title">GPU and TPU speed relative to CPU</title>
-  <desc id="desc">The dashed line is each device's own CPU throughput. Higher is faster. Adreno 732 was slower than CPU.</desc>
-  <rect width="920" height="355" rx="14" fill="#f6f8fb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="574" viewBox="0 0 960 574" role="img" aria-labelledby="title desc">
+  <title id="title">Warm transcription speed in multiples of real time</title>
+  <desc id="desc">The top bar in each pair is GPU or TPU speed and the lower bar is CPU speed. All bars use one linear scale. At 10× a minute of audio takes six seconds. Values are in the table below.</desc>
+  <rect width="960" height="574" rx="14" fill="#f6f8fb"/>
   <g font-family="DejaVu Sans, sans-serif" fill="#17283c">
-    <text x="24" y="37" font-size="24" font-weight="700">GPU and TPU speed vs. CPU</text>
-    <text x="24" y="65" font-size="16" fill="#475b70">Warm transcription with word timestamps  ·  1× is the CPU on the same device</text>
-    <g stroke="#d8e1eb" stroke-width="1">
-      <path d="M322 105v228 M498 105v228 M586 105v228 M674 105v228 M762 105v228 M850 105v228"/>
+    <text x="24" y="39" font-size="25" font-weight="700">Transcription speed</text>
+    <text x="24" y="68" font-size="17" fill="#475b70">10× real time means one minute of audio in six seconds</text>
+    <rect x="661" y="28" width="22" height="14" rx="3" fill="#245cc1"/>
+    <text x="692" y="41" font-size="16" font-weight="700">GPU or TPU</text>
+    <rect x="836" y="28" width="22" height="14" rx="3" fill="#63778e"/>
+    <text x="867" y="41" font-size="16" font-weight="700">CPU</text>
+    <path d="M231 110V555" stroke="#d7e0ea"/><text x="231" y="98" font-size="15" text-anchor="middle" fill="#475b70">0×</text>
+    <path d="M343.5 110V555" stroke="#d7e0ea"/><text x="343.5" y="98" font-size="15" text-anchor="middle" fill="#475b70">50×</text>
+    <path d="M456 110V555" stroke="#d7e0ea"/><text x="456" y="98" font-size="15" text-anchor="middle" fill="#475b70">100×</text>
+    <path d="M568.5 110V555" stroke="#d7e0ea"/><text x="568.5" y="98" font-size="15" text-anchor="middle" fill="#475b70">150×</text>
+    <path d="M681 110V555" stroke="#d7e0ea"/><text x="681" y="98" font-size="15" text-anchor="middle" fill="#475b70">200×</text>
+    <path d="M793.5 110V555" stroke="#d7e0ea"/><text x="793.5" y="98" font-size="15" text-anchor="middle" fill="#475b70">250×</text>
+    <path d="M906 110V555" stroke="#d7e0ea"/><text x="906" y="98" font-size="15" text-anchor="middle" fill="#475b70">300×</text>
+    <g transform="translate(0 141)">
+      <text x="24" y="-3" font-size="17" font-weight="700">GeForce RTX 5060</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Vulkan GPU</text>
+      <rect x="231" y="-21" width="625.275" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="868.275" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">277.9×</text>
+      <rect x="231" y="4" width="109.8" height="17" rx="2.5" fill="#63778e"/>
+      <text x="352.8" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">48.8×</text>
     </g>
-    <g font-size="14" text-anchor="middle" fill="#475b70">
-      <text x="322" y="96">0</text>
-      <text x="410" y="96" font-weight="bold" fill="#25394e">1× CPU</text>
-      <text x="498" y="96">2×</text>
-      <text x="586" y="96">3×</text>
-      <text x="674" y="96">4×</text>
-      <text x="762" y="96">5×</text>
-      <text x="850" y="96">6×</text>
+    <g transform="translate(0 205)">
+      <text x="24" y="-3" font-size="17" font-weight="700">Apple M4</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Metal GPU</text>
+      <rect x="231" y="-21" width="203.85" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="446.85" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">90.6×</text>
+      <rect x="231" y="4" width="96.75" height="17" rx="2.5" fill="#63778e"/>
+      <text x="339.75" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">43.0×</text>
     </g>
-    <g transform="translate(0 127)">
-      <text x="24" y="6" font-size="17" font-weight="bold">RTX 5060</text>
-      <text x="182" y="6" font-size="16" fill="#475b70">Vulkan GPU</text>
-      <rect x="322" y="-11" width="501.13" height="22" rx="4" fill="#245cc1"/>
-      <text x="833.13" y="6" font-size="17" font-weight="bold" fill="#245cc1">5.7×</text>
+    <g transform="translate(0 269)">
+      <text x="24" y="-3" font-size="17" font-weight="700">Radeon 890M</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Vulkan GPU</text>
+      <rect x="231" y="-21" width="203.4" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="446.4" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">90.4×</text>
+      <rect x="231" y="4" width="107.55" height="17" rx="2.5" fill="#63778e"/>
+      <text x="350.55" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">47.8×</text>
     </g>
-    <g transform="translate(0 173)">
-      <text x="24" y="6" font-size="17" font-weight="bold">Pixel 10 Pro</text>
-      <text x="182" y="6" font-size="16" fill="#475b70">Tensor TPU</text>
-      <rect x="322" y="-11" width="325.69" height="22" rx="4" fill="#007c69"/>
-      <text x="657.69" y="6" font-size="17" font-weight="bold" fill="#007c69">3.7×</text>
+    <g transform="translate(0 333)">
+      <text x="24" y="-3" font-size="17" font-weight="700">Pixel 10 Pro</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Tensor G5 TPU + CPU</text>
+      <rect x="231" y="-21" width="78.75" height="17" rx="2.5" fill="#245cc1"/>
+      <rect x="309.75" y="-21" width="2.25" height="17" fill="#8db1ed"/>
+      <text x="321.75" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">35–36×</text>
+      <rect x="231" y="4" width="21.6" height="17" rx="2.5" fill="#63778e"/>
+      <text x="264.6" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">9.6×</text>
     </g>
-    <g transform="translate(0 219)">
-      <text x="24" y="6" font-size="17" font-weight="bold">Apple M4</text>
-      <text x="182" y="6" font-size="16" fill="#475b70">Metal GPU</text>
-      <rect x="322" y="-11" width="185.41" height="22" rx="4" fill="#245cc1"/>
-      <text x="517.41" y="6" font-size="17" font-weight="bold" fill="#245cc1">2.1×</text>
+    <g transform="translate(0 397)">
+      <text x="24" y="-3" font-size="17" font-weight="700">iPhone 16</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Metal GPU</text>
+      <rect x="231" y="-21" width="63.675" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="306.675" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">28.3×</text>
+      <rect x="231" y="4" width="35.775" height="17" rx="2.5" fill="#63778e"/>
+      <text x="278.775" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">15.9×</text>
     </g>
-    <g transform="translate(0 265)">
-      <text x="24" y="6" font-size="17" font-weight="bold">iPhone 16</text>
-      <text x="182" y="6" font-size="16" fill="#475b70">Metal GPU</text>
-      <rect x="322" y="-11" width="156.63" height="22" rx="4" fill="#245cc1"/>
-      <text x="488.63" y="6" font-size="17" font-weight="bold" fill="#245cc1">1.8×</text>
+    <g transform="translate(0 461)">
+      <text x="24" y="-3" font-size="17" font-weight="700">iPlay 70 mini Ultra</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">Adreno 732 GPU</text>
+      <rect x="231" y="-21" width="9.675" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="252.675" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">4.3×</text>
+      <rect x="231" y="4" width="36.675" height="17" rx="2.5" fill="#63778e"/>
+      <text x="279.675" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">16.3×</text>
     </g>
-    <g transform="translate(0 311)">
-      <text x="24" y="6" font-size="17" font-weight="bold">Adreno 732</text>
-      <text x="182" y="6" font-size="16" fill="#475b70">Vulkan GPU</text>
-      <rect x="322" y="-11" width="23.03" height="22" rx="4" fill="#ac520d"/>
-      <text x="421" y="6" font-size="17" font-weight="bold" fill="#ac520d">0.26×</text>
+    <g transform="translate(0 525)">
+      <text x="24" y="-3" font-size="17" font-weight="700">Pixel 10 Pro</text>
+      <text x="24" y="18" font-size="15" fill="#475b70">PowerVR DXT GPU</text>
+      <rect x="231" y="-21" width="6.3" height="17" rx="2.5" fill="#245cc1"/>
+      <text x="249.3" y="-7" font-size="16" font-weight="700" fill="#245cc1" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">2.8×</text>
+      <rect x="231" y="4" width="33.975" height="17" rx="2.5" fill="#63778e"/>
+      <text x="276.975" y="18" font-size="16" font-weight="700" fill="#425569" stroke="#f6f8fb" stroke-width="4" paint-order="stroke">15.1×</text>
     </g>
-    <path d="M410 105v228" stroke="#f6f8fb" stroke-width="4" stroke-dasharray="5 4"/>
-    <path d="M410 105v228" stroke="#25394e" stroke-width="1.5" stroke-dasharray="5 4"/>
   </g>
 </svg>
