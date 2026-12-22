@@ -182,6 +182,7 @@ class NoteViewModel(
     /** What Undo on the speakers' snackbar puts back (D112 / L-86); null once that snackbar is gone. */
     private var pendingUndo: SpeakerUndo? = null
     private var closing = false
+
     @Volatile private var lastLoadedWords: LoadedWords? = null
 
     // Sources. -------------------------------------------------------------------------------------------------------
