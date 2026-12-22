@@ -2460,9 +2460,8 @@ class NoteViewModelTest {
         val v2PrintsGate = CompletableDeferred<Map<String, SpeakerPrint>>()
         val alice = voice("voice-alice", "Alice")
         val v1Print = SpeakerPrint(
-            speakerId = "a",
-            vector = FloatArray(4) { 1f },
-            speakingMs = 5_000L,
+            embedding = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[0] = 1f },
+            seconds = 5.0,
             match = Match(alice.id, 0.9f, Match.State.SUGGESTED),
         )
         val v2Speaker = SpeakerEntity(NOTE, "v2", "a", 0, "Speaker 1", isPlaceholder = true, placeholderNumber = 1)
@@ -2474,7 +2473,7 @@ class NoteViewModelTest {
             override suspend fun prints(id: String, variantId: String): Map<String, SpeakerPrint> =
                 if (variantId == "v1") mapOf("a" to v1Print) else v2PrintsGate.await()
         }
-        gatedPorts.saved.value = SavedVoices(listOf(SavedVoice(alice, 1)), null)
+        gatedPorts.saved.value = SavedVoices(listOf(SavedVoice(alice, 1, false)), null)
         gatedPorts.details.value = documentNote(variants = 1).let { d ->
             d.copy(
                 speakers = d.speakers.map { s ->
