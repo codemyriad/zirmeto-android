@@ -55,6 +55,8 @@ fun voice(id: String, name: String, mean: FloatArray) =
 
 /** Hooks and records shared by the fake seams of one harness. */
 class Script {
+    var speakerThreads = 2
+
     /** Window starts on the recording clock, in decode order. */
     val windows = CopyOnWriteArrayList<Long>()
 
@@ -131,6 +133,7 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
     val overlaps = mutableListOf<Boolean>()
     private val found = restored?.turns.orEmpty().toMutableList()
     override val turns: List<SpeakerTurn> get() = found.toList()
+    override val reportedThreads = DiarizerState.consistentThreads(restored, script.speakerThreads)
     override var elapsedMs = restored?.elapsedMs ?: 0L
         private set
 
@@ -150,7 +153,7 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
         }
     }
 
-    override fun checkpoint() = DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns)
+    override fun checkpoint() = DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads)
 
     override fun close() {
         closed = true

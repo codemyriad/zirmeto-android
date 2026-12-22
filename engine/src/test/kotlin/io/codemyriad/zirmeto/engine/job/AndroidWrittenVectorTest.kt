@@ -1,6 +1,7 @@
 package io.codemyriad.zirmeto.engine.job
 
 import io.codemyriad.zirmeto.core.format.OggOpus
+import io.codemyriad.zirmeto.core.format.SpeakerAttribution
 import io.codemyriad.zirmeto.core.format.SpeakerMerges
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
@@ -62,7 +63,8 @@ class AndroidWrittenVectorTest {
             segmentation = Parakeet.incrementalProvenance("silero_vad.onnx"),
             resumedFromMs = 0,
         )
-        val first = JobProvenance.diarization(words, turns, recognition, diarizationMs = 321)
+        val analysis = SpeakerAttribution.Analysis(turns, elapsedMs = 321, threads = 2)
+        val first = JobProvenance.diarization(words, analysis, recognition)
         val labels = mapOf(one to "Voce 1", two to "Voce 2")
         val sealed = ZirmetoDocument.create(audio, transcript, "Test meeting", first, null, labels)
 

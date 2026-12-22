@@ -14,6 +14,7 @@ import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.QuotePairing
+import io.codemyriad.zirmeto.core.format.SpeakerAttribution
 import io.codemyriad.zirmeto.core.format.SpeakerMerges
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
@@ -33,7 +34,6 @@ import io.codemyriad.zirmeto.core.speakers.Diarization
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.PrintWindow
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
-import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
 import io.codemyriad.zirmeto.core.speakers.VoiceMatcher
@@ -630,9 +630,8 @@ class TranscriptionJob(
             writing { it.finish() }
             it.close()
         }
-        val diarizer = run.diarizer
-        val diarizationMs = diarizer?.elapsedMs ?: 0L
-        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, diarizer?.turns, diarizationMs)
+        val analysis = run.diarizer?.let { SpeakerAttribution.Analysis(it.turns, it.elapsedMs, it.reportedThreads) }
+        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis)
     }
 
     private fun release(run: Run, keepClips: Boolean) {
@@ -659,7 +658,7 @@ class TranscriptionJob(
         // D47 quote pairing runs at write time on the final speaker runs, after the recognizer's language label
         // (zirmeto-ux TRANSCRIPTION-PARITY.md section 4.3, Stage 6).
         val transcript = QuotePairing.apply(SpeakerMerges.apply(decoded.transcript, names.merges))
-        val turns = decoded.turns
+        val analysis = decoded.analysis
         checkActive()
         val recognitionProfile = CohereFinalProfile.VAD_FINAL.takeIf { speechModel == SpeechModel.COHERE_NANO }
         val recognition = JobProvenance.recognition(
@@ -670,13 +669,13 @@ class TranscriptionJob(
             speechModel,
             recognitionProfile,
         )
-        val diarization = if (turns.isNullOrEmpty() || transcript.words.isEmpty()) {
+        val diarization = if (analysis == null || analysis.turns.isEmpty() || transcript.words.isEmpty()) {
             null
         } else {
-            JobProvenance.diarization(transcript.words, turns, recognition, decoded.diarizationMs, speechModel)
+            JobProvenance.diarization(transcript.words, analysis, recognition, speechModel)
         }
         checkActive()
-        val matching = turns != null && diarization != null && decoded.run.printsReady
+        val matching = diarization != null && decoded.run.printsReady
         emit(JobEvent.NamingClosed(matching))
         return Draft(names, transcript, recognition, diarization, matching)
     }
@@ -732,7 +731,7 @@ class TranscriptionJob(
     /** The record sealed into the document, with `x-speakerIdentification` when prints could run. */
     private fun provenance(decoded: Decoded, draft: Draft, matched: Matched, names: Map<String, String>): JSONObject {
         val diarization = draft.diarization
-        if (diarization != null && decoded.turns != null && decoded.run.printsReady) {
+        if (diarization != null && decoded.run.printsReady) {
             val prints = matched.prints.mapValues { it.value.first.size }
             val identification = JobProvenance.identification(prints, matched.matches, names)
             diarization.put("x-speakerIdentification", identification)
@@ -1036,14 +1035,13 @@ class TranscriptionJob(
         val liveAttempts = HashMap<String, Double>()
     }
 
-    /** What steps 3 to 5 produced. [turns] is null without a diarizer. */
+    /** What steps 3 to 5 produced. [analysis] is null without a diarizer. */
     private class Decoded(
         val run: Run,
         val transcript: Transcript,
         val inferenceMs: Long,
         val segmentation: String,
-        val turns: List<SpeakerTurn>?,
-        val diarizationMs: Long,
+        val analysis: SpeakerAttribution.Analysis?,
     )
 
     /** Step 6: the closed names, the merged transcript and its provenance records. */
