@@ -183,7 +183,7 @@ data class TurnUi(
     val name: SpeakerNameUi,
     val tone: SpeakerTone,
     val startMs: Long,
-    val endMs: Long = startMs,
+    val endMs: Long? = null,
     val auto: Boolean = false,
     val renamable: Boolean = true,
     val words: ImmutableList<WordUi>,

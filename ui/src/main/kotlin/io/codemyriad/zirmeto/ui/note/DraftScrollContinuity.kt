@@ -21,11 +21,8 @@ import kotlinx.coroutines.isActive
 internal data class DraftScrollAnchor(val turnId: String, val startMs: Long, val offset: Int)
 
 /** The latest timestamp (ms) covered by [turn], using the precomputed [TurnUi.endMs] when available. */
-internal fun turnEndMs(turn: TurnUi): Long = if (turn.endMs > turn.startMs) {
-    turn.endMs
-} else {
-    maxOf(turn.startMs, turn.words.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: turn.startMs)
-}
+internal fun turnEndMs(turn: TurnUi): Long = turn.endMs
+    ?: maxOf(turn.startMs, turn.words.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: turn.startMs)
 
 /**
  * Timestamp index over [TurnUi] rows ordered by [TurnUi.startMs], supporting O(log n) lookup for marked moments

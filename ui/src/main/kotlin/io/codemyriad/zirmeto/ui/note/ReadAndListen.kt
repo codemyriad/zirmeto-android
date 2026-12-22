@@ -392,7 +392,10 @@ internal fun SearchScroll(
         val turnIndex = turns.indexOfFirst { it.id == current.turnId }
         if (turnIndex < 0) return@LaunchedEffect
         val index = turnIndex + headerItems
-        if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        val headerVisible = listState.firstVisibleItemIndex < headerItems
+        val targetVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == index }
+        val targetClipped = listState.firstVisibleItemIndex == index && listState.firstVisibleItemScrollOffset > 0
+        if (headerVisible || !targetVisible || targetClipped) {
             listState.scrollToItem(index)
         }
         withFrameNanos {}
