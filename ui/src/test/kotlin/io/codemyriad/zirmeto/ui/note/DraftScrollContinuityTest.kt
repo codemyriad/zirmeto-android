@@ -29,7 +29,8 @@ class DraftScrollContinuityTest {
     private fun turn(id: String, startMs: Long, endMs: Long) = TurnUi(
         id = id,
         speakerId = "s0",
-        speaker = SpeakerNameUi.Assigned("Ada", SpeakerTone.S1),
+        name = SpeakerNameUi.Named("Ada"),
+        tone = SpeakerTone.One,
         startMs = startMs,
         words = persistentListOf(WordUi("Hello", startMs = startMs, endMs = endMs, canonicalIndex = 0)),
     )
