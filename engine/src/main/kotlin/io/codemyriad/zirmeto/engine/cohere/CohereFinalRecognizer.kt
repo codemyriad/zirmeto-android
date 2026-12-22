@@ -296,8 +296,7 @@ class CohereFinalRecognizer(
         var offset = 0
         while (offset < total) {
             val chunk = minOf(READ_CHUNK_SAMPLES, total - offset)
-            val part = source.read((start + offset).toInt(), chunk)
-            part.copyInto(out, offset)
+            source.readInto((start + offset).toInt(), chunk, out, offset)
             offset += chunk
         }
         return out

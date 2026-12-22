@@ -31,7 +31,7 @@ class PcmFile(private val file: File, private val deleteOnClose: Boolean = true)
         if (it.length() % 4 != 0L || it.length() / 4 > Limits.MAX_SAMPLES) { it.close(); throw IllegalArgumentException("Invalid PCM cache length") }
     }
     private val bytes = ByteArray(64 * 1024)
-    private val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    private val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
     override val sampleRate = Limits.ASR_RATE
     override var sampleCount = (file.length() / 4).toInt()
         private set
@@ -46,7 +46,7 @@ class PcmFile(private val file: File, private val deleteOnClose: Boolean = true)
         while (at < count) {
             val n = minOf(bytes.size / 4, count - at)
             buffer.clear()
-            repeat(n) { buffer.putFloat(samples[at + it]) }
+            buffer.put(samples, at, n)
             data.write(bytes, 0, n * 4)
             at += n
         }
@@ -54,20 +54,31 @@ class PcmFile(private val file: File, private val deleteOnClose: Boolean = true)
     }
 
     override fun read(start: Int, count: Int): FloatArray {
-        require(start >= 0 && count >= 0 && start.toLong() + count <= sampleCount)
-        // Every consumer is bounded to a voiceprint window or a codec buffer.
-        require(count <= 10 * sampleRate)
-        val result = FloatArray(count)
+        checkWindow(start, count)
+        return FloatArray(count).also { readWindow(start, count, it, 0) }
+    }
+
+    /** Fill a bounded slice of an existing recognition window without a second PCM allocation. */
+    fun readInto(start: Int, count: Int, destination: FloatArray, offset: Int) {
+        checkWindow(start, count)
+        require(offset >= 0 && offset <= destination.size - count)
+        readWindow(start, count, destination, offset)
+    }
+
+    private fun checkWindow(start: Int, count: Int) {
+        require(start >= 0 && count in 0..10 * sampleRate && start.toLong() + count <= sampleCount)
+    }
+
+    private fun readWindow(start: Int, count: Int, destination: FloatArray, offset: Int) {
         data.seek(start * 4L)
         var at = 0
         while (at < count) {
             val n = minOf(bytes.size / 4, count - at)
             data.readFully(bytes, 0, n * 4)
             buffer.clear()
-            repeat(n) { result[at + it] = buffer.float }
+            buffer.get(destination, offset + at, n)
             at += n
         }
-        return result
     }
 
     fun truncate(samples: Int) { require(samples >= 0 && samples <= sampleCount); data.setLength(samples * 4L); sampleCount = samples }
