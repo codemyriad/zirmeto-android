@@ -114,7 +114,8 @@ class Phase1MeetingTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val bounds = title.getBoundsInRoot()
-        assertTrue("Title touch target height ${bounds.bottom - bounds.top} < 48 dp", bounds.bottom - bounds.top >= 48.dp)
+        val height = bounds.bottom - bounds.top
+        assertTrue("Title touch target height $height < 48 dp", height >= 48.dp)
         title.performClick()
         rule.runOnIdle { state = BoardFixtures.transcribing }
         rule.onNodeWithTag("meeting-title").assertIsDisplayed().performClick()

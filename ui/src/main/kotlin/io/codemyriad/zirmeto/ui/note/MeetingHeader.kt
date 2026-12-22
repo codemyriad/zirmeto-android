@@ -85,7 +85,9 @@ internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(SpeakerLineGap),
                     ) {
-                        speakers.forEach { speaker -> InlineSpeaker(speaker) { onEvent(NoteEvent.SpeakerTap(speaker.id)) } }
+                        speakers.forEach { speaker ->
+                            InlineSpeaker(speaker) { onEvent(NoteEvent.SpeakerTap(speaker.id)) }
+                        }
                     }
                 }
             }
