@@ -41,7 +41,6 @@ internal class TurnTimeIndex private constructor(
      * inside a silence gap between turns, or past the latest transcribed word).
      */
     fun coveredTurnIndex(atMs: Long): Int? {
-        if (starts.isEmpty()) return null
         val hi = lastIndexAtOrBefore(atMs)
         if (hi < 0 || prefixMaxEnds[hi] < atMs) return null
         val lo = firstIndexWithMaxEndAtLeast(atMs, hi)

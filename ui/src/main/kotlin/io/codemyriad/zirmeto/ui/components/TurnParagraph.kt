@@ -134,17 +134,8 @@ fun TurnParagraph(
     val currentMatch = matches.current?.let(matches.ranges::getOrNull)
     val matchLine by rememberUpdatedState(onMatchLine)
     val currentMatchRange by rememberUpdatedState(currentMatch)
-    if (active != null && onActiveLine != null) {
-        // A new active word does not lay out the text again, so this effect reports its line too.
-        LaunchedEffect(active) {
-            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, active, line) }
-        }
-    }
-    if (currentMatch != null && onMatchLine != null) {
-        LaunchedEffect(currentMatch) {
-            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, currentMatch, matchLine) }
-        }
-    }
+    ReportLineOnLayout(active, highlights, onActiveLine)
+    ReportLineOnLayout(currentMatch, highlights, onMatchLine)
     // The same callback and tap modifier in each composition, so a new active word does not update the text node
     // or the tap detection.
     val onLayout = remember(highlights, measurer, words, starts, c, mode) {
@@ -188,6 +179,16 @@ fun TurnParagraph(
         color = color,
         onTextLayout = onLayout,
     )
+}
+
+@Composable
+private fun ReportLineOnLayout(range: IntRange?, highlights: Highlights, onLine: ((Float) -> Unit)?) {
+    val latest by rememberUpdatedState(onLine)
+    if (range != null && onLine != null) {
+        LaunchedEffect(range) {
+            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, range, latest) }
+        }
+    }
 }
 
 /**

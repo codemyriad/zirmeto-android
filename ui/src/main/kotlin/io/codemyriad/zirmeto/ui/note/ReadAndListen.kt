@@ -262,18 +262,25 @@ internal fun TranscriptPane(
                 onEvent = onEvent,
                 onActiveLine = if (activeIndex != null) onLine else null,
                 onMatchLine = if (hasCurrentMatch) onMatchLine else null,
-                onParagraphPlaced = when {
-                    activeIndex != null && hasCurrentMatch -> { coords ->
-                        onPlaced(coords)
-                        onMatchPlaced(coords)
-                    }
-                    activeIndex != null -> onPlaced
-                    hasCurrentMatch -> onMatchPlaced
-                    else -> null
-                },
+                onParagraphPlaced = paragraphPlacement(activeIndex != null, hasCurrentMatch, onPlaced, onMatchPlaced),
             )
         }
     }
+}
+
+private fun paragraphPlacement(
+    trackActive: Boolean,
+    trackMatch: Boolean,
+    onPlaced: (LayoutCoordinates) -> Unit,
+    onMatchPlaced: (LayoutCoordinates) -> Unit,
+): ((LayoutCoordinates) -> Unit)? = when {
+    trackActive && trackMatch -> { coords ->
+        onPlaced(coords)
+        onMatchPlaced(coords)
+    }
+    trackActive -> onPlaced
+    trackMatch -> onMatchPlaced
+    else -> null
 }
 
 /**
