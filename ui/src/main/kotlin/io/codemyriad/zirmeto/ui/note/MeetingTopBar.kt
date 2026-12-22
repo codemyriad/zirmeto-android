@@ -2,8 +2,11 @@
 
 package io.codemyriad.zirmeto.ui.note
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -12,10 +15,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +31,7 @@ import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.components.DISABLED_ALPHA
 import io.codemyriad.zirmeto.ui.theme.Glyph
 import io.codemyriad.zirmeto.ui.theme.ZirmetoIcon
+import io.codemyriad.zirmeto.ui.theme.ZirmetoSpacing
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 
 /**
@@ -42,18 +48,45 @@ internal fun MeetingTopBar(
 ) {
     val c = ZirmetoTheme.colors
     val canSearch = state.turns.isNotEmpty() || state.mode == NoteMode.Reading
+    val shareLabelRes = when (val kind = state.documentKind) {
+        DocumentKindUi.Document -> R.string.ui_export_zirmeto_file
+        is DocumentKindUi.Plain -> if (kind.imported) {
+            R.string.ui_export_original_audio
+        } else {
+            R.string.ui_actions_audio_file
+        }
+    }
     Column {
         TopAppBar(
             modifier = Modifier.testTag("meeting-app-bar"),
             title = {
                 if (scrolled) {
-                    Text(
-                        state.title,
-                        style = ZirmetoTheme.type.noteTitle.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
-                    )
+                    val renameLabel = stringResource(R.string.ui_action_rename)
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = ZirmetoSpacing.touchTarget,
+                                minHeight = ZirmetoSpacing.touchTarget,
+                            )
+                            .testTag("meeting-pinned-title")
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = renameLabel,
+                                onClick = { onEvent(NoteEvent.SheetAction(NoteAction.RENAME)) },
+                            )
+                            .semantics(mergeDescendants = true) { heading() },
+                    ) {
+                        Text(
+                            state.title,
+                            style = ZirmetoTheme.type.noteTitle.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             },
             navigationIcon = {
@@ -69,7 +102,7 @@ internal fun MeetingTopBar(
                 }
                 MeetingIcon(
                     Glyph.Share,
-                    stringResource(R.string.ui_actions_share, stringResource(R.string.ui_export_zirmeto_file)),
+                    stringResource(R.string.ui_actions_share, stringResource(shareLabelRes)),
                 ) {
                     onEvent(NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
                 }

@@ -409,14 +409,19 @@ class DocumentRepository(
      * "Save a copy": the note's audio file byte for byte (the document, or the plain capture or import). A dirty
      * title is written into an OK document first, so the copy carries the note's title.
      */
-    suspend fun exportCopy(noteId: String, dest: Uri): ExportOutcome {
+    suspend fun exportCopy(
+        noteId: String,
+        dest: Uri,
+        expectedAudioKind: AudioKind? = null,
+        expectedAudioFile: String? = null,
+    ): ExportOutcome {
         notes.note(noteId)?.takeIf(::needsRetitle)?.let { retitle(noteId) }
         // D112: the copy carries the start the person set.
         notes.note(noteId)?.takeIf { it.startNotInDocument() }?.let { writeStart(noteId) }
         // D116: the copy carries any marked moments stored in Room.
         notes.note(noteId)?.takeIf { it.audioKind == AudioKind.DOCUMENT && it.documentState == DocumentState.OK }
             ?.let { writeMoments(noteId) }
-        return copyAudio(noteId, dest)
+        return copyAudio(noteId, dest, expectedAudioKind, expectedAudioFile)
     }
 
     private fun needsRetitle(row: NoteEntity): Boolean =
@@ -425,7 +430,12 @@ class DocumentRepository(
     private fun needsMomentsWrite(row: NoteEntity): Boolean =
         row.momentsDirty && row.audioKind == AudioKind.DOCUMENT && row.documentState == DocumentState.OK
 
-    private suspend fun copyAudio(noteId: String, dest: Uri): ExportOutcome = locks.withNoteLock(
+    private suspend fun copyAudio(
+        noteId: String,
+        dest: Uri,
+        expectedAudioKind: AudioKind? = null,
+        expectedAudioFile: String? = null,
+    ): ExportOutcome = locks.withNoteLock(
         noteId,
         dispatchers.io,
     ) {
@@ -433,6 +443,8 @@ class DocumentRepository(
         val file = row?.let { File(paths.note(noteId), it.audioFile) }
         when {
             row == null || file == null -> ExportOutcome.NoNote
+            (expectedAudioKind != null && row.audioKind != expectedAudioKind) ||
+                (expectedAudioFile != null && row.audioFile != expectedAudioFile) -> ExportOutcome.VersionChanged
             row.audioKind == AudioKind.LIVE_CAPTURE || !file.isFile -> ExportOutcome.NotAvailable
             else -> copyAvailableAudio(row, file, dest)
         }

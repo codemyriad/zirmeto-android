@@ -350,6 +350,18 @@ class TranscribingPresentationTest {
         assertTrue("advancing to a late match in a tall paragraph must scroll down ($before -> $after)", after > before)
     }
 
+    @Test fun topBarShareLabelFollowsDocumentKind() {
+        state = state.copy(documentKind = DocumentKindUi.Plain("mp3", imported = true))
+        show()
+        rule.onNodeWithContentDescription("Share Original audio").assertIsDisplayed()
+
+        rule.runOnIdle { state = state.copy(documentKind = DocumentKindUi.Plain("opus", imported = false)) }
+        rule.onNodeWithContentDescription("Share Audio file").assertIsDisplayed()
+
+        rule.runOnIdle { state = state.copy(documentKind = DocumentKindUi.Document) }
+        rule.onNodeWithContentDescription("Share Zirmeto file").assertIsDisplayed()
+    }
+
     private fun timedTurn(index: Int, prefix: String = "turn") =
         BoardFixtures.transcribing.turns.first().copy(
             id = "$prefix-$index",

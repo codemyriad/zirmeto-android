@@ -51,6 +51,7 @@ data class NoteUiState(
     val notificationsOff: Boolean = false,
     val snackbar: SnackbarSpec? = null,
     val noWords: Boolean = false,
+    val documentKind: DocumentKindUi = DocumentKindUi.Document,
 )
 
 /**

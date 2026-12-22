@@ -25,17 +25,19 @@ internal fun turnEndMs(turn: TurnUi): Long = turn.endMs
     ?: maxOf(turn.startMs, turn.words.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: turn.startMs)
 
 /**
- * Timestamp index over [TurnUi] rows ordered by [TurnUi.startMs], supporting O(log n) lookup for marked moments
- * even when turns overlap or contain zero-duration words.
+ * Start-sorted timestamp index over [TurnUi] rows retaining their original display indices, supporting O(log n)
+ * lookup for marked moments even when turns overlap, contain zero-duration words, or appear out of chronological
+ * start order (for example when `ReadingTurns` keeps a speaker's paragraphs together during competing speech).
  */
 internal class TurnTimeIndex private constructor(
     private val starts: LongArray,
     private val ends: LongArray,
     private val prefixMaxEnds: LongArray,
+    private val displayIndices: IntArray,
 ) {
     /**
-     * The index of the first turn covering [atMs], or null when no turn covers [atMs] (before the first spoken turn,
-     * inside a silence gap between turns, or past the latest transcribed word).
+     * The display index of the first turn (in start-sorted order) covering [atMs], or null when no turn covers [atMs]
+     * (before the first spoken turn, inside a silence gap between turns, or past the latest transcribed word).
      */
     fun coveredTurnIndex(atMs: Long): Int? {
         val hi = lastIndexAtOrBefore(atMs)
@@ -46,7 +48,7 @@ internal class TurnTimeIndex private constructor(
         while (i <= hi && result == null) {
             val start = starts[i]
             val end = ends[i]
-            if (atMs in start..end && (end > atMs || start == atMs)) result = i
+            if (atMs in start..end && (end > atMs || start == atMs)) result = displayIndices[i]
             i++
         }
         return result
@@ -87,33 +89,38 @@ internal class TurnTimeIndex private constructor(
     companion object {
         fun build(turns: List<TurnUi>): TurnTimeIndex {
             val n = turns.size
+            val order = turns.indices.sortedWith(compareBy<Int>({ turns[it].startMs }, { it }))
             val starts = LongArray(n)
             val ends = LongArray(n)
             val prefixMaxEnds = LongArray(n)
+            val displayIndices = IntArray(n)
             var runningMax = Long.MIN_VALUE
-            for (i in 0 until n) {
-                val turn = turns[i]
+            for (k in 0 until n) {
+                val displayIndex = order[k]
+                val turn = turns[displayIndex]
                 val end = turnEndMs(turn)
-                starts[i] = turn.startMs
-                ends[i] = end
+                starts[k] = turn.startMs
+                ends[k] = end
+                displayIndices[k] = displayIndex
                 if (end > runningMax) runningMax = end
-                prefixMaxEnds[i] = runningMax
+                prefixMaxEnds[k] = runningMax
             }
-            return TurnTimeIndex(starts, ends, prefixMaxEnds)
+            return TurnTimeIndex(starts, ends, prefixMaxEnds, displayIndices)
         }
     }
 }
 
 /**
- * The index of the turn in [turns] covering [atMs], or null when no turn covers [atMs] (before the first spoken turn,
- * inside a silence gap between turns, or past the latest transcribed word).
+ * The display index of the turn in [turns] covering [atMs], or null when no turn covers [atMs] (before the first
+ * spoken turn, inside a silence gap between turns, or past the latest transcribed word).
  */
 internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? =
     TurnTimeIndex.build(turns).coveredTurnIndex(atMs)
 
 /**
- * The sealed turn index matching [anchor], or null while the sealed transcript is still empty or only on its first
- * page before [anchor]'s timestamp has loaded.
+ * The sealed turn display index matching [anchor], or null while the sealed transcript is still empty or only on its
+ * first page before [anchor]'s timestamp has loaded. Handles non-monotonic display order by selecting the turn with
+ * the greatest `startMs <= anchor.startMs`.
  */
 internal fun findRestoredTurnIndex(turns: List<TurnUi>, anchor: DraftScrollAnchor): Int? {
     if (turns.isEmpty()) return null
@@ -121,7 +128,18 @@ internal fun findRestoredTurnIndex(turns: List<TurnUi>, anchor: DraftScrollAncho
     return when {
         byId >= 0 -> byId
         turns.maxOf(::turnEndMs) < anchor.startMs -> null
-        else -> turns.indexOfLast { it.startMs <= anchor.startMs }.coerceAtLeast(0)
+        else -> {
+            var bestIndex = -1
+            var bestStart = Long.MIN_VALUE
+            for (i in turns.indices) {
+                val start = turns[i].startMs
+                if (start <= anchor.startMs && start >= bestStart) {
+                    bestStart = start
+                    bestIndex = i
+                }
+            }
+            if (bestIndex >= 0) bestIndex else turns.indices.minByOrNull { turns[it].startMs } ?: 0
+        }
     }
 }
 

@@ -436,7 +436,23 @@ internal open class FakeNotePorts : NotePorts {
         }
     }
 
-    override suspend fun exportCopy(id: String, dest: String): ExportOutcome {
+    var beforeExportCopy: (() -> Unit)? = null
+
+    override suspend fun exportCopy(
+        id: String,
+        dest: String,
+        expectedAudioKind: AudioKind?,
+        expectedAudioFile: String?,
+    ): ExportOutcome {
+        beforeExportCopy?.invoke()
+        val current = details.value?.note
+        if (current != null &&
+            ((expectedAudioKind != null && current.audioKind != expectedAudioKind) ||
+                (expectedAudioFile != null && current.audioFile != expectedAudioFile))
+        ) {
+            calls += "exportCopy:changed:$dest"
+            return ExportOutcome.VersionChanged
+        }
         calls += "exportCopy:$dest"
         return ExportOutcome.Saved(10)
     }

@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
+import io.codemyriad.zirmeto.core.library.Origin
 import io.codemyriad.zirmeto.core.library.VariantKind
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
@@ -19,6 +20,7 @@ import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.data.checkpoint.DraftTranscript
+import io.codemyriad.zirmeto.data.db.NoteMomentEntity
 import io.codemyriad.zirmeto.data.db.SpeakerEntity
 import io.codemyriad.zirmeto.data.db.WordEntity
 import io.codemyriad.zirmeto.data.models.ModelStatus
@@ -49,6 +51,7 @@ import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.WordRef
 import io.codemyriad.zirmeto.ui.format.DayLabel
 import io.codemyriad.zirmeto.ui.format.ProgressHeadline
+import io.codemyriad.zirmeto.ui.note.DocumentKindUi
 import io.codemyriad.zirmeto.ui.note.ExportKind
 import io.codemyriad.zirmeto.ui.note.MergeEvent
 import io.codemyriad.zirmeto.ui.note.NameSheetEvent
@@ -726,6 +729,107 @@ class NoteViewModelTest {
         send(viewModel, NoteEvent.More, NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
         assertEquals("exportCopy:file:///share/3/Weekly sync.opus", ports.calls.last { it.startsWith("exportCopy") })
         assertEquals("audio/ogg", (effects.last() as NoteEffect.Share).mime)
+    }
+
+    @Test
+    fun shareDuringFirstTranscriptionRetriesWithDocumentWhenTranscriptionCompletes() = runTest(dispatcher) {
+        val plain = documentNote(audioKind = AudioKind.PLAIN).let { d ->
+            d.copy(
+                note = d.note.copy(audioFile = "interview.mp3", origin = Origin.IMPORTED_AUDIO),
+                job = job(JobState.RUNNING),
+            )
+        }
+        ports.details.value = plain
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(emptyList(), emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        val viewModel = viewModel()
+        assertEquals(DocumentKindUi.Plain("mp3", imported = true), viewModel.now().documentKind)
+
+        // Transcription completes between shareTarget("Weekly sync.mp3") and exportCopy:
+        // must retry with .opus + audio/ogg.
+        var completed = false
+        ports.beforeExportCopy = {
+            if (!completed) {
+                completed = true
+                ports.setJob(null, phase = null)
+                ports.details.value = documentNote(audioKind = AudioKind.DOCUMENT)
+            }
+        }
+        send(viewModel, NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
+        assertTrue(ports.calls.contains("exportCopy:changed:file:///share/0/Weekly sync.mp3"))
+        assertEquals("exportCopy:file:///share/1/Weekly sync.opus", ports.calls.last { it.startsWith("exportCopy") })
+        val shared = effects.last() as NoteEffect.Share
+        assertEquals("audio/ogg", shared.mime)
+        assertEquals("Weekly sync.opus", shared.name)
+        assertEquals("content://io.codemyriad.zirmeto.share/share/1/Weekly sync.opus", shared.uri)
+    }
+
+    @Test
+    fun draftMomentsSuppressGeneratedPreviewsBeyondFrontierUntilTranscriptionAdvances() = runTest(dispatcher) {
+        val moments = listOf(
+            NoteMomentEntity(NOTE, "m1", 1_500L),
+            NoteMomentEntity(NOTE, "m2", 8_000L, label = "Key decision"),
+            NoteMomentEntity(NOTE, "m3", 15_000L),
+        )
+        ports.details.value = documentNote(audioKind = AudioKind.PLAIN).copy(
+            job = job(JobState.RUNNING),
+            moments = moments,
+        )
+        val firstDraft = listOf(Word(speaker = "a", startMs = 500L, endMs = 3_000L, text = "Opening"))
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(firstDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        val viewModel = viewModel()
+        val initial = viewModel.now().moments
+        assertEquals(3, initial.size)
+        assertEquals("Speaker 1", initial[0].speakerLabel)
+        assertEquals("Opening", initial[0].previewText)
+        assertEquals("Key decision", initial[1].label)
+        assertNull("future moment must not borrow last transcribed speaker", initial[1].speakerLabel)
+        assertNull("future moment must not borrow last transcribed words", initial[1].previewText)
+        assertNull(initial[2].label)
+        assertNull(initial[2].speakerLabel)
+        assertNull(initial[2].previewText)
+
+        // Advance transcription past m2 (8_000ms) while m3 (15_000ms) stays beyond the frontier.
+        val secondDraft = firstDraft + Word(speaker = "b", startMs = 7_000L, endMs = 10_000L, text = "Ship it")
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(secondDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        advanceUntilIdle()
+        val mid = viewModel.now().moments
+        assertEquals("Key decision", mid[1].label)
+        assertEquals("Speaker 2", mid[1].speakerLabel)
+        assertEquals("Ship it", mid[1].previewText)
+        assertNull(mid[2].speakerLabel)
+        assertNull(mid[2].previewText)
+
+        // Advance transcription past m3 (15_000ms).
+        val thirdDraft = secondDraft + Word(speaker = "a", startMs = 14_000L, endMs = 18_000L, text = "Wrap up")
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(thirdDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        advanceUntilIdle()
+        val finalDraft = viewModel.now().moments
+        assertEquals("Speaker 1", finalDraft[2].speakerLabel)
+        assertEquals("Wrap up", finalDraft[2].previewText)
     }
 
     @Test

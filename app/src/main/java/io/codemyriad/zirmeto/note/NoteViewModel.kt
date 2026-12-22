@@ -52,6 +52,7 @@ import io.codemyriad.zirmeto.ui.components.SnackbarSpec
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.SuggestionUi
 import io.codemyriad.zirmeto.ui.components.WordRef
+import io.codemyriad.zirmeto.ui.note.DocumentKindUi
 import io.codemyriad.zirmeto.ui.note.ExportKind
 import io.codemyriad.zirmeto.ui.note.InfoUi
 import io.codemyriad.zirmeto.ui.note.MarkedMomentUi
@@ -506,7 +507,7 @@ class NoteViewModel(
             banners = banners(details, core, live.facts, ui, freeBytes),
             turns = transcript.turns,
             meetingSpeakers = transcript.meetingSpeakers,
-            moments = momentsUi(details, transcript),
+            moments = momentsUi(details, transcript, draft),
             activeWord = active,
             playback = playback,
             search = ui.search?.let { query ->
@@ -520,6 +521,11 @@ class NoteViewModel(
             // loading, or a transcript that cannot be read.
             noWords = !draft && core.currentSealed != null && transcript.turns.isEmpty() &&
                 wordsKey(details)?.words == 0 && NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER,
+            documentKind = if (note.audioKind == AudioKind.DOCUMENT) {
+                DocumentKindUi.Document
+            } else {
+                DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
+            },
         )
     }
 
@@ -833,11 +839,15 @@ class NoteViewModel(
         seekAndPlay(start)
     }
 
-    private fun momentsUi(details: NoteDetails, transcript: NoteTranscript): ImmutableList<MarkedMomentUi> {
+    private fun momentsUi(
+        details: NoteDetails,
+        transcript: NoteTranscript,
+        draft: Boolean,
+    ): ImmutableList<MarkedMomentUi> {
         if (details.moments.isEmpty()) return persistentListOf()
         val previews = transcript.momentPreviews
         return details.moments.sortedBy { it.atMs }.map { moment ->
-            val preview = previews?.at(moment.atMs)
+            val preview = previews?.at(moment.atMs, fallbackToLast = !draft)
             MarkedMomentUi(
                 id = moment.id,
                 atMs = moment.atMs,
@@ -1313,17 +1323,28 @@ class NoteViewModel(
 
     /**
      * Share (coordination D53): writes the export of [kind] into a fresh share file (`ports.shareTarget`), the same
-     * bytes as "Save a copy", then hands it to the system chooser ([NoteEffect.Share]). A failed write shows "Couldn't
-     * share the file".
+     * bytes as "Save a copy", then hands it to the system chooser ([NoteEffect.Share]). Refreshes first and verifies
+     * the document version so filename, MIME type, and copied bytes always come from the same version (retrying once
+     * if transcription completes mid-share). A failed write shows "Couldn't share the file".
      */
     private suspend fun share(kind: ExportKind) {
-        val details = details.filterNotNull().first().details ?: return
-        val file = NoteExports.file(details, kind) ?: return
-        val target = ports.shareTarget(file.name)
-        val ok = target != null && write(details, kind, target.file)
+        val initial = details.filterNotNull().first().details ?: return
+        var effect: NoteEffect.Share? = null
+        for (attempt in 0 until MAX_SHARE_ATTEMPTS) {
+            ports.refreshIfStale(noteId)
+            val current = ports.note(noteId).first() ?: initial
+            val file = NoteExports.file(current, kind) ?: if (attempt == 0) return else break
+            val target = ports.shareTarget(file.name) ?: break
+            val outcome = writeOutcome(current, kind, target.file, verifyDocumentVersion = true)
+            if (outcome is ExportOutcome.Saved) {
+                effect = NoteEffect.Share(target.shared, file.mime, file.name, current.note.title)
+                break
+            }
+            if (outcome !is ExportOutcome.VersionChanged) break
+        }
         closeSheet()
-        if (ok) {
-            emit(NoteEffect.Share(target.shared, file.mime, file.name, details.note.title))
+        if (effect != null) {
+            emit(effect)
         } else {
             snackbar(SnackbarKind.SHARE_FAILED, null)
         }
@@ -1333,10 +1354,23 @@ class NoteViewModel(
     private suspend fun write(initial: NoteDetails, kind: ExportKind, uri: String): Boolean {
         ports.refreshIfStale(noteId)
         val details = ports.note(noteId).first() ?: initial
+        return writeOutcome(details, kind, uri, verifyDocumentVersion = false) is ExportOutcome.Saved
+    }
+
+    private suspend fun writeOutcome(
+        details: NoteDetails,
+        kind: ExportKind,
+        uri: String,
+        verifyDocumentVersion: Boolean,
+    ): ExportOutcome {
         local.update { it.copy(sheet = SheetKind.ACTIONS, busyRow = NoteExports.row(kind)) }
         val format = NoteExports.format(kind)
         val outcome = if (format == null) {
-            ports.exportCopy(noteId, uri)
+            if (verifyDocumentVersion) {
+                ports.exportCopy(noteId, uri, details.note.audioKind, details.note.audioFile)
+            } else {
+                ports.exportCopy(noteId, uri)
+            }
         } else {
             val selected = NoteMapping.selected(details)
             val speakers = selected?.speakerCount ?: 0
@@ -1355,7 +1389,7 @@ class NoteViewModel(
             ports.exportTranscript(noteId, request, uri)
         }
         if (outcome !is ExportOutcome.Saved) Log.w(TAG, "Export of $kind ended $outcome")
-        return outcome is ExportOutcome.Saved
+        return outcome
     }
 
     private fun snackbar(kind: SnackbarKind, text: String?) {
@@ -2013,6 +2047,7 @@ class NoteViewModel(
         const val FIRST_TURNS_WAIT_MS = 1_000L
 
         const val SKIP_MS = 10_000L
+        private const val MAX_SHARE_ATTEMPTS = 2
         private const val STOP_TIMEOUT_MS = 5_000L
         private const val TAG = "ZirmetoNote"
         private val AMBER = SpeakerTone.Unnamed

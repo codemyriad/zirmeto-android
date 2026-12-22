@@ -53,6 +53,44 @@ class DraftScrollContinuityTest {
         }
     }
 
+    @Test fun turnTimeIndexAndRestoreHandleNonMonotonicOverlappingDisplayOrder() {
+        // ReadingTurns can keep one speaker's paragraphs together across competing speech, so display order
+        // is not guaranteed to be monotonic in startMs.
+        val nonMonotonic = listOf(
+            turn("a0", startMs = 1_000L, endMs = 2_000L),
+            turn("a1", startMs = 10_000L, endMs = 15_000L),
+            turn("b0", startMs = 3_000L, endMs = 5_000L),
+        )
+        val index = TurnTimeIndex.build(nonMonotonic)
+        assertEquals(0, index.coveredTurnIndex(1_500L))
+        assertEquals("covered turn appearing later in display order must stay interactive", 2, index.coveredTurnIndex(4_000L))
+        assertNull("gap between b0 and a1", index.coveredTurnIndex(7_000L))
+        assertEquals(1, index.coveredTurnIndex(12_000L))
+        assertNull("past latest end", index.coveredTurnIndex(16_000L))
+
+        val overlappingNonMonotonic = listOf(
+            turn("a0", startMs = 1_000L, endMs = 9_000L),
+            turn("a1", startMs = 10_000L, endMs = 15_000L),
+            turn("b0", startMs = 3_000L, endMs = 11_000L),
+        )
+        val overlapIndex = TurnTimeIndex.build(overlappingNonMonotonic)
+        assertEquals("b0 bridges gap between a0 and a1", 2, overlapIndex.coveredTurnIndex(9_500L))
+        assertEquals(1, overlapIndex.coveredTurnIndex(12_000L))
+
+        assertEquals(
+            "restore fallback picks greatest startMs <= anchor.startMs, not display-order last",
+            1,
+            findRestoredTurnIndex(nonMonotonic, DraftScrollAnchor("draft-missing", startMs = 12_000L, offset = 0)),
+        )
+        assertEquals(
+            2,
+            findRestoredTurnIndex(nonMonotonic, DraftScrollAnchor("draft-missing", startMs = 4_000L, offset = 0)),
+        )
+        assertNull(
+            findRestoredTurnIndex(nonMonotonic, DraftScrollAnchor("draft-missing", startMs = 20_000L, offset = 0)),
+        )
+    }
+
     private fun turn(id: String, startMs: Long, endMs: Long) = TurnUi(
         id = id,
         speakerId = "s0",
