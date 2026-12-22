@@ -34,6 +34,28 @@ internal object PixelEncoderPack {
         }
     }
 
+    /** Only an active, immutable pack can enable the decoder worker. Check actual execution on that worker. */
+    fun probe(encoder: String?): (() -> Boolean)? =
+        encoder?.let { File(it).name }?.takeIf(digest::matches)?.let { { lastEncodeSucceeded() } }
+
+    private val plugin by lazy {
+        try {
+            System.loadLibrary("zirmeto_pixel")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+    }
+
+    private fun lastEncodeSucceeded(): Boolean = try {
+        plugin && nativeLastEncodeSucceeded()
+    } catch (_: UnsatisfiedLinkError) {
+        // A plugin built without the execution query can still decode sequentially.
+        false
+    }
+
+    @JvmStatic private external fun nativeLastEncodeSucceeded(): Boolean
+
     /** The installed pack is immutable. Its directory identifies the compiled stages for the life of this process. */
     fun segmentDirectory(encoder: String?): String =
         encoder?.let { File(it).name }?.takeIf(digest::matches)

@@ -38,10 +38,18 @@ windows below three seconds on CPU and puts the mixed engine's
 segment cache in a separate directory. A missing pack uses CPU. The normal
 debug and release APKs contain no LiteRT plugin or model pack.
 
-This procedure is for lab devices with a working Tensor compiler. The
-Pixel 10 on Android 17 compiled all 26 stages. Some Android 16 factory
-images rejected compilation on Pixel 10 and Pixel 10 Pro. If the compiler
-refuses a graph, leave the CPU selected. A successful timing run must show
+The debug app can start recognizing the next speech segment while the
+CPU assigns speakers to the current one. This requires a completed TPU
+encode, normal temperature, enough memory and battery saver off. It
+keeps at most one extra segment in flight. All speaker labels, progress
+and checkpoints stay in recording order. Live capture runs in sequence.
+A pause or failure drains the worker before closing the decoder.
+
+Use lab devices with a working Tensor compiler. On Pixel 10, Android 17
+build `CP2A.260605.012` completed all 26 stages. On `CP3A.260905.009`,
+compilation succeeded but LiteRT could not load `subgraph_0_fn`. The app
+finished on CPU. Some Android 16 factory images rejected compilation on
+Pixel 10 and Pixel 10 Pro. A successful timing run must show
 `Tensor G5 encoder completed` and use a fresh recording with no saved
 recognition results. Check the compiler and driver again after OS updates.
 

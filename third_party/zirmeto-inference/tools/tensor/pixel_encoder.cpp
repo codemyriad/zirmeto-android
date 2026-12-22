@@ -6,6 +6,7 @@
 #include "litert/c/litert_tensor_buffer.h"
 #ifdef ZI_PIXEL_APP
 #include <android/log.h>
+#include <atomic>
 #endif
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,13 @@
 #include <string>
 
 namespace {
+// A worker can overlap other work only after it has seen a successful offload.
+thread_local bool last_encode_succeeded = false;
+#ifdef ZI_PIXEL_APP
+// The app shares one encoder. A permanent fallback invalidates every worker's last result.
+std::atomic<bool> encoder_disabled{false};
+#endif
+
 // One model per process. Buffer sizes are checked against the loaded graphs.
 #ifdef ZI_PIXEL_APP
 constexpr int window = 192;
@@ -217,20 +225,45 @@ struct Encoder : Runtime {
 };
 }  // namespace
 
+// Short CPU-only passages bypass this plugin. Reset before each unit of work
+// whose execution the caller wants to observe, even on a reused worker.
+extern "C" void pixel_reset_last_encode_succeeded() {
+    last_encode_succeeded = false;
+}
+
+extern "C" bool pixel_last_encode_succeeded() {
+#ifdef ZI_PIXEL_APP
+    if (encoder_disabled.load()) return false;
+#endif
+    return last_encode_succeeded;
+}
+
 // The host allocates all three outputs. Reject a stale host or a different
 // graph configuration before initializing LiteRT or touching any output.
 extern "C" bool pixel_encode_timed_v2(const char* root, const float* input, int frames, float* out,
                                       int ctc_layer, float* ctc, int wbh_layer, float* boundary,
                                       int host_window, bool host_compact) {
-    if (host_window != window || host_compact != compact) return false;
+    pixel_reset_last_encode_succeeded();
     static std::mutex lock;
     std::lock_guard<std::mutex> guard(lock);
+#ifdef ZI_PIXEL_APP
+    if (encoder_disabled.load()) return false;
+#endif
+    if (host_window != window || host_compact != compact) {
+#ifdef ZI_PIXEL_APP
+        encoder_disabled.store(true);
+#endif
+        return false;
+    }
     static auto encoder = std::make_unique<Encoder>();
     static const bool ready = encoder->setup(root);
     const bool success = ready && encoder && encoder->run(input, out, frames, ctc_layer, ctc, wbh_layer, boundary);
 #ifdef ZI_PIXEL_APP
     // A partial setup can hold hundreds of MiB. Release it before CPU recovery.
-    if (!success) encoder.reset();
+    if (!success) {
+        encoder_disabled.store(true);
+        encoder.reset();
+    }
     static bool reported = false;
     if (!reported) {
         __android_log_write(ANDROID_LOG_INFO, "ZirmetoPixel",
@@ -238,5 +271,6 @@ extern "C" bool pixel_encode_timed_v2(const char* root, const float* input, int 
         reported = true;
     }
 #endif
+    last_encode_succeeded = success;
     return success;
 }

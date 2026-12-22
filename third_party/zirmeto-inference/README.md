@@ -1,7 +1,7 @@
 # Zirmeto Inference sources
 
 This is a source snapshot from `codemyriad/zirmeto-inference` at
-`6abd3c6c4ccb6f82d9120cc7cac3296ba160ed3a`.
+`1e97fbab008465d60aaf6b555c8dd4e49fe8b740`.
 The offline speech engine builds from these files and the pinned
 transcribe.cpp archive. App builds need no access to the shared
 repository.

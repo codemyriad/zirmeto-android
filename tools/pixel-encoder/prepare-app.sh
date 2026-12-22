@@ -18,7 +18,7 @@ HASH
 )
 "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++" \
     -DZI_PIXEL_APP -std=c++17 -O3 -shared -fPIC -static-libstdc++ -Wl,-z,max-page-size=16384 \
-    -I"$out/include" -I"$sdk/litert_cc_sdk" "$tools/pixel_encoder.cpp" -L"$jni" -lLiteRt -llog \
+    -I"$out/include" -I"$sdk/litert_cc_sdk" "$tools/pixel_encoder.cpp" tools/pixel-encoder/app-status.cpp -L"$jni" -lLiteRt -llog \
     -o "$jni/libzirmeto_pixel.so"
 # Never modify the source used by normal, release or reference builds.
 rm -rf "$out/source.partial"

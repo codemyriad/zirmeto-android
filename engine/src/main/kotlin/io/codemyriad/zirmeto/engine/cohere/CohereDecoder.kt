@@ -18,8 +18,9 @@ import java.io.File
  * transcribe.cpp's 10 ms boundaries and punctuation ([CohereWords]).
  *
  * The model loads in the constructor (memory-mapped, about 0.15 s warm) on `min(4, physical cores)` threads. The caller
- * holds [io.codemyriad.zirmeto.engine.job.NativeBudget] from before construction until after [close], so one run at a
- * time reaches the library. [language] is passed as the hint when known; null lets the model detect it.
+ * holds [io.codemyriad.zirmeto.engine.job.NativeBudget] from before construction until after [close], including any decode
+ * queued while the same job labels speakers with its separate Sortformer session. Only one call at a time
+ * runs transcribe.cpp. [language] is the hint when known. A null value lets the model detect it.
  * [expectedSha256] verifies a caller-supplied path. The app passes null only for a checked catalog installation.
  */
 @Suppress("LongParameterList")
@@ -72,7 +73,7 @@ class CohereDecoder(
     }
 
     internal fun decodeSpan(pcm: FloatArray): CohereDecode<TimedWord> {
-        requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
+        requireUser(cancellation?.isCancelled != true && !Thread.currentThread().isInterrupted, Failure.CANCELLED)
         if (pcm.isEmpty()) return CohereDecode(emptyList(), complete = true)
         val status = session.run(pcm, pcm.size, language, style == TranscriptStyle.VERBATIM)
         requireUser(

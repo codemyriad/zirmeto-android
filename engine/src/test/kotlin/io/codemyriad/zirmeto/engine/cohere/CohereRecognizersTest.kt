@@ -20,6 +20,7 @@ import io.codemyriad.zirmeto.engine.job.Recognizer
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -147,7 +148,39 @@ class CohereRecognizersTest {
         }
     }
 
+    @Test fun stoppingDuringSpeakerLabellingLeavesThePreviousCheckpointIntact() {
+        for (ahead in listOf(false, true)) {
+            var stopped = false
+            val factory = CohereRecognizers(
+                model = { folder.newFile().absolutePath },
+                detector = { "fake-vad" },
+                runtime = FakeTranscribe(),
+                expectedModelSha256 = null,
+                accelerated = if (ahead) ({ true }) else null,
+                openVad = { alwaysSpeechVad() },
+            )
+            val pause = IllegalStateException("stop")
+            val sink = Recognizer.Callbacks(
+                onChunk = { _, _, transcript ->
+                    stopped = true
+                    transcript
+                },
+                onStage = { _, _, _ -> },
+                checkReplayActive = { if (stopped) throw pause },
+                onProgress = { error("Unfinished speaker window published") },
+                onCheckpoint = { error("Unfinished speaker window saved") },
+            )
+            factory.open(null, sink).use { rec ->
+                val audio = voiced(23)
+                rec.accept(audio, audio.size)
+                assertEquals(pause, assertThrows(IllegalStateException::class.java) { rec.finish(23_000) })
+                assertEquals(0L, rec.doneMs)
+            }
+        }
+    }
+
     @Test fun liveProgressKeepsEarlierSnapshotsStableAcrossSeveralClosedSpans() {
+        val owner = Thread.currentThread()
         val snapshots = mutableListOf<List<Word>>()
         val preview = Recognizer.Callbacks(
             callbacks.onChunk,
@@ -158,7 +191,8 @@ class CohereRecognizersTest {
         val factory = CohereRecognizers(
             model = { folder.newFile().absolutePath },
             detector = { "fake-vad" },
-            runtime = FakeTranscribe(),
+            accelerated = { error("Live capture must not query the accelerator") },
+            runtime = FakeTranscribe(onRun = { assertEquals(owner, Thread.currentThread()) }),
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
         )
@@ -234,6 +268,54 @@ class CohereRecognizersTest {
         assertEquals(1, runtime.closes)
         assertTrue(chunks.isEmpty())
         assertTrue(dir.list()!!.isEmpty())
+    }
+
+    @Test fun aCacheHitOrPartialCannotReuseAnEarlierHardwareSignal() {
+        val runtime = FakeTranscribe()
+        val model = folder.newFile("signal.gguf").absolutePath
+        val open = { CohereDecoder(model, runtime, threads = 1, expectedSha256 = null) }
+        CohereDecodeSession(open, cancellationJob = null, accelerated = { true }).use { session ->
+            val worker = checkNotNull(session.worker)
+            val pcm = FloatArray(16_000)
+            worker.executor.submit { session.decode(pcm) }.get()
+            assertTrue(worker.takeReady())
+            // A cached segment skips the decoder.
+            assertFalse(worker.takeReady())
+            runtime.runStatus = CohereWords.STATUS_OUTPUT_TRUNCATED
+            worker.executor.submit { session.decode(pcm) }.get()
+            assertFalse(worker.takeReady())
+        }
+        assertEquals(1, runtime.closes)
+    }
+
+    @Test fun cancellationDuringAnOverlappedNativeCallDropsTheResultAndClosesTheSession() {
+        val worker = Job()
+        val runtime = FakeTranscribe(onRun = { worker.cancel() })
+        val model = folder.newFile("cancel.gguf").absolutePath
+        val factory = CohereRecognizers(
+            model = { model },
+            detector = { "fake-vad" },
+            runtime = runtime,
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+            accelerated = { true },
+        )
+        val batch = Recognizer.Callbacks(
+            callbacks.onChunk,
+            callbacks.onStage,
+            callbacks.onProgress,
+            cancellationJob = worker,
+        )
+        val cancelled = assertThrows(UserFacingException::class.java) {
+            factory.open(null, batch).use {
+                it.accept(voiced(16), 16 * RATE)
+                it.finish(16_000)
+            }
+        }
+        assertEquals(Failure.CANCELLED, cancelled.failure)
+        assertEquals(1, runtime.aborts)
+        assertEquals(1, runtime.closes)
+        assertTrue(chunks.isEmpty())
     }
 
     @Test fun whistleProgressNeverResumesThroughCohere() {

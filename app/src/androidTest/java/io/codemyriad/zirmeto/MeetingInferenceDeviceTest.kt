@@ -14,6 +14,7 @@ import io.codemyriad.zirmeto.core.speakers.Diarization
 import io.codemyriad.zirmeto.engine.cohere.CohereFinalPipeline
 import io.codemyriad.zirmeto.engine.cohere.SileroFrameVad
 import io.codemyriad.zirmeto.engine.cohere.WeightVerification
+import io.codemyriad.zirmeto.engine.job.CohereRecognizers
 import io.codemyriad.zirmeto.engine.job.NativeBudget
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.speakers.SortformerStream
@@ -71,9 +72,7 @@ class MeetingInferenceDeviceTest {
         val root = File(test.targetContext.cacheDir, "speech-bench")
         val speakers = File(root, "model.int8.onnx")
         WeightVerification.verifyFileSha256(speakers, ModelCatalog.diarizationModel.sha256, "Sortformer")
-        val checks = ModelCheck()
-        val factory = InstalledEngines.cohere(modelRoot = root, check = { checks.require(it, root) })
-        check(ModelCatalog.VAD.ready(root))
+        val factory = meetingRecognizers(root, test.targetContext)
         for (id in listOf("EN2001a", "ES2002a")) {
             val file = File(root, "$id.pcm")
             check(file.length() == 300L * 16000 * 2)
@@ -131,6 +130,12 @@ class MeetingInferenceDeviceTest {
             for (i in 0 until count) block[i] = pcm.get() / 32768f
             rec.accept(block, count)
         }
+    }
+
+    private fun meetingRecognizers(root: File, context: android.content.Context): CohereRecognizers {
+        check(ModelCatalog.VAD.ready(root))
+        val checks = ModelCheck()
+        return InstalledEngines.cohere(modelRoot = root, check = { checks.require(it, root) }, context = context)
     }
 
     private fun windowComparison(): WindowComparison? =

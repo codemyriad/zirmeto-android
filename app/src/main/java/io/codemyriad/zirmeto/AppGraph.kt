@@ -327,6 +327,7 @@ class AppGraph(context: Context, val config: Config) {
             engines
         } else if (model == SpeechModel.COHERE_NANO) {
             InstalledEngines.withCohere(
+                context = app,
                 style = style,
                 engines = engines,
                 modelRoot = paths.modelRoot,

@@ -40,7 +40,7 @@ import java.io.File
  */
 @Suppress("LongParameterList")
 class CohereFinalRecognizer(
-    private val openDecoder: () -> NativeWordDecoder,
+    openDecoder: () -> NativeWordDecoder,
     private val openVad: () -> FrameProbabilityVad,
     private val callbacks: Recognizer.Callbacks,
     private val cache: CohereRawCache = CohereRawCache.Empty,
@@ -50,6 +50,7 @@ class CohereFinalRecognizer(
     restored: RecognitionState? = null,
     replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
+    accelerated: (() -> Boolean)? = null,
 ) : Recognizer {
     private val pcmFile = if (callbacks.recordingJob != null) {
         null
@@ -60,7 +61,12 @@ class CohereFinalRecognizer(
     private val filter = SileroInputFilter()
     private val spans = ArrayList<CohereSpan>()
     private var vad: FrameProbabilityVad? = null
-    private var decoder: NativeWordDecoder? = null
+    private val session = CohereDecodeSession(
+        openDecoder,
+        callbacks.cancellationJob,
+        accelerated.takeIf { live == null },
+    )
+    private var decoderReady = false
     private val gate = WhistleSpeechGate(
         probability = { frame ->
             live?.append(frame)
@@ -158,7 +164,8 @@ class CohereFinalRecognizer(
         CohereFinalPipeline.finalizeTrack(
             originalSpans = listOf(span),
             readSlice = frames::read,
-            decodeRaw = ::decodeSpanPcm,
+            decodeRaw = session::decode,
+            onDecoded = ::recordDecode,
             modelIdentity = modelIdentity,
             cache = cache,
             speaker = DEFAULT_SPEAKER,
@@ -181,7 +188,9 @@ class CohereFinalRecognizer(
             val result = CohereFinalPipeline.finalizeTrack(
                 originalSpans = spans,
                 readSlice = ::readPcmSlice,
-                decodeRaw = ::decodeSpanPcm,
+                decodeRaw = session::decode,
+                decodeAhead = session.worker,
+                onDecoded = ::recordDecode,
                 modelIdentity = modelIdentity,
                 cache = cache,
                 speaker = DEFAULT_SPEAKER,
@@ -218,17 +227,9 @@ class CohereFinalRecognizer(
         return transcript
     }
 
-    private fun decodeSpanPcm(pcm: FloatArray): CohereDecode<Word> {
-        requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        val recognizer = decoder ?: openDecoder().also { decoder = it }
-        val started = System.nanoTime()
-        val timed = if (recognizer is CohereDecoder) {
-            recognizer.decodeSpan(pcm)
-        } else {
-            CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
-        }
-        inferenceMs += (System.nanoTime() - started) / NANOS_PER_MS
-        return CohereDecode(timed.words.map { it.word }, timed.complete)
+    private fun recordDecode(elapsedMs: Long) {
+        decoderReady = true
+        inferenceMs += elapsedMs
     }
 
     private fun emitSegment(
@@ -240,11 +241,14 @@ class CohereFinalRecognizer(
     ): List<Word> {
         val startMs = TrackPlacement.wordMs(0.0, span.startSample)
         val endMs = TrackPlacement.wordMs(0.0, span.endSample)
-        callbacks.onStage(startMs, endMs, decoder == null)
+        callbacks.onStage(startMs, endMs, !decoderReady)
         val relativeWords = placedWords.map { w ->
             w.copy(startMs = maxOf(0L, w.startMs - startMs), endMs = maxOf(0L, w.endMs - startMs))
         }
         val assigned = callbacks.onChunk(PcmAudio(pcm, CohereFinal.RATE), startMs, Transcript(relativeWords))
+        // A stop while the speaker model was running leaves the last full checkpoint in place.
+        // Once this check passes, publish the words and their matching speaker state together.
+        callbacks.checkReplayActive()
         val updated = assigned.words.map { w ->
             w.copy(startMs = w.startMs + startMs, endMs = w.endMs + startMs)
         }
@@ -281,7 +285,7 @@ class CohereFinalRecognizer(
             vad?.close()
         } finally {
             try {
-                decoder?.close()
+                session.close()
             } finally {
                 pcmFile?.close()
             }
