@@ -17,13 +17,26 @@ The [pinned runner implementation](https://github.com/ReactiveCircus/android-emu
 writes `hw.heapSize` for its `heap-size` input, so this workflow uses the supported pre-launch hook to set the
 actual emulator property directly.
 
-After all instrumentation, FTS/codec checks and the published-APK launch check, verify the booted
-`dalvik.vm.heapsize` and retain it in `emulator-results/heap.txt`. API 29 refuses a capacity below 512 MiB.
-This makes an accidental return to the 16 MiB profile fail deterministically even when no configuration-update
-broadcast arrives. The check runs after instrumentation, so it cannot enter the existing pre-test boot recovery
-path. No test, API level, codec check or assertion is removed, retried or skipped.
+## Starting the Android 10 runtime after the property is set
 
-Unit coverage includes duplicate/missing AVD properties, idempotent updates, byte-identical preservation of other
-API profiles, Android size units, refusal of the observed 16 MiB value, and missing/unknown configuration.
+In [this API 29 job](https://github.com/codemyriad/zirmeto-android/actions/runs/51112691851/job/157850622351)
+both emulators received `qemu.dalvik.vm.heapsize=512m`. The system process still failed at 16 MiB on both boots.
+[The Android 10 emulator can set the heap property too late](https://www.rainforestqa.com/blog/hunting-race-condition-in-android-10-emulator).
+[AndroidRuntime](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r47/core/jni/AndroidRuntime.cpp#L728)
+reads it when the process starts and defaults to 16 MiB if it is missing. Checking the property later cannot tell
+us what the running VM used.
+
+On the disposable API 29 GitHub Actions emulator, check the heap setting and then run `am restart` once ahead
+of APK installation and instrumentation. Android [stops the old system server](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r47/services/core/java/com/android/server/am/ActivityManagerService.java#L8179-L8194)
+and [restarts Zygote](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r47/core/jni/com_android_internal_os_Zygote.cpp#L334-L337),
+the process that initializes the VM and starts the system server. The helper requires a different server PID and
+checks the replacement's own boot and readiness flags. A stale `sys.boot_completed` value cannot pass this check.
+
+The helper verifies the runner, emulator serial, AVD name, emulator property and API first. Other API levels,
+local smoke tests and physical phones keep their usual startup. The independent heap check after all tests still
+records `dalvik.vm.heapsize` in `emulator-results/heap.txt`. Existing test failure and retry rules still apply.
+
+Run `python3 -m unittest discover -s tests/ci -p 'test_emulator*.py'` to check configuration, device selection,
+boot readiness and timeout handling.
 Negative controls that write the wrong hardware key or accept the old capacity must fail these regressions.
 Full Android CI must show the API 29 guest reporting at least `512m` and every existing device check passing.

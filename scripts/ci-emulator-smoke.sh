@@ -45,6 +45,10 @@ case "$TEST_API" in
         ;;
 esac
 mkdir -p .tools/emulator-results
+if [ "$TEST_API" = 29 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    # Resolve the Android 10 heap initialization race before installing or testing either APK.
+    python3 -I scripts/ci-emulator-heap.py restart "$TEST_API" zirmeto-ci
+fi
 
 # A system error dialog stays over every test, so no test activity gets window focus and no soft keyboard opens.
 # The emulator runner injects a key right after boot; when the launcher has no window yet, the key times out and some
