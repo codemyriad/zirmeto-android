@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import io.codemyriad.zirmeto.ui.components.TurnUi
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -226,4 +227,28 @@ private fun RestoreDraftScrollAnchor(
 private class DraftAnchorHolder(var wasDraft: Boolean) {
     var lastDraft: DraftScrollAnchor? = null
     var pending: DraftScrollAnchor? by mutableStateOf(null)
+}
+
+internal fun draftMomentAction(
+    withoutPlayback: Boolean,
+    timeIndex: TurnTimeIndex,
+    headerItems: Int,
+    onScrollToTurn: (Int) -> Unit,
+): ((MarkedMomentUi) -> (() -> Unit)?)? = if (withoutPlayback) {
+    { moment ->
+        timeIndex.coveredTurnIndex(moment.atMs)?.let { turnIndex ->
+            { onScrollToTurn(turnIndex + headerItems) }
+        }
+    }
+} else {
+    null
+}
+
+internal fun NoteUiState.hasPinnedStatusStrip(): Boolean =
+    mode is NoteMode.Processing || mode is NoteMode.Recording
+
+internal fun NoteUiState.showsListeningPlaceholder(): Boolean {
+    val phase = (mode as? NoteMode.Recording)?.recording?.phase
+    return turns.isEmpty() && search == null &&
+        (phase == RecordingPhase.Recording || phase == RecordingPhase.Paused)
 }

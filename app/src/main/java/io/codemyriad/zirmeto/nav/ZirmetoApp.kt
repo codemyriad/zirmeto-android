@@ -132,22 +132,10 @@ fun ZirmetoApp(graph: AppGraph, links: Flow<DeepLink>, modifier: Modifier = Modi
                     val viewModel = viewModel {
                         LibraryViewModel(createSavedStateHandle(), GraphLibraryPorts(graph, context), graph.clock())
                     }
-                    LibraryRoute(viewModel, libraryNavigator(backStack) { activeNoteId(graph.recording.state.value) })
+                    LibraryRoute(viewModel, libraryNavigator(backStack) { graph.recording.activeNoteId.value })
                 }
                 entry<NoteKey>(metadata = LibraryNoteScenes.note()) { key ->
                     NoteEntry(key, graph, backStack, noteBounds, morph)
-                }
-                entry<RecordingKey>(metadata = recordingTransitions) { key ->
-                    val viewModel = viewModel {
-                        val ports = GraphRecordingPorts(graph)
-                        RecordingViewModel(
-                            createSavedStateHandle(),
-                            ports,
-                            returnOnly = key.returnOnly,
-                            handOffToNote = true,
-                        )
-                    }
-                    RecordingRoute(viewModel, recordingNavigator(backStack))
                 }
                 screenEntries(graph, backStack, context)
             },
@@ -193,6 +181,17 @@ private fun EntryProviderScope<NavKey>.screenEntries(
     backStack: NavBackStack<NavKey>,
     context: Context,
 ) {
+    entry<RecordingKey>(metadata = recordingTransitions) { key ->
+        val viewModel = viewModel {
+            RecordingViewModel(
+                createSavedStateHandle(),
+                GraphRecordingPorts(graph),
+                returnOnly = key.returnOnly,
+                handOffToNote = true,
+            )
+        }
+        RecordingRoute(viewModel, recordingNavigator(backStack))
+    }
     entry<ModelGuideKey> { key -> GuideRoute(graph, key.pending, screenNavigator(backStack, key)) }
     entry<OptionalDownloadKey> { key -> OptionalDownloadRoute(graph, key.model, screenNavigator(backStack, key)) }
     entry<ModelDownloadKey> { key ->
@@ -341,9 +340,3 @@ private val recordingTransitions: Map<String, Any> =
     NavDisplay.transitionSpec { slideInVertically { it } togetherWith fadeOut() } +
         NavDisplay.popTransitionSpec { fadeIn() togetherWith slideOutVertically { it } } +
         NavDisplay.predictivePopTransitionSpec { _ -> fadeIn() togetherWith slideOutVertically { it } }
-
-private fun activeNoteId(state: RecordingState): String? = when (state) {
-    is RecordingState.Active -> state.noteId
-    is RecordingState.Finishing -> state.noteId
-    else -> null
-}

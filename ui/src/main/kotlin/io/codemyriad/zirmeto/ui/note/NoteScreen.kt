@@ -121,23 +121,26 @@ private fun LazyListState.pastTop(): Boolean = firstVisibleItemIndex > 0 || firs
 private fun NoteBottomDock(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
     if (state.search != null && WindowInsets.isImeVisible) return
     val recording = (state.mode as? NoteMode.Recording)?.recording
-    if (recording != null) {
-        RecordingDock(recording = recording, momentCount = state.moments.size, onEvent = onEvent)
-        return
+    val playback = state.playback
+    when {
+        recording != null -> RecordingDock(
+            recording = recording,
+            momentCount = state.moments.size,
+            onEvent = onEvent,
+        )
+        playback != null -> PlaybackBar(
+            positionMs = playback.positionMs,
+            durationMs = playback.durationMs,
+            playing = playback.playing,
+            onSeek = { onEvent(NoteEvent.Seek(it)) },
+            onSkipBack = { onEvent(NoteEvent.Skip(forward = false)) },
+            onSkipForward = { onEvent(NoteEvent.Skip(forward = true)) },
+            onPlayPause = { onEvent(NoteEvent.PlayPause) },
+            onSeekFinished = { onEvent(NoteEvent.SeekFinished) },
+            speed = SpeedControl(playback.speed) { onEvent(NoteEvent.NextSpeed) },
+            onMarkMoment = { onEvent(NoteEvent.MarkCurrentMoment) },
+        )
     }
-    val playback = state.playback ?: return
-    PlaybackBar(
-        positionMs = playback.positionMs,
-        durationMs = playback.durationMs,
-        playing = playback.playing,
-        onSeek = { onEvent(NoteEvent.Seek(it)) },
-        onSkipBack = { onEvent(NoteEvent.Skip(forward = false)) },
-        onSkipForward = { onEvent(NoteEvent.Skip(forward = true)) },
-        onPlayPause = { onEvent(NoteEvent.PlayPause) },
-        onSeekFinished = { onEvent(NoteEvent.SeekFinished) },
-        speed = SpeedControl(playback.speed) { onEvent(NoteEvent.NextSpeed) },
-        onMarkMoment = { onEvent(NoteEvent.MarkCurrentMoment) },
-    )
 }
 
 /** Native header actions stay fixed; Reading, Recording and draft modes share [MeetingTopBar]. */

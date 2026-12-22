@@ -91,9 +91,14 @@ internal fun MeetingHeader(
                         verticalArrangement = Arrangement.spacedBy(SpeakerLineGap),
                     ) {
                         speakers.forEach { speaker ->
+                            val onSpeakerClick: (() -> Unit)? = if (canRenameSpeakers) {
+                                { onEvent(NoteEvent.SpeakerTap(speaker.id)) }
+                            } else {
+                                null
+                            }
                             InlineSpeaker(
                                 speaker = speaker,
-                                onClick = if (canRenameSpeakers) ({ onEvent(NoteEvent.SpeakerTap(speaker.id)) }) else null,
+                                onClick = onSpeakerClick,
                             )
                         }
                     }

@@ -27,6 +27,7 @@ import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.TurnUi
 import io.codemyriad.zirmeto.ui.components.WordUi
+import io.codemyriad.zirmeto.ui.format.BatteryUi
 import io.codemyriad.zirmeto.ui.format.FIXED_ZONE
 import io.codemyriad.zirmeto.ui.format.ProgressHeadline
 import io.codemyriad.zirmeto.ui.format.ProvideFixedFormat
@@ -211,24 +212,27 @@ class RecordingUnifiedMeetingTest {
             startMs = start,
             endMs = start + 1_500L,
             words = persistentListOf(
-                WordUi("Turn", start, start + 400L),
-                WordUi("$i", start + 450L, start + 900L),
-                WordUi("spoken", start + 950L, start + 1_200L),
-                WordUi("words", start + 1_250L, start + 1_500L),
+                WordUi("Turn", start, endMs = start + 400L),
+                WordUi("$i", start + 450L, endMs = start + 900L),
+                WordUi("spoken", start + 950L, endMs = start + 1_200L),
+                WordUi("words", start + 1_250L, endMs = start + 1_500L),
             ),
             renamable = false,
         )
     }.toImmutableList()
 
     private fun processingCard() = ProcessingCardUi(
-        headline = ProgressHeadline.TRANSCRIBING,
+        headline = ProgressHeadline.FINDING_WORDS,
         rangeStartMs = 0L,
         rangeEndMs = 48_000L,
         percent = 40,
-        stage = StageUi.WORDS,
-        timeLeft = TimeLeftUi.Minutes(2),
+        stage = StageUi.WORDS_AND_VOICES,
+        skippedMatching = false,
+        timeLeft = TimeLeftUi.Range(60_000L, 120_000L),
         doneMs = 20_000L,
         totalMs = 48_000L,
+        battery = BatteryUi.Hidden,
         words = 96,
+        lowMemory = false,
     )
 }

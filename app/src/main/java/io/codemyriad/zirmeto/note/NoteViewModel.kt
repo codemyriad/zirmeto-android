@@ -345,7 +345,7 @@ class NoteViewModel(
     private val core: StateFlow<Core?> =
         combine(details, job, sealedTranscript, draftTranscript, peopleAndRecording) {
                 loaded, job, sealed, draft, (people, recording) ->
-            Core(loaded, job, sealed, draft, people, recording.ownRecording, recording.transcript)
+            Core(loaded, job, sealed, draft, people, recording)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     private val matches: Flow<ImmutableList<TranscriptMatch>> = combine(
@@ -495,9 +495,10 @@ class NoteViewModel(
         val sealed: SealedShown?,
         val draft: DraftShown?,
         val people: SavedVoices,
-        val ownRecording: Boolean = false,
-        val recordingLive: NoteTranscript? = null,
+        val recording: RecordingCore = RecordingCore(ownRecording = false, transcript = null),
     ) {
+        val ownRecording: Boolean get() = recording.ownRecording
+        val recordingLive: NoteTranscript? get() = recording.transcript
         val details: NoteDetails? get() = loaded?.details
         val currentSealed: SealedShown?
             get() {
@@ -546,12 +547,9 @@ class NoteViewModel(
         val draft = NoteMapping.showsDraft(mode)
         val now = Instant.now(clock)
         val playback = playbackUi(details, mode, live.playback, ui)
-        val ours = live.playback.noteId == noteId && !live.playback.failed
-        val active = if (!draft && ours && playback != null) transcript.activeWord(playback.positionMs) else null
-        val title = recordingTitleOf(live.recording, noteId)?.ifBlank { null } ?: note.title
         return NoteUiState(
             noteId = noteId,
-            title = title,
+            title = recordingTitleOf(live.recording, noteId)?.ifBlank { null } ?: note.title,
             subtitle = NoteMapping.subtitle(note, now, clock.zone, NoteMapping.selected(details)),
             mode = mode,
             readOnlyReason = NoteMapping.readOnly(details, mode, core.namingOpen),
@@ -560,26 +558,50 @@ class NoteViewModel(
             turns = transcript.turns,
             meetingSpeakers = transcript.meetingSpeakers,
             moments = momentsUi(details, transcript, draft),
-            activeWord = active,
+            activeWord = activeWordOf(draft, live.playback, playback, transcript),
             playback = playback,
-            search = ui.search?.let { query ->
-                TranscriptSearchUi(query, matches, ui.current.coerceIn(0, (matches.size - 1).coerceAtLeast(0)))
-            },
+            search = searchUi(ui, matches),
             sheet = sheet(details, mode, live, ui, now),
             dialog = ui.dialog,
             notificationsOff = live.facts.notificationsOff,
             snackbar = ui.snackbar,
-            // Only a loaded sealed version with 0 words says "No speech"; not a draft, a transcript that is still
-            // loading, or a transcript that cannot be read.
-            noWords = !draft && core.currentSealed != null && transcript.turns.isEmpty() &&
-                wordsKey(details)?.words == 0 && NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER,
-            documentKind = if (note.audioKind == AudioKind.DOCUMENT) {
-                DocumentKindUi.Document
-            } else {
-                DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
-            },
+            noWords = isNoWords(draft, core, details, transcript),
+            documentKind = documentKindOf(note),
         )
     }
+
+    private fun activeWordOf(
+        draft: Boolean,
+        state: PlaybackState,
+        playback: PlaybackUi?,
+        transcript: NoteTranscript,
+    ): WordRef? =
+        if (!draft && state.noteId == noteId && !state.failed && playback != null) {
+            transcript.activeWord(playback.positionMs)
+        } else {
+            null
+        }
+
+    private fun searchUi(ui: Local, matches: ImmutableList<TranscriptMatch>): TranscriptSearchUi? =
+        ui.search?.let { query ->
+            TranscriptSearchUi(query, matches, ui.current.coerceIn(0, (matches.size - 1).coerceAtLeast(0)))
+        }
+
+    // Only a loaded sealed version with 0 words says "No speech"; not a draft, loading, or unreadable transcript.
+    private fun isNoWords(
+        draft: Boolean,
+        core: Core,
+        details: NoteDetails,
+        transcript: NoteTranscript,
+    ): Boolean = !draft && core.currentSealed != null && transcript.turns.isEmpty() &&
+        wordsKey(details)?.words == 0 && NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER
+
+    private fun documentKindOf(note: io.codemyriad.zirmeto.data.db.NoteEntity): DocumentKindUi =
+        if (note.audioKind == AudioKind.DOCUMENT) {
+            DocumentKindUi.Document
+        } else {
+            DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
+        }
 
     private fun loading() = NoteUiState(noteId, "", mode = NoteMode.Loading)
 
@@ -612,7 +634,8 @@ class NoteViewModel(
         )
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongParameterList") // one branch per banner source of features.md sections 3 and 13
+    // One branch per banner source of features.md sections 3 and 13.
+    @Suppress("CyclomaticComplexMethod", "LongParameterList")
     private fun banners(
         details: NoteDetails,
         core: Core,

@@ -352,4 +352,47 @@ private fun MomentCountBadge(count: Int) {
     }
 }
 
+@Composable
+internal fun DraftStatusStrip(
+    state: NoteUiState,
+    scrolled: Boolean,
+    onDetails: () -> Unit,
+    onEvent: (NoteEvent) -> Unit,
+) {
+    val surface = if (scrolled || state.search != null) {
+        ZirmetoTheme.colors.meetingSurface
+    } else {
+        ZirmetoTheme.colors.bg
+    }
+    when (val mode = state.mode) {
+        is NoteMode.Recording -> {
+            RecordingStrip(recording = mode.recording, modifier = Modifier.background(surface))
+            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+        }
+        is NoteMode.Processing -> {
+            TranscribingStatus(
+                progress = mode.card,
+                stopBusy = mode.stopBusy,
+                onDetails = onDetails,
+                onStop = { onEvent(NoteEvent.Stop) },
+                modifier = Modifier.background(surface),
+            )
+            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+internal fun RecordingListeningPlaceholder() {
+    Text(
+        text = stringResource(R.string.ui_live_listening),
+        style = ZirmetoTheme.type.transcript,
+        color = ZirmetoTheme.colors.text4,
+        modifier = Modifier
+            .padding(horizontal = 20.dp, vertical = 20.dp)
+            .testTag("recording-listening"),
+    )
+}
+
 private const val FRESH_BARS = 7
