@@ -8,10 +8,16 @@ tools=$(cd "$(dirname "$0")" && pwd)
 ndk=${ANDROID_NDK_HOME:?Android NDK required}
 frames=64
 style=verbatim
-if [[ -n ${LONG_MEETINGS:-} ]]; then
+meetings=${MEETING_WINDOWS:-${LONG_MEETINGS:-}}
+window_flag=""
+if [[ -n ${MEETING_WINDOWS:-} ]]; then
+    frames=192
+    window_flag="ZIRMETO_MEETING_WINDOW=1"
+elif [[ -n ${LONG_MEETINGS:-} ]]; then
     frames=384
-    style=clean
+    window_flag="ZIRMETO_LONG_WINDOW=1"
 fi
+if [[ -n $meetings ]]; then style=clean; fi
 python "$tools/encoder.py" "$gguf" graphs --masked --frames "$frames"
 python "$tools/boundary.py" "$gguf" graphs/boundary.tflite --frames "$frames"
 cmake -S "$tc" -B mobile -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
@@ -31,15 +37,17 @@ dir=$(phone shell mktemp -d /data/local/tmp/zirmeto.XXXXXX)
 clips=$(mktemp -d)
 trap 'phone shell rm -rf "$dir"; rm -rf "$clips"' EXIT
 samplesets=(jfk fleurs-{en,de,fr,es,zh,ja,id,ru})
-if [[ -n ${LONG_MEETINGS:-} ]]; then
+if [[ -n $meetings ]]; then
+    seconds=30
+    if [[ $frames = 192 ]]; then seconds=15; fi
     for name in EN2001a ES2002a; do
-        if (( $(wc -c < "$LONG_MEETINGS/$name.pcm") < 1920000 )); then
+        if (( $(wc -c < "$meetings/$name.pcm") < 1920000 )); then
             echo "Need one minute of PCM16 for $name" >&2
             exit 1
         fi
-        for offset in 0 1; do
-            ffmpeg -loglevel error -f s16le -ar 16000 -ac 1 -ss "$((30*offset))" \
-                -i "$LONG_MEETINGS/$name.pcm" -t 30 "$clips/$name-long$offset.wav"
+        for ((offset=0; offset<60; offset+=seconds)); do
+            ffmpeg -loglevel error -f s16le -ar 16000 -ac 1 -ss "$offset" \
+                -i "$meetings/$name.pcm" -t "$seconds" "$clips/$name-long$offset.wav"
         done
     done
     samplesets=(jfk)
@@ -66,8 +74,7 @@ phone push "$gguf" "$dir/nano.gguf"
 phone push "$clips"/* graphs/{pre,{0..23},final,boundary}.tflite mobile/bin/transcribe-cli libpixel.so \
     android_arm64/{libLiteRt.so,libLiteRtDispatch_GoogleTensor.so,libLiteRtCompilerPlugin_google_tensor.so} "$dir/"
 cmd='taskset 3c ./transcribe-cli --timestamps word --threads 4 -m nano.gguf'
-envs="LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir"
-if [[ $frames = 384 ]]; then envs="$envs ZIRMETO_LONG_WINDOW=1"; fi
+envs="LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir $window_flag"
 phone shell "cd $dir && chmod +x transcribe-cli && $envs ZIRMETO_COMPACT=1 $cmd jfk.wav" >cold.log 2>&1
 for order in forward reverse; do
     modes="cpu dense compact prime"
@@ -96,8 +103,7 @@ if [[ ${REPLAY:-0} = 1 ]]; then
         set -- \"\$name\"/*/*.tflite
         [ \"\$#\" = 1 ] && [ -f \"\$1\" ] && cp \"\$1\" \"compiled/\$name.tflite\" || exit 1
     done && wc -c compiled/*.tflite | tail -1"
-    settings="LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir/compiled ZIRMETO_PRECOMPILED=1 ZIRMETO_COMPACT=1"
-    if [[ $frames = 384 ]]; then settings="$settings ZIRMETO_LONG_WINDOW=1"; fi
+    settings="LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir/compiled ZIRMETO_PRECOMPILED=1 ZIRMETO_COMPACT=1 $window_flag"
     for pass in 1 2; do
         phone shell "cd $dir && $settings taskset 80 ./transcribe-cli --timestamps word --threads 1 -m nano.gguf \
             --style $style --batch list --batch-jsonl" >"replay-$pass.log" 2>&1

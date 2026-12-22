@@ -259,7 +259,7 @@ def stage(weights, name, frames, masked=False):
         y = g.fc(g.rms(0, ".final_norm"), "_dec_proj")
     else:
         y = g.ffn(g.conv(g.attention(g.ffn(0, "ff1"))), "ff2")
-    if frames == 384 and name == "23":
+    if frames in (192, 384) and name == "23":
         # Keep the last residual stream inside the graph and project directly.
         g.w = {k.removeprefix("enc"): gguf.dequantize(t.data, t.tensor_type)
                for k, t in weights.items() if k in ("enc.final_norm.weight", "enc_dec_proj.weight")}
@@ -272,7 +272,7 @@ if __name__ == "__main__":
     p.add_argument("model", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--masked", action="store_true", help="Add valid-frame inputs to encoder blocks")
-    p.add_argument("--frames", type=int, default=64, choices=[32, 64, 384])
+    p.add_argument("--frames", type=int, default=64, choices=[32, 64, 192, 384])
     p.add_argument(
         "--stages", nargs="+", default=["pre", *map(str, range(24)), "final"]
     )

@@ -31,7 +31,7 @@ def check(weights, name, valid, window=64):
     ]).astype(np.float32)
     actual = run(stage(weights, name, window, masked=True), x, mask)
     expected = run(stage(weights, name, valid), x[:n])
-    if name == "23" and window == 384:
+    if name == "23" and window in (192, 384) and valid not in (192, 384):
         expected = run(stage(weights, "final", valid), expected)
     np.testing.assert_allclose(actual[:valid], expected, atol=1e-4, rtol=1e-4)
 
@@ -41,4 +41,7 @@ if __name__ == "__main__":
     for block in ("pre", "0", "18", "23"):
         for length in (1, 31, 63, 64):
             check(weights, block, length)
+        # A three-second span and the longest app span and the full graph.
+        for length in (38, 188, 192):
+            check(weights, block, length, window=192)
         check(weights, block, 375, window=384)

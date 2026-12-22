@@ -66,26 +66,27 @@
      bool         heads         = false;
      DumpLevel    dump          = DumpLevel::None;
      bool         long_form     = false;
-@@ -744,6 +752,79 @@
+@@ -744,6 +752,80 @@
                    k == BackendKind::Sycl || k == BackendKind::OtherGpu;
      }
      cfg.dw_direct   = cfg.gpu || m->quantized_weights;
 +#if defined(__ANDROID__) || defined(ZI_PIXEL_APP)
-+    // The app plugin uses a fixed, precompiled 384-frame compact pack.
++    // The app plugin uses a fixed, precompiled 192-frame compact pack.
 +    // A failed attempt falls through to the regular graph with the original mel.
 +#ifdef ZI_PIXEL_APP
 +    static std::atomic<bool> disabled{false};
-+    // The full fixed graph costs more than CPU for brief speech. Require
-+    // nine seconds of real input, independent of mel padding.
-+    const bool eligible = !opt.cpu_retry && n_samples >= 9u * hp.fe_sample_rate;
++    // Measure real speech duration independently of mel padding. The
++    // fixed graph is too expensive for brief windows.
++    const bool eligible = !opt.cpu_retry && n_samples >= 3u * hp.fe_sample_rate;
 +    const char * root = eligible && !disabled.load() ? std::getenv("ZIRMETO_PIXEL_ENCODER") : nullptr;
-+    constexpr int window = 384;
++    constexpr int window = 192;
 +    constexpr bool compact = true;
 +    if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
 +#else
 +    const bool compact = std::getenv("ZIRMETO_COMPACT") != nullptr;
 +    const char * root = std::getenv("ZIRMETO_PIXEL_ENCODER");
-+    const int window = std::getenv("ZIRMETO_LONG_WINDOW") ? 384 : 64;
++    const int window = std::getenv("ZIRMETO_MEETING_WINDOW") ? 192 :
++                       std::getenv("ZIRMETO_LONG_WINDOW") ? 384 : 64;
 +#endif
 +    out.pixel_states.clear();
 +    const bool pixel = root && !cfg.gpu && !opt.long_form && opt.dump == DumpLevel::None &&
@@ -100,8 +101,8 @@
 +#else
 +        static void * plugin = dlopen("libpixel.so", RTLD_NOW);
 +#endif
-+        using Encode = bool (*)(const char *, const float *, int, float *, int, float *, int, float *);
-+        static auto encode = plugin ? reinterpret_cast<Encode>(dlsym(plugin, "pixel_encode_timed")) : nullptr;
++        using Encode = bool (*)(const char *, const float *, int, float *, int, float *, int, float *, int, bool);
++        static auto encode = plugin ? reinterpret_cast<Encode>(dlsym(plugin, "pixel_encode_timed_v2")) : nullptr;
 +
 +        out.T_valid = subsample_length(out.n_mel_valid, hp);
 +        out.T_full = subsample_length(T_mel, hp);
@@ -112,7 +113,7 @@
 +        }
 +        if (!encode || !encode(root, s->mel_buf.data(), T_mel, out.enc_dec.data(),
 +                    hp.ctc_layer, opt.heads ? ctc.data() : nullptr,
-+                    hp.wbh_layer, opt.heads ? boundary.data() : nullptr)) {
++                    hp.wbh_layer, opt.heads ? boundary.data() : nullptr, window, compact)) {
 +#ifdef ZI_PIXEL_APP
 +            disabled.store(true);
 +            std::fprintf(stderr, "Pixel TPU unavailable, using CPU\n");
@@ -124,7 +125,7 @@
 +            if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
 +#endif
 +            out.enc_dec.resize(out.T_valid * 1024);
-+            std::fprintf(stderr, "Pixel TPU: %d mel, %d stages, heads %d\n", T_mel, window == 384 ? 25 : 26, opt.heads);
++            std::fprintf(stderr, "Pixel TPU: %d mel, %d stages, heads %d\n", T_mel, window == 64 ? 26 : 25, opt.heads);
 +            if (!opt.heads) {
 +                out.ctc.clear();
 +                out.wbh.clear();
@@ -146,7 +147,7 @@
      EncoderGraph eg = build_encoder_graph(s->compute_ctx, m->weights, hp, cfg);
      out.T_full      = eg.T_full;
      out.T_valid     = eg.T_valid;
-@@ -767,6 +848,13 @@
+@@ -767,6 +849,13 @@
              s, eg.graph,
              [&]() {
                  ggml_backend_tensor_set(eg.mel_in, s->mel_buf.data(), 0, s->mel_buf.size() * sizeof(float));
@@ -160,7 +161,7 @@
                  fill_encoder_inputs(eg, hp, dump_rope ? &cos_tab : nullptr, dump_rope ? &sin_tab : nullptr);
              },
              "encoder");
-@@ -774,10 +862,13 @@
+@@ -774,10 +863,13 @@
          return st;
      }
      out.enc_us = ggml_time_us() - t_enc0;
@@ -175,7 +176,7 @@
      if (opt.heads) {
          out.ctc.resize(static_cast<size_t>(hp.ctc_n_classes) * out.T_full);
          ggml_backend_tensor_get(eg.ctc_logits, out.ctc.data(), 0, out.ctc.size() * sizeof(float));
-@@ -1118,8 +1209,43 @@
+@@ -1118,8 +1210,43 @@
      ap.window_frames       = hp.ts_window_frames;
      ap.penalty             = hp.ts_penalty;
      ap.min_duration_frames = hp.ts_min_duration;
@@ -221,7 +222,7 @@
      pr.words               = std::move(ao.words);
      pr.align_error         = ao.error;
      if (dump && !ao.frame_labels.empty()) {
-@@ -1300,6 +1426,18 @@
+@@ -1300,6 +1427,18 @@
          dr.dump      = dump;
          dr.long_form = long_form;
          st           = decode_streams(s, m, { &enc }, dr, outs);

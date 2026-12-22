@@ -18,15 +18,16 @@
 namespace {
 // One model per process. Buffer sizes are checked against the loaded graphs.
 #ifdef ZI_PIXEL_APP
-constexpr int window = 384;
+constexpr int window = 192;
 constexpr bool compact = true;
 #else
-const int window = std::getenv("ZIRMETO_LONG_WINDOW") ? 384 : 64;
+const int window = std::getenv("ZIRMETO_MEETING_WINDOW") ? 192 :
+                   std::getenv("ZIRMETO_LONG_WINDOW") ? 384 : 64;
 const bool compact = std::getenv("ZIRMETO_COMPACT") != nullptr;
 #endif
 const int steps = window * 8;
-// The 384-frame graph fuses the projection into the final block.
-const int last = window == 384 ? 24 : 25;
+// Both meeting sizes fuse the projection into the final block.
+const int last = window == 64 ? 25 : 24;
 
 #define CHECK(call) do { auto status = (call); if (status != kLiteRtStatusOk) { \
     fprintf(stderr, "LiteRT %s failed %d\n", #call, int(status)); return false; } } while (0)
@@ -216,8 +217,12 @@ struct Encoder : Runtime {
 };
 }  // namespace
 
-extern "C" bool pixel_encode_timed(const char* root, const float* input, int frames, float* out,
-                                    int ctc_layer, float* ctc, int wbh_layer, float* boundary) {
+// The host allocates all three outputs. Reject a stale host or a different
+// graph configuration before initializing LiteRT or touching any output.
+extern "C" bool pixel_encode_timed_v2(const char* root, const float* input, int frames, float* out,
+                                      int ctc_layer, float* ctc, int wbh_layer, float* boundary,
+                                      int host_window, bool host_compact) {
+    if (host_window != window || host_compact != compact) return false;
     static std::mutex lock;
     std::lock_guard<std::mutex> guard(lock);
     static auto encoder = std::make_unique<Encoder>();
