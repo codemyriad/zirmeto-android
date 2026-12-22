@@ -73,6 +73,7 @@ fun NoteScreen(
     val draftFollow = rememberSaveable(state.noteId) { mutableStateOf(true) }
     var followLiveRequest by remember(state.noteId) { mutableIntStateOf(0) }
     MeetingFindPosition(search != null, state.usesMeetingLayout(), listState, state.turns.firstOrNull()?.id)
+    DraftScrollContinuity(state, listState)
     val scrolled by remember { derivedStateOf { listState.pastTop() } }
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
     val followLive = state.mode is NoteMode.Processing && search == null && state.turns.isNotEmpty() &&
@@ -231,8 +232,8 @@ internal fun ColumnScope.ReadAndListenBody(
     onEvent: (NoteEvent) -> Unit,
 ) {
     val scrollingHeader = state.mode == NoteMode.Reading && state.search == null
-    if (!scrollingHeader) {
-        if (state.mode != NoteMode.Reading) state.chips?.let { NoteChipsRow(it, onEvent) }
+    if (state.mode != NoteMode.Reading && state.search == null) {
+        state.chips?.let { NoteChipsRow(it, onEvent) }
         MeetingBanners(state, onEvent)
         MarkedMomentsCard(state.moments, onEvent, canSeek = state.playback != null)
     }

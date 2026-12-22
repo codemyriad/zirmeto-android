@@ -5,6 +5,7 @@ package io.codemyriad.zirmeto.ui.note
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,6 +51,9 @@ import io.codemyriad.zirmeto.ui.components.display
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 
 /** The large step that scrolls the draft to its end; the list stops at the end. */
@@ -172,7 +177,9 @@ private fun ColumnScope.DraftList(
     onEvent: (NoteEvent) -> Unit,
 ) {
     val card = (state.mode as? NoteMode.Processing)?.card
-    DraftScrollEffects(state, listState, follow, followLiveRequest)
+    var momentScrollSeq by remember(state.noteId) { mutableIntStateOf(0) }
+    var momentScroll by remember(state.noteId) { mutableStateOf<MomentScrollRequest?>(null) }
+    DraftScrollEffects(state, listState, follow, followLiveRequest, momentScroll)
     var detailsOpen by rememberSaveable(state.noteId) { mutableStateOf(false) }
     LaunchedEffect(card != null) {
         if (card == null) detailsOpen = false
@@ -183,7 +190,7 @@ private fun ColumnScope.DraftList(
             QueuedCard(queued.ahead, onRemove = { onEvent(NoteEvent.RemoveFromQueue) }, modifier = TopItemPadding)
         }
         if (card != null) {
-            val statusSurface = if (scrolled || state.search != null) {
+            val surface = if (scrolled || state.search != null) {
                 ZirmetoTheme.colors.meetingSurface
             } else {
                 ZirmetoTheme.colors.bg
@@ -193,15 +200,14 @@ private fun ColumnScope.DraftList(
                 stopBusy = state.mode.stopBusy, // card != null: the mode is Processing
                 onDetails = { detailsOpen = true },
                 onStop = { onEvent(NoteEvent.Stop) },
-                modifier = Modifier.background(statusSurface),
+                modifier = Modifier.background(surface),
             )
             if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
         }
-        if (state.search != null) {
-            MeetingBanners(state, onEvent)
-            MarkedMomentsCard(state.moments, onEvent, canSeek = state.playback != null)
+        DraftItems(state, listState, bottom, onEvent) { index ->
+            follow.value = false
+            momentScroll = MomentScrollRequest(++momentScrollSeq, index)
         }
-        DraftItems(state, listState, bottom, onEvent)
     }
     if (detailsOpen && card != null) {
         TranscribingDetails(
@@ -217,54 +223,84 @@ private fun ColumnScope.DraftList(
     }
 }
 
-/** Tracks user scrolling to disengage auto-follow and jumps to the live bottom on new turns or Follow live taps. */
+private data class MomentScrollRequest(val seq: Int, val index: Int)
+
+/**
+ * Tracks user drags to disengage auto-follow immediately, isolates [MutatorMutex] scroll cancellations from user
+ * gestures so the collector stays alive, and handles Follow live and covered-moment jumps.
+ */
 @Composable
 private fun DraftScrollEffects(
     state: NoteUiState,
     listState: LazyListState,
     follow: MutableState<Boolean>,
     followLiveRequest: Int,
+    momentScroll: MomentScrollRequest?,
 ) {
     var stick by follow
-    var programmaticScroll by remember { mutableStateOf(false) }
+    var programmatic by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) stick = false }
+    }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
             .drop(1)
-            .collect { scrolling -> if (!scrolling && !programmaticScroll) stick = !listState.canScrollForward }
+            .collect { scrolling -> if (!scrolling && !programmatic) stick = !listState.canScrollForward }
     }
     val currentTurns by rememberUpdatedState(state.turns)
     val searching by rememberUpdatedState(state.search != null)
     LaunchedEffect(listState) {
         // drop(1): the turns shown on opening do not scroll; only new text does.
-        snapshotFlow { currentTurns }
-            .drop(1)
-            .collect { latest ->
-                if (stick && !searching && latest.isNotEmpty()) {
-                    programmaticScroll = true
-                    try {
-                        val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                        listState.scrollToItem(last)
-                        listState.scrollBy(TO_END_PX)
-                    } finally {
-                        programmaticScroll = false
-                    }
+        snapshotFlow { currentTurns }.drop(1).collect { latest ->
+            if (stick && !searching && latest.isNotEmpty()) {
+                programmatic = true
+                val done = try {
+                    listState.scrollDraftToEnd()
+                } finally {
+                    programmatic = false
                 }
+                if (!done) stick = false
             }
+        }
     }
     LaunchedEffect(followLiveRequest) {
         if (followLiveRequest > 0 && currentTurns.isNotEmpty()) {
             stick = true
-            programmaticScroll = true
-            try {
-                val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                listState.scrollToItem(last)
-                listState.scrollBy(TO_END_PX)
+            programmatic = true
+            val done = try {
+                listState.scrollDraftToEnd()
             } finally {
-                programmaticScroll = false
-                stick = true
+                programmatic = false
             }
+            if (!done) stick = false
         }
     }
+    LaunchedEffect(momentScroll) {
+        val request = momentScroll ?: return@LaunchedEffect
+        stick = false
+        programmatic = true
+        try {
+            listState.scrollToItem(request.index)
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+        } finally {
+            programmatic = false
+        }
+    }
+}
+
+/**
+ * Scrolls the draft to its end, swallowing only a [MutatorMutex] interruption from a concurrent user drag while still
+ * propagating cancellation of the owning coroutine scope.
+ */
+private suspend fun LazyListState.scrollDraftToEnd(): Boolean = try {
+    val last = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+    scrollToItem(last)
+    scrollBy(TO_END_PX)
+    true
+} catch (cancelled: CancellationException) {
+    currentCoroutineContext().ensureActive()
+    false
 }
 
 /** The scrolling [MeetingHeader] and keyed draft turns on [ZirmetoTheme.colors.meetingSurface]. */
@@ -274,12 +310,22 @@ private fun ColumnScope.DraftItems(
     listState: LazyListState,
     bottom: Dp,
     onEvent: (NoteEvent) -> Unit,
+    onScrollToTurn: (Int) -> Unit,
 ) {
     val c = ZirmetoTheme.colors
     val turns = state.turns
     val scrollingHeader = state.search == null
     val headerItems = if (scrollingHeader) 1 else 0
     val matches = remember(state.search) { state.search?.byTurn() ?: emptyMap() }
+    val momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = if (state.playback == null) {
+        { moment ->
+            coveredTurnIndex(turns, moment.atMs)?.let { turnIndex ->
+                { onScrollToTurn(turnIndex + headerItems) }
+            }
+        }
+    } else {
+        null
+    }
     SearchScroll(turns, state.search, listState, headerItems)
     LazyColumn(
         modifier = Modifier
@@ -296,7 +342,9 @@ private fun ColumnScope.DraftItems(
         contentPadding = PaddingValues(bottom = 16.dp + bottom),
     ) {
         if (scrollingHeader) {
-            item(key = Int.MIN_VALUE, contentType = "meeting-header") { MeetingHeader(state, onEvent) }
+            item(key = Int.MIN_VALUE, contentType = "meeting-header") {
+                MeetingHeader(state, onEvent, momentAction = momentAction)
+            }
         }
         items(turns, key = { it.id }, contentType = { "turn" }) { turn ->
             DraftTurn(turn, matches = matches[turn.id] ?: TurnMatches.None, onEvent = onEvent)

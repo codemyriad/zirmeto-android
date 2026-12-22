@@ -52,6 +52,7 @@ internal fun MarkedMomentsCard(
     onEvent: (NoteEvent) -> Unit,
     modifier: Modifier = Modifier,
     canSeek: Boolean = true,
+    momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = null,
 ) {
     if (moments.isEmpty()) return
     val c = ZirmetoTheme.colors
@@ -98,33 +99,25 @@ internal fun MarkedMomentsCard(
         if (expanded) {
             moments.forEach { moment ->
                 HorizontalDivider(color = c.line)
-                MarkedMomentRow(moment = moment, canSeek = canSeek, onEvent = onEvent)
+                val scroll = if (canSeek) null else momentAction?.invoke(moment)
+                MarkedMomentRow(moment, canSeek, scroll, onEvent)
             }
         }
     }
 }
 
 @Composable
-private fun MarkedMomentRow(moment: MarkedMomentUi, canSeek: Boolean, onEvent: (NoteEvent) -> Unit) {
+private fun MarkedMomentRow(
+    moment: MarkedMomentUi,
+    canSeek: Boolean,
+    scrollAction: (() -> Unit)?,
+    onEvent: (NoteEvent) -> Unit,
+) {
     val c = ZirmetoTheme.colors
     val t = ZirmetoTheme.type
     val clock = Durations.clock(moment.atMs)
-    val seekDescription = stringResource(R.string.ui_moments_seek_a11y, clock)
     val preview = momentPreviewText(moment)
-    val rowModifier = if (canSeek) {
-        Modifier
-            .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClickLabel = seekDescription) {
-                onEvent(NoteEvent.SeekToMoment(moment.atMs))
-            }
-            .semantics(mergeDescendants = true) { contentDescription = seekDescription }
-            .padding(vertical = 10.dp)
-    } else {
-        Modifier
-            .heightIn(min = 48.dp)
-            .semantics(mergeDescendants = true) {}
-            .padding(vertical = 10.dp)
-    }
+    val rowModifier = momentRowModifier(moment.atMs, clock, preview, canSeek, scrollAction, onEvent)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -134,7 +127,10 @@ private fun MarkedMomentRow(moment: MarkedMomentUi, canSeek: Boolean, onEvent: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.weight(1f).then(rowModifier),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("marked-moment-content-${moment.id}")
+                .then(rowModifier),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -153,6 +149,40 @@ private fun MarkedMomentRow(moment: MarkedMomentUi, canSeek: Boolean, onEvent: (
             tint = c.text2,
         )
     }
+}
+
+@Composable
+@Suppress("LongParameterList") // Timestamp, display text, interaction mode, scroll handler and events.
+private fun momentRowModifier(
+    atMs: Long,
+    clock: String,
+    preview: String?,
+    canSeek: Boolean,
+    scrollAction: (() -> Unit)?,
+    onEvent: (NoteEvent) -> Unit,
+): Modifier = when {
+    canSeek -> {
+        val seekDescription = stringResource(R.string.ui_moments_seek_a11y, clock)
+        Modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = seekDescription) {
+                onEvent(NoteEvent.SeekToMoment(atMs))
+            }
+            .semantics(mergeDescendants = true) { contentDescription = seekDescription }
+            .padding(vertical = 10.dp)
+    }
+    scrollAction != null -> {
+        val markedAt = stringResource(R.string.ui_moments_marked_at_a11y, clock)
+        Modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button) { scrollAction() }
+            .semantics(mergeDescendants = true) { if (preview == null) contentDescription = markedAt }
+            .padding(vertical = 10.dp)
+    }
+    else -> Modifier
+        .heightIn(min = 48.dp)
+        .semantics(mergeDescendants = true) {}
+        .padding(vertical = 10.dp)
 }
 
 private fun momentPreviewText(moment: MarkedMomentUi): String? = when {

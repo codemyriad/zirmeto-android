@@ -323,7 +323,7 @@ class LibraryViewModelTest {
             viewModel.onEvent(LibraryEvent.Record)
             assertEquals(LibraryEffect.OpenRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.ReturnToRecording)
-            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.Import)
             assertEquals(LibraryEffect.PickAudio, awaitItem())
         }
@@ -350,15 +350,15 @@ class LibraryViewModelTest {
         val viewModel = viewModel()
         viewModel.effects.test {
             viewModel.onEvent(LibraryEvent.OpenNote("rec"))
-            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.Query("standup"))
             viewModel.onEvent(LibraryEvent.OpenNote("rec"))
-            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.OpenNote("other"))
             assertEquals(LibraryEffect.OpenNote(NoteKey("other", "standup")), awaitItem())
             ports.recording.value = RecordingState.Finishing(noteId = "rec", title = "Standup", elapsedMs = 45_000)
             viewModel.onEvent(LibraryEvent.OpenNote("rec"))
-            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
         }
     }
 

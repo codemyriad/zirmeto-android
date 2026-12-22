@@ -55,7 +55,11 @@ import kotlin.math.min
  * names just under it; when the names wrap, their lines stay 8 dp apart so they read as one group.
  */
 @Composable
-internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
+internal fun MeetingHeader(
+    state: NoteUiState,
+    onEvent: (NoteEvent) -> Unit,
+    momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = null,
+) {
     val c = ZirmetoTheme.colors
     val speakers = remember(state.meetingSpeakers, state.turns) {
         state.meetingSpeakers.ifEmpty {
@@ -97,7 +101,12 @@ internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
             NoteChipsRow(it, onEvent, showSpeakerCount = !state.usesMeetingLayout() || speakers.isEmpty())
         }
         MeetingBanners(state, onEvent)
-        MarkedMomentsCard(state.moments, onEvent, canSeek = state.playback != null)
+        MarkedMomentsCard(
+            moments = state.moments,
+            onEvent = onEvent,
+            canSeek = state.playback != null,
+            momentAction = momentAction,
+        )
         HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-header-divider"))
     }
 }

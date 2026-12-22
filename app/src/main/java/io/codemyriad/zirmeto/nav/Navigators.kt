@@ -20,7 +20,8 @@ internal fun libraryNavigator(backStack: NavBackStack<NavKey>) = object : Librar
         if (backStack.lastOrNull() != key) backStack.replaceWith(backStack.take(1) + key)
     }
 
-    override fun openRecording() = backStack.replaceWith(DeepLinks.recording(backStack, returnOnly = false))
+    override fun openRecording(returnOnly: Boolean) =
+        backStack.replaceWith(DeepLinks.recording(backStack, returnOnly = returnOnly))
 }
 
 /** The Note screen's navigation: back pops it; after Move to trash only the Library stays. */

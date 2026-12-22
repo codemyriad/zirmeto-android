@@ -6,5 +6,5 @@ import androidx.navigation3.runtime.NavKey
 interface LibraryNavigator {
     fun open(key: NavKey)
 
-    fun openRecording()
+    fun openRecording(returnOnly: Boolean = false)
 }
