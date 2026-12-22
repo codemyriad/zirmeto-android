@@ -6,8 +6,11 @@ import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
 import io.codemyriad.zirmeto.ui.components.SnackbarSpec
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.TurnUi
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.components.WordRef
 import io.codemyriad.zirmeto.ui.format.DayLabel
+import io.codemyriad.zirmeto.ui.recording.RecordingHint
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import io.codemyriad.zirmeto.ui.theme.SpeakerTone
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -73,9 +76,13 @@ data class NoteSubtitleUi(
  */
 enum class ProvenanceUi { IMPORTED, IMPORTED_OTHER_DEVICE }
 
-/** The mode of the Note screen (features.md section 3, table). */
+/** The mode of the Note screen (features.md section 3, table; D130). */
 sealed interface NoteMode {
     data object Loading : NoteMode
+
+    /** An active or stopping recording on the unified Meeting screen (D130). */
+    @Immutable
+    data class Recording(val recording: RecordingBarUi) : NoteMode
 
     /** A plain note or one without consent: the PLAIN_AUDIO banner and the player. */
     data object AudioOnly : NoteMode
@@ -232,8 +239,18 @@ data class MeetingSpeakerUi(
     val startMs: Long = 0,
 )
 
+/** Live capture state shown in the unified Meeting screen's recording strip and bottom dock (D130). */
+@Immutable
+data class RecordingBarUi(
+    val phase: RecordingPhase,
+    val elapsedMs: Long,
+    val levels: WaveformLevels = WaveformLevels.Empty,
+    val hint: RecordingHint? = null,
+)
+
 /** Modes that render the live or saved draft list rather than a sealed document. */
-internal fun NoteUiState.showsDraftList(): Boolean = mode is NoteMode.Processing || mode is NoteMode.Paused ||
+internal fun NoteUiState.showsDraftList(): Boolean = mode is NoteMode.Recording || mode is NoteMode.Processing ||
+    mode is NoteMode.Paused ||
     (mode is NoteMode.Failed && !mode.overDocument) ||
     (mode is NoteMode.Queued && !mode.overDocument && turns.isNotEmpty())
 

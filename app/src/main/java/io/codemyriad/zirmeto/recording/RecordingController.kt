@@ -170,6 +170,7 @@ class RecordingController(private val parts: Parts) {
             when (current) {
                 is RecordingState.Starting -> current.copy(title = title)
                 is RecordingState.Active -> current.copy(title = title)
+                is RecordingState.Finishing -> current.copy(title = title, titleFinal = true)
                 else -> current
             }
         }
@@ -470,7 +471,9 @@ class RecordingController(private val parts: Parts) {
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
                 guarded("save the recording") {
-                    val name = NoteTitles.clean(typed)
+                    val latest = (mutableState.value as? RecordingState.Finishing)
+                        ?.takeIf { it.noteId == current.noteId }?.title ?: typed
+                    val name = NoteTitles.clean(latest)
                     if (name == null || name == fallbackTitle) {
                         notes.defaultName(current.noteId, fallbackTitle)
                     } else {

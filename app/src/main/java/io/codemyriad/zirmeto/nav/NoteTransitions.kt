@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -96,6 +97,9 @@ private class MapNoteBounds : NoteBounds {
 private fun Scene<*>.isLibraryScene(): Boolean =
     entries.lastOrNull()?.contentKey?.toString()?.startsWith("LibraryKey") == true
 
+private fun Scene<*>.isRecordingScene(): Boolean =
+    entries.lastOrNull()?.contentKey?.toString()?.startsWith("RecordingKey") == true
+
 internal fun Scene<*>.noteIdOrNull(): String? =
     entries.lastOrNull()?.contentKey?.toString()
         ?.takeIf { it.startsWith("NoteKey(") }
@@ -118,6 +122,10 @@ internal class NoteMorph {
  * slide of [push]. Every other push is the standard horizontal [push].
  */
 internal fun <S : Scene<*>> AnimatedContentTransitionScope<S>.appPush(morph: NoteMorph): ContentTransform {
+    if (initialState.isRecordingScene() && targetState.noteIdOrNull() != null) {
+        morph.noteId = null
+        return (EnterTransition.None togetherWith ExitTransition.None).apply { targetContentZIndex = 1f }
+    }
     val noteId = targetState.noteIdOrNull()?.takeIf { initialState.isLibraryScene() }
     morph.noteId = noteId
     if (noteId == null) return push()

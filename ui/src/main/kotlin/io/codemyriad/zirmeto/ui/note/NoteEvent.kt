@@ -131,4 +131,19 @@ sealed interface NoteEvent {
 
     /** Undo on the snackbar after the speakers were saved (D112 / L-86): every change of that Save goes back. */
     data object SnackbarUndo : NoteEvent
+
+    /** Toggle pause/resume on the active recording (D130). */
+    data object RecordingPauseResume : NoteEvent
+
+    /** Stop the active recording and transition into transcribing on the same screen (D130). */
+    data object RecordingFinish : NoteEvent
+
+    /** Mark a moment at the current recording timestamp (D116, D130). */
+    data object RecordingMarkMoment : NoteEvent
+
+    /** Return to the Library from the bottom recording controls while keeping capture active (D130). */
+    data object RecordingOpenLibrary : NoteEvent
+
+    /** Open app settings when microphone permission is off (D130). */
+    data object RecordingOpenSettings : NoteEvent
 }

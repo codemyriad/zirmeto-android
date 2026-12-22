@@ -76,8 +76,8 @@ fun NoteScreen(
     DraftScrollContinuity(state, listState)
     val scrolled by remember { derivedStateOf { listState.pastTop() } }
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
-    val followLive = state.mode is NoteMode.Processing && search == null && state.turns.isNotEmpty() &&
-        !draftFollow.value && canScrollForward
+    val followLive = (state.mode is NoteMode.Processing || state.mode is NoteMode.Recording) &&
+        search == null && state.turns.isNotEmpty() && !draftFollow.value && canScrollForward
     Column(
         modifier
             .fillMaxSize()
@@ -106,7 +106,7 @@ fun NoteScreen(
                 onEvent = onEvent,
             )
         }
-        NotePlayer(state, onEvent)
+        NoteBottomDock(state, onEvent)
     }
     // Predictive Back previews the note before Settings has popped. A sheet or dialog
     // would take window focus and cancel the gesture. The ViewModel keeps the edit.
@@ -115,12 +115,17 @@ fun NoteScreen(
 
 private fun LazyListState.pastTop(): Boolean = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
 
-/** The player at the bottom. QA 25 Nov, as on iPhone: while Find has the keyboard up, it hides for the matches. */
+/** The bottom dock: recording controls while recording, or the player when playback is available. */
 @OptIn(ExperimentalLayoutApi::class) // WindowInsets.isImeVisible
 @Composable
-private fun NotePlayer(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
-    val playback = state.playback ?: return
+private fun NoteBottomDock(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
     if (state.search != null && WindowInsets.isImeVisible) return
+    val recording = (state.mode as? NoteMode.Recording)?.recording
+    if (recording != null) {
+        RecordingDock(recording = recording, momentCount = state.moments.size, onEvent = onEvent)
+        return
+    }
+    val playback = state.playback ?: return
     PlaybackBar(
         positionMs = playback.positionMs,
         durationMs = playback.durationMs,
@@ -135,7 +140,7 @@ private fun NotePlayer(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
     )
 }
 
-/** Native header actions stay fixed; Reading and draft modes share [MeetingTopBar]. */
+/** Native header actions stay fixed; Reading, Recording and draft modes share [MeetingTopBar]. */
 @Composable
 private fun NoteHeader(state: NoteUiState, scrolled: Boolean, onEvent: (NoteEvent) -> Unit) {
     val search = state.search
@@ -145,7 +150,7 @@ private fun NoteHeader(state: NoteUiState, scrolled: Boolean, onEvent: (NoteEven
             state = state,
             scrolled = scrolled,
             onEvent = onEvent,
-            showDivider = state.mode !is NoteMode.Processing,
+            showDivider = state.mode !is NoteMode.Processing && state.mode !is NoteMode.Recording,
         )
         else -> NoteTopBar(state, onEvent)
     }
@@ -164,6 +169,7 @@ private fun BoxScope.NoteFloating(
     onEvent: (NoteEvent) -> Unit,
 ) {
     val playback = state.playback
+    val hasBottomDock = playback != null || state.mode is NoteMode.Recording
     val followPlayback = playback != null && !playback.following && playback.playing
     val chip = followPlayback || followLive
     if (followPlayback) {
@@ -181,7 +187,7 @@ private fun BoxScope.NoteFloating(
             onClick = onFollowLive,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .then(if (hasBottomDock) Modifier else Modifier.navigationBarsPadding())
                 .padding(bottom = 8.dp)
                 .testTag("follow-live-chip"),
         )
@@ -190,11 +196,11 @@ private fun BoxScope.NoteFloating(
         spec = state.snackbar,
         onTimeout = { onEvent(NoteEvent.SnackbarTimeout) },
         onUndo = { onEvent(NoteEvent.SnackbarUndo) },
-        // Without the player the box reaches the bottom of the window, so it keeps clear of the navigation bar.
+        // Without a bottom dock the box reaches the bottom of the window, so it keeps clear of the navigation bar.
         // Over the chip, the snackbar sits 8 dp above the chip's 48 dp layout (the host adds 24 dp of its own).
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .then(if (playback == null) Modifier.navigationBarsPadding() else Modifier)
+            .then(if (hasBottomDock) Modifier else Modifier.navigationBarsPadding())
             .then(if (chip) Modifier.padding(bottom = SnackbarOverChip) else Modifier),
     )
 }

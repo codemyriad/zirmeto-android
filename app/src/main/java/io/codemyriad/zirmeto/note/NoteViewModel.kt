@@ -42,6 +42,9 @@ import io.codemyriad.zirmeto.playback.PlaybackSpeeds
 import io.codemyriad.zirmeto.playback.PlaybackState
 import io.codemyriad.zirmeto.processing.NoteJobState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
+import io.codemyriad.zirmeto.recording.AfterFinish
+import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
+import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerArgs
@@ -51,6 +54,7 @@ import io.codemyriad.zirmeto.ui.components.SnackbarKind
 import io.codemyriad.zirmeto.ui.components.SnackbarSpec
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.SuggestionUi
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.components.WordRef
 import io.codemyriad.zirmeto.ui.note.DocumentKindUi
 import io.codemyriad.zirmeto.ui.note.ExportKind
@@ -101,6 +105,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -310,9 +315,37 @@ class NoteViewModel(
         }
         .flowOn(compute)
 
+    private val ownRecording: Flow<Boolean> = ports.recording
+        .map { activeNoteId(it) == noteId }
+        .distinctUntilChanged()
+
+    private val recordingLive: Flow<NoteTranscript?> = combine(
+        ports.recording.map(::recordingLiveTarget).distinctUntilChanged(),
+        ports.liveTranscript,
+    ) { target, live -> target to live }
+        .scan(RecordingLiveFrame()) { frame, (target, live) -> nextRecordingLive(frame, target, live) }
+        .map { it.transcript }
+        .distinctUntilChanged()
+        .flowOn(compute)
+
+    private val recordingLevels: Flow<WaveformLevels> = ports.recording
+        .map { it is RecordingState.Active && it.noteId == noteId }
+        .distinctUntilChanged()
+        .flatMapLatest { active -> if (active) ports.recordingLevels else flowOf(WaveformLevels.Empty) }
+        .onStart { emit(WaveformLevels.Empty) }
+
+    private val peopleAndRecording: Flow<Pair<SavedVoices, RecordingCore>> = combine(
+        people,
+        ownRecording,
+        recordingLive,
+    ) { savedPeople, recording, liveTranscript ->
+        savedPeople to RecordingCore(recording, liveTranscript)
+    }
+
     private val core: StateFlow<Core?> =
-        combine(details, job, sealedTranscript, draftTranscript, people) { loaded, job, sealed, draft, people ->
-            Core(loaded, job, sealed, draft, people)
+        combine(details, job, sealedTranscript, draftTranscript, peopleAndRecording) {
+                loaded, job, sealed, draft, (people, recording) ->
+            Core(loaded, job, sealed, draft, people, recording.ownRecording, recording.transcript)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     private val matches: Flow<ImmutableList<TranscriptMatch>> = combine(
@@ -330,7 +363,8 @@ class NoteViewModel(
         ports.notices,
         ports.recording,
         ports.voiceModelReady.onStart { emit(false) },
-    ) { playback, facts, recording, voices -> Live(playback, facts, recording, voices) }
+        recordingLevels,
+    ) { playback, facts, recording, voices, levels -> Live(playback, facts, recording, voices, levels) }
 
     private val requiredFreeBytes: Flow<Long> = details
         .map { loaded -> loaded?.details?.job?.failure?.takeIf { JobFailure.downloadError(it) != null } }
@@ -347,6 +381,7 @@ class NoteViewModel(
     init {
         launch { ports.refreshIfStale(noteId) }
         launch { closeWhenGone() }
+        launch { followRecordingEnded() }
         launch { followPlayer() }
         launch { announcePlayerFailures() }
         saved.get<String>(KEY_NAME_SHEET)?.let { speaker -> launch { openNaming(speaker, restoring = true) } }
@@ -381,6 +416,18 @@ class NoteViewModel(
         val seekingMs: Long? = null,
         val voicesSaving: Boolean = false,
         val voicesError: Boolean = false,
+        val recordingEnded: RecordingOutcome? = null,
+    )
+
+    private data class RecordingCore(val ownRecording: Boolean, val transcript: NoteTranscript?)
+
+    private data class RecordingLiveTarget(val forThisNote: Boolean, val active: Boolean)
+
+    private data class RecordingLiveFrame(
+        val words: List<Word> = emptyList(),
+        val labels: Map<String, String> = emptyMap(),
+        val tentativeFromMs: Long? = null,
+        val transcript: NoteTranscript? = null,
     )
 
     private enum class SheetKind { ACTIONS, VERSIONS, INFO, NAME, VOICES }
@@ -448,6 +495,8 @@ class NoteViewModel(
         val sealed: SealedShown?,
         val draft: DraftShown?,
         val people: SavedVoices,
+        val ownRecording: Boolean = false,
+        val recordingLive: NoteTranscript? = null,
     ) {
         val details: NoteDetails? get() = loaded?.details
         val currentSealed: SealedShown?
@@ -465,6 +514,7 @@ class NoteViewModel(
         val shownLoaded: Boolean get() = currentSealed != null || draft != null
 
         fun shown(): NoteTranscript {
+            if (ownRecording) return recordingLive ?: NoteTranscript.EMPTY
             val mode = mode
             return if (NoteMapping.showsDraft(mode)) {
                 draft?.transcript ?: NoteTranscript.EMPTY
@@ -479,6 +529,7 @@ class NoteViewModel(
         val facts: NoticeFacts,
         val recording: RecordingState,
         val voiceModelReady: Boolean,
+        val recordingLevels: WaveformLevels = WaveformLevels.Empty,
     )
 
     private fun build(
@@ -490,21 +541,22 @@ class NoteViewModel(
     ): NoteUiState {
         val details = core?.details ?: return loading()
         val note = details.note
-        val mode = core.mode
-        val transcript = core.shown()
+        val mode = NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels) ?: core.mode
+        val transcript = if (mode is NoteMode.Recording) core.recordingLive ?: NoteTranscript.EMPTY else core.shown()
         val draft = NoteMapping.showsDraft(mode)
         val now = Instant.now(clock)
         val playback = playbackUi(details, mode, live.playback, ui)
         val ours = live.playback.noteId == noteId && !live.playback.failed
         val active = if (!draft && ours && playback != null) transcript.activeWord(playback.positionMs) else null
+        val title = recordingTitleOf(live.recording, noteId)?.ifBlank { null } ?: note.title
         return NoteUiState(
             noteId = noteId,
-            title = note.title,
+            title = title,
             subtitle = NoteMapping.subtitle(note, now, clock.zone, NoteMapping.selected(details)),
             mode = mode,
             readOnlyReason = NoteMapping.readOnly(details, mode, core.namingOpen),
             chips = if (draft) null else NoteMapping.chips(details),
-            banners = banners(details, core, live.facts, ui, freeBytes),
+            banners = banners(details, core, mode, live, ui, freeBytes),
             turns = transcript.turns,
             meetingSpeakers = transcript.meetingSpeakers,
             moments = momentsUi(details, transcript, draft),
@@ -560,17 +612,21 @@ class NoteViewModel(
         )
     }
 
-    @Suppress("CyclomaticComplexMethod") // one branch per banner source of features.md sections 3 and 13
+    @Suppress("CyclomaticComplexMethod", "LongParameterList") // one branch per banner source of features.md sections 3 and 13
     private fun banners(
         details: NoteDetails,
         core: Core,
-        facts: NoticeFacts,
+        mode: NoteMode,
+        live: Live,
         ui: Local,
         freeBytes: Long,
     ): ImmutableList<BannerSpec> {
         val note = details.note
-        val mode = core.mode
+        val facts = live.facts
         val list = mutableListOf<BannerSpec>()
+        if (mode is NoteMode.Recording || ui.recordingEnded != null) {
+            list += Notices.recording(state = live.recording, micOff = false, ended = ui.recordingEnded)
+        }
         when (mode) {
             NoteMode.AudioOnly -> {
                 // Audio longer than one transcription takes (architecture 3.7): say why, and offer no Transcribe.
@@ -695,7 +751,9 @@ class NoteViewModel(
             NoteEvent.RemoveFromQueue -> launch { ports.dequeue(noteId) }
             is NoteEvent.WordTap -> wordTap(event.word)
             is NoteEvent.PlayTurn -> launch { playTurn(event.turnId) }
-            is NoteEvent.SpeakerTap -> launch { openNaming(event.speakerId) }
+            is NoteEvent.SpeakerTap -> if (activeNoteId(ports.recording.value) != noteId) {
+                launch { openNaming(event.speakerId) }
+            }
             is NoteEvent.AcceptSuggestion -> launch { accept(event.speakerId, event.voiceId) }
             is NoteEvent.RejectSuggestion -> launch { reject(event.speakerId, event.voiceId) }
             NoteEvent.PlayPause -> if (playerFailed()) launch { retryPlayer(null) } else ports.togglePlay()
@@ -720,6 +778,9 @@ class NoteViewModel(
             is NoteEvent.SheetAction -> launch { sheetAction(event.action) }
             is NoteEvent.RenameConfirmed -> {
                 local.update { it.copy(dialog = null) }
+                if (activeNoteId(ports.recording.value) == noteId) {
+                    ports.setRecordingTitle(event.title)
+                }
                 launch { ports.rename(noteId, event.title) }
             }
             is NoteEvent.DateTimeConfirmed -> {
@@ -742,6 +803,11 @@ class NoteViewModel(
                 local.update { it.copy(snackbar = null) }
             }
             NoteEvent.SnackbarUndo -> undoSpeakers()
+            NoteEvent.RecordingPauseResume -> toggleRecordingPause()
+            NoteEvent.RecordingFinish -> finishActiveRecording()
+            NoteEvent.RecordingMarkMoment -> ports.markRecordingMoment()
+            NoteEvent.RecordingOpenLibrary -> emit(NoteEffect.Close)
+            NoteEvent.RecordingOpenSettings -> emit(NoteEffect.OpenNotificationSettings)
         }
     }
 
@@ -785,7 +851,7 @@ class NoteViewModel(
     private suspend fun followPlayer() {
         var opened: String? = null
         var signature: String? = null
-        val keys = combine(details, job, visible, ::playerKey)
+        val keys = combine(details, job, visible, ownRecording, ::playerKey)
             .distinctUntilChanged { a, b -> a.file == b.file && a.signature == b.signature }
         keys.collectLatest { key ->
             val file = key.file
@@ -816,11 +882,13 @@ class NoteViewModel(
         }
     }
 
-    private fun playerKey(loaded: Loaded?, job: NoteJobState?, shown: Boolean): PlayerKey {
+    private fun playerKey(loaded: Loaded?, job: NoteJobState?, shown: Boolean, recording: Boolean): PlayerKey {
         val details = loaded?.details
         val mode = details?.let { NoteMapping.mode(it, job, null) }
+        val playable = shown && !recording && details?.note?.audioKind != AudioKind.LIVE_CAPTURE &&
+            mode != null && NoteMapping.hasPlayer(mode)
         return PlayerKey(
-            file = details?.note?.audioFile?.takeIf { shown && mode != null && NoteMapping.hasPlayer(mode) },
+            file = details?.note?.audioFile?.takeIf { playable },
             signature = details?.note?.documentSignature,
             positionMs = details?.note?.positionMs ?: 0,
             hasWords = details?.let(::wordsKey)?.let { it.words > 0 } == true,
@@ -1023,8 +1091,8 @@ class NoteViewModel(
                 flowOf(false)
             } else {
                 combine(core, local) { core, ui ->
-                    core != null && !core.people.readOnly && ui.sheet == null && ui.dialog == null &&
-                        core.shown().meetingSpeakers.size > 1
+                    core != null && !core.ownRecording && !core.people.readOnly &&
+                        ui.sheet == null && ui.dialog == null && core.shown().meetingSpeakers.size > 1
                 }
             }
         }.distinctUntilChanged()
@@ -1111,7 +1179,8 @@ class NoteViewModel(
             NoteAction.SHARE_VTT -> share(ExportKind.VTT)
             NoteAction.RENAME -> {
                 closeSheet()
-                local.update { it.copy(dialog = NoteDialog.Rename(details.note.title)) }
+                val currentTitle = recordingTitleOf(ports.recording.value, noteId)?.ifBlank { null } ?: details.note.title
+                local.update { it.copy(dialog = NoteDialog.Rename(currentTitle)) }
             }
             NoteAction.STAR, NoteAction.UNSTAR -> {
                 closeSheet()
@@ -1270,8 +1339,15 @@ class NoteViewModel(
         val details = details.value?.details ?: return
         val kind = details.job?.kind ?: JobKind.TRANSCRIBE
         when (action) {
-            BannerAction.RESUME, BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN ->
-                transcribe(kind)
+            BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
+            BannerAction.RESUME -> {
+                if (activeNoteId(ports.recording.value) == noteId) {
+                    ports.resumeRecording()
+                } else {
+                    transcribe(kind)
+                }
+            }
+            BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN -> transcribe(kind)
             BannerAction.START_OVER -> local.update { it.copy(dialog = NoteDialog.StartOver) }
             BannerAction.TRANSCRIBE -> transcribe(JobKind.TRANSCRIBE, newVersionOf = details)
             BannerAction.TRANSCRIBE_AGAIN -> transcribeAgain(details)
@@ -2035,6 +2111,83 @@ class NoteViewModel(
         else -> null
     }
 
+    private fun recordingTitleOf(state: RecordingState, id: String): String? = when {
+        state is RecordingState.Active && state.noteId == id -> state.title
+        state is RecordingState.Finishing && state.noteId == id -> state.title
+        else -> null
+    }
+
+    private fun recordingLiveTarget(recorder: RecordingState): RecordingLiveTarget = when {
+        recorder is RecordingState.Active && recorder.noteId == noteId ->
+            RecordingLiveTarget(forThisNote = true, active = recorder.pause == null)
+        recorder is RecordingState.Finishing && recorder.noteId == noteId ->
+            RecordingLiveTarget(forThisNote = true, active = false)
+        else -> RecordingLiveTarget(forThisNote = false, active = false)
+    }
+
+    private fun nextRecordingLive(
+        frame: RecordingLiveFrame,
+        target: RecordingLiveTarget,
+        live: RecordingLiveTranscript?,
+    ): RecordingLiveFrame {
+        if (!target.forThisNote) return RecordingLiveFrame()
+        val matching = live?.takeIf { it.noteId == noteId && it.words.isNotEmpty() } ?: return frame
+        val tentativeFromMs = if (target.active) (matching.doneMs - RECORDING_SETTLE_MS).coerceAtLeast(0L) else null
+        val reuse = matching.words === frame.words && matching.labels == frame.labels &&
+            tentativeFromMs == frame.tentativeFromMs
+        val transcript = if (reuse) {
+            frame.transcript
+        } else {
+            NoteTranscripts.draft(
+                matching.words,
+                labels = matching.labels,
+                automatic = matching.labels.keys,
+                suggestions = emptyMap(),
+                tentativeFromMs = tentativeFromMs,
+                placeholderLabel = ports::placeholderLabel,
+                renamable = false,
+            )
+        }
+        return RecordingLiveFrame(matching.words, matching.labels, tentativeFromMs, transcript)
+    }
+
+    private fun toggleRecordingPause() {
+        val active = ports.recording.value as? RecordingState.Active ?: return
+        if (active.noteId != noteId) return
+        if (active.pause != null) ports.resumeRecording() else ports.pauseRecording()
+    }
+
+    private fun finishActiveRecording() {
+        val active = ports.recording.value as? RecordingState.Active ?: return
+        if (active.noteId != noteId) return
+        val title = active.title.ifBlank { details.value?.details?.note?.title }
+        ports.finishRecording(title)
+    }
+
+    private suspend fun followRecordingEnded() {
+        var sawOwn = false
+        ports.recording.collect { recorder ->
+            when {
+                activeNoteId(recorder) == noteId -> {
+                    sawOwn = true
+                    if (local.value.recordingEnded != null) local.update { it.copy(recordingEnded = null) }
+                }
+                recorder is RecordingState.Ended && recorder.noteId == noteId && sawOwn -> {
+                    sawOwn = false
+                    ports.dismissRecordingEnded()
+                    when (val outcome = recorder.outcome) {
+                        is RecordingOutcome.Saved -> {
+                            val ask = outcome.next == AfterFinish.ASK_CONSENT &&
+                                runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
+                            if (ask) emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
+                        }
+                        else -> local.update { it.copy(recordingEnded = outcome) }
+                    }
+                }
+            }
+        }
+    }
+
     private fun emit(effect: NoteEffect) {
         effectChannel.trySend(effect)
     }
@@ -2063,6 +2216,7 @@ class NoteViewModel(
 
         const val SKIP_MS = 10_000L
         private const val STOP_TIMEOUT_MS = 5_000L
+        private const val RECORDING_SETTLE_MS = 2_000L
         private const val TAG = "ZirmetoNote"
         private val AMBER = SpeakerTone.Unnamed
 

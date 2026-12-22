@@ -160,6 +160,7 @@ class RecordingViewModel(
     private val ports: RecordingPorts,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     private val returnOnly: Boolean = false,
+    private val handOffToNote: Boolean = false,
 ) : ViewModel() {
     private val effectChannel = Channel<RecordingEffect>(Channel.BUFFERED)
 
@@ -407,7 +408,11 @@ class RecordingViewModel(
 
     private suspend fun follow(recorder: RecordingState) {
         when (recorder) {
-            is RecordingState.Starting, is RecordingState.Finishing -> sawCapture = true
+            is RecordingState.Starting -> sawCapture = true
+            is RecordingState.Finishing -> {
+                sawCapture = true
+                if (handOffToNote) leave(listOf(NoteKey(recorder.noteId)))
+            }
             is RecordingState.Active -> {
                 sawCapture = true
                 // The title field starts with the default title, as the board shows it; the user may clear it.
@@ -415,6 +420,7 @@ class RecordingViewModel(
                     saved[KEY_PREFILLED] = recorder.noteId
                     ports.setTitle(recorder.defaultTitle)
                 }
+                if (handOffToNote) leave(listOf(NoteKey(recorder.noteId)))
             }
             is RecordingState.Ended -> if (sawCapture) onEnded(recorder)
             // The recording can disappear between opening a link and mounting the screen.

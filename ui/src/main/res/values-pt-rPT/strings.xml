@@ -228,6 +228,7 @@
     <string name="ui_turn_play_from_start">Reproduzir a partir do início da intervenção</string>
     <string name="ui_follow_playback">Seguir a reprodução</string>
     <string name="ui_follow_live">Acompanhar em direto</string>
+    <string name="ui_live_listening">A ouvir…</string>
     <string name="ui_player_group">Reprodução</string>
     <string name="ui_player_position">Posição</string>
     <string name="ui_player_position_state">%1$s de %2$s</string>

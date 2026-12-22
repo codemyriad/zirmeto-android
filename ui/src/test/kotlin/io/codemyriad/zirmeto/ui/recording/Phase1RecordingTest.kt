@@ -10,11 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
@@ -39,7 +37,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.codemyriad.zirmeto.ui.banner.BannerAction
-import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.TurnUi
 import io.codemyriad.zirmeto.ui.components.WordUi
@@ -54,7 +51,6 @@ import io.codemyriad.zirmeto.ui.theme.ZirmetoTypography
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -111,37 +107,38 @@ class Phase1RecordingTest {
         rule.runOnIdle { assertEquals(listOf(RecordingEvent.PauseResume, RecordingEvent.Finish), events) }
     }
 
-    @Test fun theTitleKeepsItsEditableSpokenLabelWithoutAVisibleTitleCaption() {
+    @Test fun tappingTheTitleOpensRenameAndEmitsUpdatedTitle() {
         val events = mutableListOf<RecordingEvent>()
         show(onEvent = { events += it })
-        rule.onNodeWithText("Title").assertDoesNotExist()
-        val title = rule.onNodeWithContentDescription("Title").assert(hasSetTextAction())
+        val title = rule.onNodeWithTag("meeting-title").assertIsDisplayed()
         val bounds = title.getUnclippedBoundsInRoot()
-        assertTrue("The editable title is a 48dp touch target", bounds.bottom - bounds.top >= 48.dp)
-        title.performTextReplacement("Renamed meeting")
+        assertTrue("The title is a 48dp touch target", bounds.bottom - bounds.top >= 48.dp)
+        title.performClick()
+        rule.onNode(hasSetTextAction()).performTextReplacement("Renamed meeting")
+        rule.onNodeWithText("Save").performClick()
         rule.runOnIdle { assertEquals(listOf(RecordingEvent.Title("Renamed meeting")), events) }
         // QA 25 Nov: no sample-rate badge on the recording screen; it lives in Document info.
         rule.onNodeWithText("Opus 48 kHz").assertDoesNotExist()
     }
 
-    /** QA 25 Nov: an empty title line says "Add a title"; the typed title replaces it. */
+    /** QA 25 Nov / D130: an empty title line says "Add a title". */
     @Test fun anEmptyTitleShowsAddATitle() {
         show(state = BoardFixtures.recording.copy(title = ""))
-        rule.onNodeWithTag("recording-title-placeholder", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed()
         rule.onNodeWithText("Add a title", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Test fun lightAppThemeStillRecordsOnNightGround() = nightGround(dark = false)
+    @Test fun lightAppThemeRecordsOnLightCanvas() = themedGround(dark = false)
 
-    @Test fun darkAppThemeRecordsOnTheSameNightGround() = nightGround(dark = true)
+    @Test fun darkAppThemeRecordsOnDarkCanvas() = themedGround(dark = true)
 
     @Test
     @Config(qualifiers = "en-rUS-w780dp-h360dp-xhdpi")
-    fun shortWindowsKeepCaptureControlsVisibleWhileTheMeterAreaScrolls() {
+    fun shortWindowsKeepCaptureControlsVisibleWhileTheHeaderScrolls() {
         show()
         assertControlTargets()
-        rule.onNodeWithContentDescription("Title").assertIsDisplayed()
-        rule.onNode(hasText("Keeps recording", substring = true)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed()
+        rule.onNode(hasText("Keeps recording", substring = true)).assertIsDisplayed()
         assertControlTargets()
     }
 
@@ -153,8 +150,8 @@ class Phase1RecordingTest {
         assertControlTargets()
         rule.onNodeWithText("Open meeting").performScrollTo().assertIsDisplayed()
         assertControlTargets()
-        rule.onNodeWithContentDescription("74 hours 33 minutes").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Saving the recording…").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("74 hours 33 minutes").assertIsDisplayed()
+        rule.onNodeWithText("Saving the recording…").assertIsDisplayed()
         assertControlTargets()
     }
 
@@ -168,8 +165,8 @@ class Phase1RecordingTest {
         rule.onNodeWithText("Paused — another app is using audio").performScrollTo().assertIsDisplayed()
         rule.onNode(hasText("Resume") and !hasContentDescription("Resume recording"))
             .performScrollTo().assertIsDisplayed().performClick()
-        rule.onNodeWithContentDescription("24 minutes 7 seconds").performScrollTo().assertIsDisplayed()
-        rule.onNode(hasText("Keeps recording", substring = true)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("24 minutes 7 seconds").assertIsDisplayed()
+        rule.onNode(hasText("Keeps recording", substring = true)).assertIsDisplayed()
         assertControlTargets(paused = true)
         rule.onNodeWithText("Stop").performClick()
         rule.onNodeWithContentDescription("Resume recording").performClick()
@@ -206,14 +203,14 @@ class Phase1RecordingTest {
         rule.runOnIdle { height = 260.dp }
         assertControlTargets()
         rule.onNodeWithText("Open settings").performScrollTo().assertIsDisplayed().performClick()
-        rule.onNodeWithContentDescription("0 seconds").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Microphone access is off").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("0 seconds").assertIsDisplayed()
+        rule.onNodeWithText("Microphone access is off").assertIsDisplayed()
         assertControlTargets()
         rule.runOnIdle { assertEquals(listOf(RecordingEvent.OpenSettings), events) }
     }
 
     @Test
-    fun theRefusedMicrophoneShowsOneDarkNoticeAndNoLineUnderTheTimer() {
+    fun theRefusedMicrophoneShowsOneNoticeAndNoCaptionLine() {
         val state = VariantFixtures.recording.getValue("recording-permission-off")
         rule.setContent {
             ZirmetoTheme {
@@ -222,8 +219,6 @@ class Phase1RecordingTest {
         }
         rule.onNodeWithText("Microphone access is off").assertIsDisplayed()
         rule.onAllNodesWithText("Zirmeto needs the microphone to record.").assertCountEquals(0)
-        assertSame(DarkColors, recordingBannerColors(BannerKind.REC_MIC_OFF))
-        assertSame(LightColors, recordingBannerColors(BannerKind.REC_STORAGE_LOW))
     }
 
     @Test fun largeTextKeepsSeparateControlTargets() {
@@ -237,12 +232,13 @@ class Phase1RecordingTest {
         assertEquals("tnum", ZirmetoTypography.timer.fontFeatureSettings)
     }
 
-    @Test fun transcriptSoFarIsHiddenWhenNoLiveTurnsHaveArrived() {
+    @Test fun calmListeningPlaceholderShowsWhenNoLiveTurnsHaveArrived() {
         show()
-        rule.onAllNodesWithText("Transcript so far").assertCountEquals(0)
+        rule.onNodeWithTag("recording-listening").assertIsDisplayed()
+        rule.onNodeWithText("Listening…").assertIsDisplayed()
     }
 
-    @Test fun transcriptSoFarDisplaysLiveTurnsWhileKeepingControlsPinnedInLightAndDarkThemes() {
+    @Test fun liveTurnsRenderOnUnifiedMeetingCanvasWhileKeepingControlsPinned() {
         val liveTurn = TurnUi(
             id = "live-1",
             speakerId = "speaker_0",
@@ -258,13 +254,13 @@ class Phase1RecordingTest {
         )
         val state = BoardFixtures.recording.copy(liveTurns = persistentListOf(liveTurn))
         show(dark = false, state = state)
-        rule.onNodeWithTag("recording-live-transcript").assertIsDisplayed()
-        rule.onNodeWithText("Transcript so far").assertIsDisplayed()
+        rule.onNodeWithTag("transcribing-draft").assertIsDisplayed()
+        rule.onAllNodesWithTag("recording-listening").assertCountEquals(0)
         rule.onNode(hasText("Good morning everyone", substring = true)).assertIsDisplayed()
         assertControlTargets()
     }
 
-    @Test fun titleFocusAndTypedTextSurviveWhenFirstLiveTurnsArrive() {
+    @Test fun renameDialogPreservesTypedTextWhenFirstLiveTurnsArrive() {
         var state by mutableStateOf(BoardFixtures.recording.copy(title = ""))
         rule.setContent {
             ZirmetoTheme {
@@ -273,14 +269,11 @@ class Phase1RecordingTest {
                 }
             }
         }
-        val title = rule.onNodeWithContentDescription("Title")
-        title.performClick()
-        // Intentionally leave state.title lagging behind to verify hoisted SyncedText keeps typed text.
-        title.performTextInput("Quarterly sync")
-        title.assertIsFocused()
-        title.assertTextContains("Quarterly sync")
+        rule.onNodeWithTag("meeting-title").performClick()
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextInput("Quarterly sync")
+        field.assertTextContains("Quarterly sync")
 
-        // Publish many turns so auto-follow would scroll the title away if not suspended while focused.
         val turns = (1..20).map { i ->
             TurnUi(
                 id = "live-$i",
@@ -298,47 +291,14 @@ class Phase1RecordingTest {
         rule.runOnIdle { state = state.copy(liveTurns = turns) }
         rule.waitForIdle()
 
-        title.assertIsDisplayed()
-        title.assertIsFocused()
-        title.assertTextContains("Quarterly sync")
+        field.assertIsDisplayed()
+        field.assertTextContains("Quarterly sync")
     }
 
-    @Test fun warningBannerStaysPinnedInViewWhileFollowingLiveTranscript() {
-        val turns = (1..25).map { i ->
-            TurnUi(
-                id = "live-banner-$i",
-                speakerId = "speaker_0",
-                name = SpeakerNameUi.Placeholder(1, "Speaker 1"),
-                tone = SpeakerTone.One,
-                startMs = i * 2_000L,
-                words = persistentListOf(
-                    WordUi("Turn", i * 2_000L),
-                    WordUi("$i", i * 2_000L + 300L),
-                ),
-            )
-        }.toPersistentList()
-        val storageBanner = requireNotNull(VariantFixtures.recording.getValue("recording-storage-low").banner)
-        var state by mutableStateOf(BoardFixtures.recording.copy(liveTurns = turns))
-        rule.setContent {
-            ZirmetoTheme {
-                ProvideFixedFormat(locale = Locale.ENGLISH) {
-                    RecordingScreen(state, onEvent = {}, modifier = Modifier.testTag("recording-viewport"))
-                }
-            }
-        }
-        rule.waitForIdle()
-
-        // Appear mid-recording while the transcript is scrolled to the bottom.
-        rule.runOnIdle { state = state.copy(banner = storageBanner) }
-        rule.waitForIdle()
-
-        rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
-    }
-
-    private fun nightGround(dark: Boolean) {
+    private fun themedGround(dark: Boolean) {
         show(dark = dark, phase = RecordingPhase.Paused)
         val pixels = rule.onRoot().captureToImage().toPixelMap()
-        assertEquals(DarkColors.bg, pixels[0, 0])
+        assertEquals(if (dark) DarkColors.bg else LightColors.bg, pixels[0, 0])
     }
 
     private fun assertControlTargets(paused: Boolean = false) {

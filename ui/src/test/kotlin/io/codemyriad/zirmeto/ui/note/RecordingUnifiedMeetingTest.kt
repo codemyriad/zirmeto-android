@@ -1,0 +1,234 @@
+package io.codemyriad.zirmeto.ui.note
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
+import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
+import io.codemyriad.zirmeto.ui.components.TurnUi
+import io.codemyriad.zirmeto.ui.components.WordUi
+import io.codemyriad.zirmeto.ui.format.FIXED_ZONE
+import io.codemyriad.zirmeto.ui.format.ProgressHeadline
+import io.codemyriad.zirmeto.ui.format.ProvideFixedFormat
+import io.codemyriad.zirmeto.ui.format.StageUi
+import io.codemyriad.zirmeto.ui.format.TimeLeftUi
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
+import io.codemyriad.zirmeto.ui.theme.LightColors
+import io.codemyriad.zirmeto.ui.theme.SpeakerTone
+import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.Locale
+
+/**
+ * Compose UI tests for D-1692 PR 2 (D130): unified Meeting screen across Recording and Transcribing.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "en-rUS-w390dp-h844dp-xhdpi")
+class RecordingUnifiedMeetingTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun recordingToTranscribingKeepsLightCanvasAndScrollPositionWithoutFlash() {
+        val turns = makeTurns(count = 24)
+        var state by mutableStateOf(recordingState(turns = turns))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        // Light canvas while recording — no dark->light flash on Stop.
+        assertEquals(LightColors.bg, rule.onRoot().captureToImage().toPixelMap()[0, 0])
+        rule.onNodeWithTag("recording-status-strip").assertIsDisplayed()
+        rule.onNodeWithTag("recording-dock").assertIsDisplayed()
+
+        // Scroll mid-transcript during Recording.
+        rule.onNodeWithTag("transcribing-draft").performScrollToNode(hasTestTag("transcript-turn-t12"))
+        rule.onNodeWithTag("transcript-turn-t12").assertIsDisplayed()
+
+        // Transition directly into Transcribing on the same NoteScreen.
+        rule.runOnIdle {
+            state = state.copy(mode = NoteMode.Processing(processingCard()))
+        }
+        rule.waitForIdle()
+
+        assertEquals(LightColors.bg, rule.onRoot().captureToImage().toPixelMap()[0, 0])
+        rule.onNodeWithTag("transcribing-status").assertIsDisplayed()
+        rule.onAllNodesWithTag("recording-dock").assertCountEquals(0)
+        // Reader's scroll position is preserved across Recording -> Transcribing.
+        rule.onNodeWithTag("transcript-turn-t12").assertIsDisplayed()
+    }
+
+    @Test
+    fun liveMarkedMomentsCoveredScrollsAndShowsFollowLiveWhileUncoveredStaysInert() {
+        val turns = makeTurns(count = 24)
+        val moments = persistentListOf(
+            MarkedMomentUi(
+                id = "m-covered",
+                atMs = 20_500L,
+                speakerLabel = "Speaker 1",
+                previewText = "Turn 10 spoken words",
+            ),
+            MarkedMomentUi(
+                id = "m-uncovered",
+                atMs = 120_000L,
+                label = "Follow up later",
+            ),
+        )
+        val state = recordingState(turns = turns, moments = moments)
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+
+        // Count badge on Mark a moment pill shows live moment count.
+        rule.onNodeWithTag("recording-mark-moment-count", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+
+        // Covered moment is clickable; uncovered moment beyond frontier is inert while keeping explicit label.
+        rule.onNodeWithTag("marked-moment-content-m-covered").assert(hasClickAction())
+        rule.onNodeWithTag("marked-moment-content-m-uncovered").assert(!hasClickAction())
+        rule.onNodeWithText("Follow up later", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tapping covered moment scrolls to its turn, disengages auto-follow, and exposes Follow live pill.
+        rule.onNodeWithTag("marked-moment-content-m-covered").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("transcript-turn-t10").assertIsDisplayed()
+        rule.onNodeWithTag("follow-live-chip").assertIsDisplayed()
+    }
+
+    @Test
+    fun tapToRenameWorksFromHeaderAndPinnedTitleDuringRecording() {
+        val events = mutableListOf<NoteEvent>()
+        val state = recordingState(turns = makeTurns(count = 24))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = events::add)
+                }
+            }
+        }
+
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("transcribing-draft").performScrollToNode(hasTestTag("transcript-turn-t15"))
+        val pinned = rule.onNodeWithTag("meeting-pinned-title").assertIsDisplayed()
+        val bounds = pinned.getUnclippedBoundsInRoot()
+        assertTrue("Pinned title meets 48dp touch target", bounds.bottom - bounds.top >= 48.dp)
+        pinned.performClick()
+
+        rule.runOnIdle {
+            assertEquals(
+                listOf(
+                    NoteEvent.SheetAction(NoteAction.RENAME),
+                    NoteEvent.SheetAction(NoteAction.RENAME),
+                ),
+                events,
+            )
+        }
+    }
+
+    @Test
+    fun searchIsDisabledAtZeroWordsAndEnabledOnceLiveTurnsArrive() {
+        var state by mutableStateOf(recordingState(turns = persistentListOf()))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        rule.onNodeWithTag("recording-listening").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Search in transcript").assertIsNotEnabled()
+
+        rule.runOnIdle { state = state.copy(turns = makeTurns(count = 3)) }
+        rule.waitForIdle()
+
+        rule.onAllNodesWithTag("recording-listening").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Search in transcript").assertIsEnabled()
+        // Share is hidden during active recording.
+        rule.onAllNodesWithTag("meeting-app-bar").assertCountEquals(1)
+        rule.onNode(hasText("Share", substring = true)).assertDoesNotExist()
+    }
+
+    private fun recordingState(
+        turns: ImmutableList<TurnUi>,
+        moments: ImmutableList<MarkedMomentUi> = persistentListOf(),
+    ): NoteUiState = NoteUiState(
+        noteId = "rec-1",
+        title = "Weekly sync",
+        mode = NoteMode.Recording(
+            RecordingBarUi(
+                phase = RecordingPhase.Recording,
+                elapsedMs = 45_000L,
+            ),
+        ),
+        turns = turns,
+        moments = moments,
+    )
+
+    private fun makeTurns(count: Int): ImmutableList<TurnUi> = (0 until count).map { i ->
+        val start = i * 2_000L
+        TurnUi(
+            id = "t$i",
+            speakerId = "s1",
+            name = SpeakerNameUi.Placeholder(1, "Speaker 1"),
+            tone = SpeakerTone.One,
+            startMs = start,
+            endMs = start + 1_500L,
+            words = persistentListOf(
+                WordUi("Turn", start, start + 400L),
+                WordUi("$i", start + 450L, start + 900L),
+                WordUi("spoken", start + 950L, start + 1_200L),
+                WordUi("words", start + 1_250L, start + 1_500L),
+            ),
+            renamable = false,
+        )
+    }.toImmutableList()
+
+    private fun processingCard() = ProcessingCardUi(
+        headline = ProgressHeadline.TRANSCRIBING,
+        rangeStartMs = 0L,
+        rangeEndMs = 48_000L,
+        percent = 40,
+        stage = StageUi.WORDS,
+        timeLeft = TimeLeftUi.Minutes(2),
+        doneMs = 20_000L,
+        totalMs = 48_000L,
+        words = 96,
+    )
+}

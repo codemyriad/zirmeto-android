@@ -4,18 +4,14 @@ import androidx.compose.runtime.Immutable
 import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.TurnUi
 import io.codemyriad.zirmeto.ui.components.WaveformLevels
+import io.codemyriad.zirmeto.ui.note.MarkedMomentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
 /**
- * The Recording screen (board 01, features.md section 2; ui.md section 7). [levels] are the 56 waveform bars
- * (0–1, oldest first) with the captured time of their newest sample; [format] and [sampleRateHz] make the format
- * chip ("Opus 48 kHz"); [hint] follows the fixed hint sentence; [banner] sits below the title (light tones on the
- * dark surface).
- *
- * [title] is the text of a field. The field keeps its own copy and sends each change as [RecordingEvent.Title]; it
- * takes a different text from the state only when that text is not one it sent (SyncedText). Thus the
- * ViewModel can update this value through its StateFlow.
+ * The Recording screen (board 01, features.md section 2; ui.md section 7; D130). [levels] are the 56 waveform bars
+ * (0–1, oldest first) with the captured time of their newest sample; [format] and [sampleRateHz] are retained for
+ * capture state; [hint] follows the fixed hint sentence; [banner] sits in the unified meeting header.
  */
 @Immutable
 data class RecordingUiState(
@@ -28,6 +24,7 @@ data class RecordingUiState(
     val hint: RecordingHint? = null,
     val banner: BannerSpec? = null,
     val liveTurns: ImmutableList<TurnUi> = persistentListOf(),
+    val moments: ImmutableList<MarkedMomentUi> = persistentListOf(),
 )
 
 /** Where the capture is. */

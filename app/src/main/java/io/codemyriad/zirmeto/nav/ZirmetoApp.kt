@@ -62,7 +62,6 @@ import io.codemyriad.zirmeto.recording.GraphRecordingPorts
 import io.codemyriad.zirmeto.recording.RecordingRoute
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.recording.RecordingViewModel
-import io.codemyriad.zirmeto.recording.inProgress
 import io.codemyriad.zirmeto.settings.GraphSettingsPorts
 import io.codemyriad.zirmeto.settings.SettingsRoute
 import io.codemyriad.zirmeto.settings.SettingsViewModel
@@ -133,7 +132,7 @@ fun ZirmetoApp(graph: AppGraph, links: Flow<DeepLink>, modifier: Modifier = Modi
                     val viewModel = viewModel {
                         LibraryViewModel(createSavedStateHandle(), GraphLibraryPorts(graph, context), graph.clock())
                     }
-                    LibraryRoute(viewModel, libraryNavigator(backStack))
+                    LibraryRoute(viewModel, libraryNavigator(backStack) { activeNoteId(graph.recording.state.value) })
                 }
                 entry<NoteKey>(metadata = LibraryNoteScenes.note()) { key ->
                     NoteEntry(key, graph, backStack, noteBounds, morph)
@@ -141,7 +140,12 @@ fun ZirmetoApp(graph: AppGraph, links: Flow<DeepLink>, modifier: Modifier = Modi
                 entry<RecordingKey>(metadata = recordingTransitions) { key ->
                     val viewModel = viewModel {
                         val ports = GraphRecordingPorts(graph)
-                        RecordingViewModel(createSavedStateHandle(), ports, returnOnly = key.returnOnly)
+                        RecordingViewModel(
+                            createSavedStateHandle(),
+                            ports,
+                            returnOnly = key.returnOnly,
+                            handOffToNote = true,
+                        )
                     }
                     RecordingRoute(viewModel, recordingNavigator(backStack))
                 }
@@ -255,11 +259,12 @@ private fun open(graph: AppGraph, backStack: NavBackStack<NavKey>, link: DeepLin
     val target = when (link) {
         DeepLink.Recording -> {
             // Entering Recording while idle starts the microphone. A link can only return to a recording.
-            val state = graph.recording.state.value
-            if (state.inProgress || state is RecordingState.Ended) {
-                DeepLinks.recording(backStack)
-            } else {
-                listOf(LibraryKey)
+            when (val state = graph.recording.state.value) {
+                is RecordingState.Active -> DeepLinks.note(backStack, state.noteId)
+                is RecordingState.Finishing -> DeepLinks.note(backStack, state.noteId)
+                is RecordingState.Starting -> DeepLinks.recording(backStack)
+                is RecordingState.Ended -> state.noteId?.let { DeepLinks.note(backStack, it) } ?: listOf(LibraryKey)
+                RecordingState.Idle -> listOf(LibraryKey)
             }
         }
         is DeepLink.Note -> {
@@ -331,9 +336,14 @@ internal fun <S : Scene<*>> AnimatedContentTransitionScope<S>.pop(): ContentTran
     return (enter togetherWith exit).apply { targetContentZIndex = -1f }
 }
 
-/** Recording comes up from the bottom and goes down again, also on a predictive back. */
+/** Recording opens in the detail pane on wide screens (D130) and slides up on phones. */
 private val recordingTransitions: Map<String, Any> =
-    LibraryNoteScenes.fullScreen() +
-        NavDisplay.transitionSpec { slideInVertically { it } togetherWith fadeOut() } +
+    NavDisplay.transitionSpec { slideInVertically { it } togetherWith fadeOut() } +
         NavDisplay.popTransitionSpec { fadeIn() togetherWith slideOutVertically { it } } +
         NavDisplay.predictivePopTransitionSpec { _ -> fadeIn() togetherWith slideOutVertically { it } }
+
+private fun activeNoteId(state: RecordingState): String? = when (state) {
+    is RecordingState.Active -> state.noteId
+    is RecordingState.Finishing -> state.noteId
+    else -> null
+}

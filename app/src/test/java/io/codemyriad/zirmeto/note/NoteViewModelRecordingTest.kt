@@ -1,0 +1,244 @@
+package io.codemyriad.zirmeto.note
+
+import androidx.lifecycle.SavedStateHandle
+import app.cash.turbine.test
+import io.codemyriad.zirmeto.core.audio.RecordingSpace
+import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.library.AudioKind
+import io.codemyriad.zirmeto.core.library.JobKind
+import io.codemyriad.zirmeto.core.library.JobState
+import io.codemyriad.zirmeto.data.db.JobEntity
+import io.codemyriad.zirmeto.data.db.NoteDetails
+import io.codemyriad.zirmeto.data.db.NoteMomentEntity
+import io.codemyriad.zirmeto.engine.job.JobPhase
+import io.codemyriad.zirmeto.nav.ModelDownloadKey
+import io.codemyriad.zirmeto.nav.NoteKey
+import io.codemyriad.zirmeto.recording.AfterFinish
+import io.codemyriad.zirmeto.recording.CaptureFormat
+import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
+import io.codemyriad.zirmeto.recording.RecordingOutcome
+import io.codemyriad.zirmeto.recording.RecordingPause
+import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.ui.note.NoteEvent
+import io.codemyriad.zirmeto.ui.note.NoteMode
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+/**
+ * Unit tests for [NoteViewModel] in [NoteMode.Recording] (D-1692 PR 2 / D130).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class NoteViewModelRecordingTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val fixedClock = Clock.fixed(Instant.parse("2026-10-08T08:14:00Z"), ZoneOffset.UTC)
+
+    @Before
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun TestScope.open(ports: RecordingNotePorts): NoteViewModel {
+        val viewModel = NoteViewModel(
+            saved = SavedStateHandle(),
+            key = NoteKey(NOTE),
+            ports = ports,
+            clock = fixedClock,
+            compute = dispatcher,
+        )
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+        return viewModel
+    }
+
+    private fun liveNote(title: String = "Voice note", moments: List<NoteMomentEntity> = emptyList()): NoteDetails =
+        documentNote(audioKind = AudioKind.LIVE_CAPTURE).let { base ->
+            base.copy(
+                note = base.note.copy(title = title, audioKind = AudioKind.LIVE_CAPTURE),
+                variants = emptyList(),
+                speakers = emptyList(),
+                moments = moments,
+            )
+        }
+
+    private fun activeRecording(
+        title: String = "Weekly sync",
+        pause: RecordingPause? = null,
+    ) = RecordingState.Active(
+        noteId = NOTE,
+        title = title,
+        defaultTitle = "Voice note 8 Oct, 08:14",
+        format = CaptureFormat.OPUS,
+        sampleRateHz = 48_000,
+        elapsedMs = 30_000L,
+        pause = pause,
+        space = RecordingSpace(spaceMs = 3_600_000L),
+        warning = null,
+    )
+
+    @Test
+    fun activeRecordingShowsLiveTurnsReadOnlySpeakersAndCoveredVsUncoveredMoments() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote(
+                moments = listOf(
+                    NoteMomentEntity(noteId = NOTE, id = "m1", atMs = 1_500L, label = null),
+                    NoteMomentEntity(noteId = NOTE, id = "m2", atMs = 25_000L, label = "Decision"),
+                    NoteMomentEntity(noteId = NOTE, id = "m3", atMs = 28_000L, label = null),
+                ),
+            )
+            recording.value = activeRecording()
+            liveTranscript.value = RecordingLiveTranscript(
+                noteId = NOTE,
+                words = listOf(
+                    Word("S1", 0L, 1_000L, "Hello"),
+                    Word("S1", 1_100L, 2_000L, "team"),
+                ),
+                doneMs = 4_000L,
+            )
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        val mode = state.mode as NoteMode.Recording
+        assertEquals(RecordingPhase.Recording, mode.recording.phase)
+        assertNull(state.playback)
+        assertEquals(1, state.turns.size)
+        assertFalse("Speakers remain read-only during active recording", state.turns.single().renamable)
+
+        // Covered moment gets preview; uncovered moment with label preserves label; uncovered without label has no fallback.
+        val byId = state.moments.associateBy { it.id }
+        assertTrue(byId.getValue("m1").previewText?.contains("Hello") == true)
+        assertEquals("Decision", byId.getValue("m2").label)
+        assertNull(byId.getValue("m2").previewText)
+        assertNull(byId.getValue("m3").label)
+        assertNull(byId.getValue("m3").previewText)
+
+        // Controls route to recording ports.
+        viewModel.onEvent(NoteEvent.RecordingPauseResume)
+        viewModel.onEvent(NoteEvent.RecordingMarkMoment)
+        assertEquals(listOf("pauseRecording", "markRecordingMoment"), ports.recordingCalls)
+    }
+
+    @Test
+    fun renameDuringActiveAndFinishingUpdatesRecordingTitleAndTransitionsToTranscribing() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote(title = "Voice note 8 Oct, 08:14")
+            recording.value = activeRecording(title = "Voice note 8 Oct, 08:14")
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        // Rename while active updates both controller and DB.
+        viewModel.onEvent(NoteEvent.RenameConfirmed("Sprint planning"))
+        advanceUntilIdle()
+        assertTrue("setRecordingTitle:Sprint planning" in ports.recordingCalls)
+        assertTrue("rename:Sprint planning" in ports.calls)
+
+        // Tap Stop -> Finishing, then rename again during Finishing.
+        viewModel.onEvent(NoteEvent.RecordingFinish)
+        ports.recording.value = RecordingState.Finishing(NOTE, "Sprint planning", 30_000L, titleFinal = true)
+        advanceUntilIdle()
+        assertEquals(RecordingPhase.Stopping, (viewModel.state.value.mode as NoteMode.Recording).recording.phase)
+
+        viewModel.onEvent(NoteEvent.RenameConfirmed("Sprint planning final"))
+        advanceUntilIdle()
+        assertTrue("setRecordingTitle:Sprint planning final" in ports.recordingCalls)
+
+        // Recording ends -> seamless transition to Processing on the same ViewModel.
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(
+                title = "Sprint planning final",
+                audioKind = AudioKind.PLAIN,
+            ),
+        )
+        ports.setJob(
+            JobEntity(
+                noteId = NOTE,
+                seq = 1L,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.RUNNING,
+                doneMs = 0L,
+                totalMs = 30_000L,
+            ),
+            phase = JobPhase.Starting,
+        )
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.mode is NoteMode.Processing)
+        assertEquals("Sprint planning final", viewModel.state.value.title)
+        assertTrue("dismissRecordingEnded" in ports.recordingCalls)
+    }
+
+    @Test
+    fun askConsentWithMissingModelsOpensModelDownloadOnSameScreen() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+            missingModels = true
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        viewModel.effects.test {
+            ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
+            assertEquals(NoteEffect.OpenModelDownload(ModelDownloadKey(NOTE)), awaitItem())
+        }
+    }
+
+    private class RecordingNotePorts : FakeNotePorts() {
+        override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
+        val recordingCalls = mutableListOf<String>()
+        var missingModels = false
+
+        override fun setRecordingTitle(title: String) {
+            recordingCalls += "setRecordingTitle:$title"
+        }
+
+        override fun pauseRecording() {
+            recordingCalls += "pauseRecording"
+        }
+
+        override fun resumeRecording() {
+            recordingCalls += "resumeRecording"
+        }
+
+        override fun finishRecording(title: String?) {
+            recordingCalls += "finishRecording:$title"
+        }
+
+        override fun markRecordingMoment() {
+            recordingCalls += "markRecordingMoment"
+        }
+
+        override fun dismissRecordingEnded() {
+            recordingCalls += "dismissRecordingEnded"
+        }
+
+        override suspend fun modelsMissingForRecording(): Boolean = missingModels
+    }
+}

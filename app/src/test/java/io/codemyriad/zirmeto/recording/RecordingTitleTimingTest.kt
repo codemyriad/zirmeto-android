@@ -83,6 +83,26 @@ class RecordingTitleTimingTest {
         assertEquals(1, notes.finishes)
     }
 
+    @Test fun renameDuringFinishingIsPreservedWhenSaveCompletes() = runTest {
+        val notes = TitleNotes(folder.newFolder())
+        val controller = recorder(notes)
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+        val active = controller.state.value as RecordingState.Active
+
+        controller.finish("Initial title")
+        controller.setTitle("Renamed during saving")
+        assertEquals(
+            RecordingState.Finishing(active.noteId, "Renamed during saving", active.elapsedMs, titleFinal = true),
+            controller.state.value,
+        )
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(listOf("Renamed during saving"), notes.written)
+        assertEquals(1, notes.finishes)
+    }
+
     private fun TestScope.recorder(notes: TitleNotes): RecordingController {
         val platform = FakePlatform()
         val controller = RecordingController(

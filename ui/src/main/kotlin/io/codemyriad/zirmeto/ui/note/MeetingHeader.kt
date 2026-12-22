@@ -84,13 +84,17 @@ internal fun MeetingHeader(
                     )
                 }
                 if (speakers.isNotEmpty()) {
+                    val canRenameSpeakers = state.mode !is NoteMode.Recording
                     FlowRow(
                         Modifier.padding(top = if (state.subtitle != null) SpeakerLineGap else TouchReach),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(SpeakerLineGap),
                     ) {
                         speakers.forEach { speaker ->
-                            InlineSpeaker(speaker) { onEvent(NoteEvent.SpeakerTap(speaker.id)) }
+                            InlineSpeaker(
+                                speaker = speaker,
+                                onClick = if (canRenameSpeakers) ({ onEvent(NoteEvent.SpeakerTap(speaker.id)) }) else null,
+                            )
                         }
                     }
                 }
@@ -114,6 +118,7 @@ internal fun MeetingHeader(
 @Composable
 private fun MeetingTitle(title: String, onEvent: (NoteEvent) -> Unit) {
     val renameLabel = stringResource(R.string.ui_action_rename)
+    val placeholder = title.isBlank()
     TitleTouchTarget(
         maxTopReach = TitleTopPadding,
         modifier = Modifier
@@ -126,17 +131,22 @@ private fun MeetingTitle(title: String, onEvent: (NoteEvent) -> Unit) {
             .semantics(mergeDescendants = true) { heading() },
     ) {
         Text(
-            title,
+            text = if (placeholder) stringResource(R.string.ui_recording_title_placeholder) else title,
             style = ZirmetoTheme.type.screenTitle,
-            color = ZirmetoTheme.colors.ink,
+            color = if (placeholder) ZirmetoTheme.colors.text2 else ZirmetoTheme.colors.ink,
         )
     }
 }
 
 @Composable
-private fun InlineSpeaker(speaker: MeetingSpeakerUi, onClick: () -> Unit) {
-    val c = ZirmetoTheme.colors
-    val unnamed = speaker.name is SpeakerNameUi.Placeholder
+private fun InlineSpeaker(speaker: MeetingSpeakerUi, onClick: (() -> Unit)?) {
+    if (onClick == null) {
+        InlineSpeakerRow(
+            speaker = speaker,
+            modifier = Modifier.testTag("meeting-speaker-${speaker.id}").semantics(mergeDescendants = true) {},
+        )
+        return
+    }
     CompactTouchTarget(
         Modifier.testTag("meeting-speaker-${speaker.id}")
             .turnHeaderSemantics(
@@ -149,32 +159,39 @@ private fun InlineSpeaker(speaker: MeetingSpeakerUi, onClick: () -> Unit) {
                 onClick = onClick,
             ),
     ) {
-        Row(
-            Modifier.clearAndSetSemantics {},
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(7.dp).background(speaker.tone.colors.ink, CircleShape))
-            Text(
-                speaker.name.display(),
-                style = ZirmetoTheme.type.body14Plain.copy(fontSize = 15.sp),
-                color = c.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).drawBehind {
-                    if (unnamed) {
-                        drawLine(
-                            c.text2.copy(alpha = 0.55f),
-                            Offset(0f, size.height),
-                            Offset(size.width, size.height),
-                            1.dp.toPx(),
-                        )
-                    }
-                },
-            )
-            if (speaker.auto) {
-                AutoBadge(stringResource(R.string.ui_turn_auto), Modifier.testTag("meeting-auto-${speaker.id}"))
-            }
+        InlineSpeakerRow(speaker = speaker, modifier = Modifier.clearAndSetSemantics {})
+    }
+}
+
+@Composable
+private fun InlineSpeakerRow(speaker: MeetingSpeakerUi, modifier: Modifier) {
+    val c = ZirmetoTheme.colors
+    val unnamed = speaker.name is SpeakerNameUi.Placeholder
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(speaker.tone.colors.ink, CircleShape))
+        Text(
+            speaker.name.display(),
+            style = ZirmetoTheme.type.body14Plain.copy(fontSize = 15.sp),
+            color = c.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).drawBehind {
+                if (unnamed) {
+                    drawLine(
+                        c.text2.copy(alpha = 0.55f),
+                        Offset(0f, size.height),
+                        Offset(size.width, size.height),
+                        1.dp.toPx(),
+                    )
+                }
+            },
+        )
+        if (speaker.auto) {
+            AutoBadge(stringResource(R.string.ui_turn_auto), Modifier.testTag("meeting-auto-${speaker.id}"))
         }
     }
 }

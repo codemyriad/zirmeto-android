@@ -184,6 +184,7 @@ object NoteTranscripts {
         tentativeFromMs: Long?,
         placeholderLabel: (Int) -> String = { "Speaker $it" },
         colourIndices: Map<String, Int> = emptyMap(),
+        renamable: Boolean = true,
     ): NoteTranscript {
         val order = words.map { it.speaker }.distinct()
         val names = order.withIndex().associate { (index, id) ->
@@ -230,6 +231,7 @@ object NoteTranscripts {
                 unsettledFrom = unsettled,
                 words = updatedWords.toImmutableList(),
                 inlineSuggestions = inline.toImmutableList(),
+                renamable = renamable,
             )
         }
         val metadata = transcript.speakerMetadata.mapValues { (id, speaker) -> speaker.copy(auto = id in automatic) }

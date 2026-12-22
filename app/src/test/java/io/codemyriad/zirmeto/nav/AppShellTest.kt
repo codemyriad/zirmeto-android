@@ -230,19 +230,19 @@ class AppShellTest {
             }
         }
         assertTrue("the recording starts: $started", started is RecordingState.Active)
-        rule.onNodeWithText("Stop").assertExists()
+        waitFor(hasText("Stop"))
         return started as RecordingState.Active
     }
 
     @Test fun backOnRecordingMinimisesItAndTheLibraryShowsTheCard() {
         startRecording()
         Espresso.pressBack()
-        rule.onNodeWithText("Stop").assertDoesNotExist()
+        waitGone(hasText("Stop"))
         rule.onNodeWithText("Tap to return").assertExists()
         assertTrue("the recording continues", app.graph.recording.state.value is RecordingState.Active)
 
         rule.onNodeWithText("Tap to return").performClick()
-        rule.onNodeWithText("Stop").assertExists()
+        waitFor(hasText("Stop"))
     }
 
     @Test fun anEmptySearchDoesNotSurviveAMeetingRoundTrip() {
@@ -304,10 +304,10 @@ class AppShellTest {
 
         shadowOf(app as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
         rule.onNodeWithContentDescription(RECORD).performClick()
-        rule.onNodeWithText("Stop").assertExists()
-        assertEquals("Recording is dark in both themes", false, darkIcons())
+        waitFor(hasText("Stop"))
+        assertEquals("Recording follows the light app theme (D130)", true, darkIcons())
         Espresso.pressBack()
-        rule.onNodeWithText("Tap to return").assertExists()
+        waitFor(hasText("Tap to return"))
         assertEquals(true, darkIcons())
     }
 
@@ -473,6 +473,18 @@ class AppShellTest {
         waitGone(hasText("Export all meetings"))
         rule.onNodeWithTag("meeting-title").assertDoesNotExist()
         rule.onNodeWithContentDescription("Record a new meeting").assertExists()
+    }
+
+    /** D130: active recording opens in the tablet detail pane alongside the Library sidebar. */
+    @Config(qualifiers = "w841dp-h701dp-xhdpi")
+    @Test
+    fun aWideWindowShowsActiveRecordingInDetailPaneBesideLibrary() {
+        startRecording()
+        rule.onNodeWithTag("list-pane").assertExists()
+        rule.onNodeWithTag("detail-pane").assertExists()
+        rule.onNodeWithTag("recording-status-strip").assertExists()
+        rule.onNodeWithTag("meeting-title").assertExists()
+        rule.onNodeWithContentDescription("Settings").assertExists()
     }
 
     @Test fun closingANoteMovesTheLibraryBackInsteadOfComposingItAgain() {

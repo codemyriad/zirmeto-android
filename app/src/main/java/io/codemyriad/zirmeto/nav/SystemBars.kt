@@ -29,15 +29,11 @@ fun SystemBarsAppearance(darkIcons: Boolean) {
 }
 
 /**
- * Whether the screen of [key] wants dark bar icons in a [darkTheme] or light theme (docs/design/ui.md section 9).
- * Recording is a dark screen in both themes, so its icons are always light. Every other destination (Library, Note,
- * Model download, Settings, Saved voices, Trash, Licenses) is a light screen in the light theme and a dark one in the
- * dark theme. A sheet or a dialog keeps the bars of the screen under it.
+ * Whether the screen of [key] wants dark bar icons in a [darkTheme] or light theme (D130: every destination including
+ * Recording follows the system light/dark theme). A sheet or a dialog keeps the bars of the screen under it.
  */
-internal fun darkBarIcons(key: NavKey?, darkTheme: Boolean): Boolean = when (key) {
-    is RecordingKey -> false
-    else -> !darkTheme
-}
+@Suppress("UNUSED_PARAMETER") // Kept for call-site clarity alongside NavKey.
+internal fun darkBarIcons(key: NavKey?, darkTheme: Boolean): Boolean = !darkTheme
 
 private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -38,8 +39,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.Banner
 import io.codemyriad.zirmeto.ui.components.QueuedCard
@@ -50,6 +53,7 @@ import io.codemyriad.zirmeto.ui.components.TurnMode
 import io.codemyriad.zirmeto.ui.components.TurnParagraph
 import io.codemyriad.zirmeto.ui.components.TurnUi
 import io.codemyriad.zirmeto.ui.components.display
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -90,7 +94,7 @@ internal fun ColumnScope.NoteModeBody(
     onEvent: (NoteEvent) -> Unit,
 ) {
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = if (state.playback == null) navigationBar else 0.dp
+    val bottom = if (state.playback == null && state.mode !is NoteMode.Recording) navigationBar else 0.dp
     if (state.showsDraftList()) {
         DraftList(
             state = state,
@@ -191,21 +195,7 @@ private fun ColumnScope.DraftList(
         if (queued != null) {
             QueuedCard(queued.ahead, onRemove = { onEvent(NoteEvent.RemoveFromQueue) }, modifier = TopItemPadding)
         }
-        if (card != null) {
-            val surface = if (scrolled || state.search != null) {
-                ZirmetoTheme.colors.meetingSurface
-            } else {
-                ZirmetoTheme.colors.bg
-            }
-            TranscribingStatus(
-                progress = card,
-                stopBusy = state.mode.stopBusy, // card != null: the mode is Processing
-                onDetails = { detailsOpen = true },
-                onStop = { onEvent(NoteEvent.Stop) },
-                modifier = Modifier.background(surface),
-            )
-            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
-        }
+        DraftStatusStrip(state, scrolled, onDetails = { detailsOpen = true }, onEvent = onEvent)
         DraftItems(state, listState, bottom, onEvent) { index ->
             follow.value = false
             momentScroll = MomentScrollRequest(++momentScrollSeq, index)
@@ -222,6 +212,37 @@ private fun ColumnScope.DraftList(
             },
             onDismiss = { detailsOpen = false },
         )
+    }
+}
+
+@Composable
+private fun DraftStatusStrip(
+    state: NoteUiState,
+    scrolled: Boolean,
+    onDetails: () -> Unit,
+    onEvent: (NoteEvent) -> Unit,
+) {
+    val surface = if (scrolled || state.search != null) {
+        ZirmetoTheme.colors.meetingSurface
+    } else {
+        ZirmetoTheme.colors.bg
+    }
+    when (val mode = state.mode) {
+        is NoteMode.Recording -> {
+            RecordingStrip(recording = mode.recording, modifier = Modifier.background(surface))
+            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+        }
+        is NoteMode.Processing -> {
+            TranscribingStatus(
+                progress = mode.card,
+                stopBusy = mode.stopBusy,
+                onDetails = onDetails,
+                onStop = { onEvent(NoteEvent.Stop) },
+                modifier = Modifier.background(surface),
+            )
+            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+        }
+        else -> Unit
     }
 }
 
@@ -342,7 +363,7 @@ private fun ColumnScope.DraftItems(
             .testTag("transcribing-draft")
             .background(c.meetingSurface)
             .drawBehind {
-                if (!scrollingHeader && state.mode !is NoteMode.Processing) {
+                if (!scrollingHeader && state.mode !is NoteMode.Processing && state.mode !is NoteMode.Recording) {
                     drawRect(c.line, Offset.Zero, Size(size.width, 1.dp.toPx()))
                 }
             }
@@ -358,6 +379,14 @@ private fun ColumnScope.DraftItems(
                 MeetingHeader(state, onEvent, momentAction = momentAction)
             }
         }
+        val recordingPhase = (state.mode as? NoteMode.Recording)?.recording?.phase
+        val showListening = turns.isEmpty() && state.search == null &&
+            (recordingPhase == RecordingPhase.Recording || recordingPhase == RecordingPhase.Paused)
+        if (showListening) {
+            item(key = "recording-listening", contentType = "recording-listening") {
+                RecordingListeningPlaceholder()
+            }
+        }
         items(turns, key = { it.id }, contentType = { "turn" }) { turn ->
             val turnMatches = matches[turn.id] ?: TurnMatches.None
             val hasCurrentMatch = turnMatches.current != null
@@ -370,6 +399,18 @@ private fun ColumnScope.DraftItems(
             )
         }
     }
+}
+
+@Composable
+private fun RecordingListeningPlaceholder() {
+    Text(
+        text = stringResource(R.string.ui_live_listening),
+        style = ZirmetoTheme.type.transcript,
+        color = ZirmetoTheme.colors.text4,
+        modifier = Modifier
+            .padding(horizontal = 20.dp, vertical = 20.dp)
+            .testTag("recording-listening"),
+    )
 }
 
 /**

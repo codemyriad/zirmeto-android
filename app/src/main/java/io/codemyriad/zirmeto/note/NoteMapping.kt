@@ -19,9 +19,11 @@ import io.codemyriad.zirmeto.engine.job.Step
 import io.codemyriad.zirmeto.library.LibraryMapping
 import io.codemyriad.zirmeto.notices.Notices
 import io.codemyriad.zirmeto.processing.NoteJobState
+import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.ui.components.DownloadUi
 import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
 import io.codemyriad.zirmeto.ui.components.TrackAnchor
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.format.BatteryUi
 import io.codemyriad.zirmeto.ui.format.ProgressHeadline
 import io.codemyriad.zirmeto.ui.format.StageUi
@@ -31,11 +33,14 @@ import io.codemyriad.zirmeto.ui.note.NoteMode
 import io.codemyriad.zirmeto.ui.note.NoteSubtitleUi
 import io.codemyriad.zirmeto.ui.note.ProvenanceUi
 import io.codemyriad.zirmeto.ui.note.ReadOnlyReason
+import io.codemyriad.zirmeto.ui.note.RecordingBarUi
 import io.codemyriad.zirmeto.ui.note.TrustUi
 import io.codemyriad.zirmeto.ui.note.VersionChipUi
 import io.codemyriad.zirmeto.ui.note.VersionKindUi
 import io.codemyriad.zirmeto.ui.note.VersionRowUi
 import io.codemyriad.zirmeto.ui.note.VersionsUi
+import io.codemyriad.zirmeto.ui.recording.RecordingHint
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import kotlinx.collections.immutable.toImmutableList
 import java.time.Instant
 import java.time.ZoneId
@@ -86,14 +91,36 @@ object NoteMapping {
         }
     }
 
-    /** Whether the mode shows the draft (the job's words), not the sealed transcript. */
+    /** Active or stopping recording mode for [noteId] on the unified Meeting screen (D130), else null. */
+    fun recordingMode(recording: RecordingState, noteId: String, levels: WaveformLevels): NoteMode.Recording? =
+        when {
+            recording is RecordingState.Active && recording.noteId == noteId -> NoteMode.Recording(
+                RecordingBarUi(
+                    phase = if (recording.pause != null) RecordingPhase.Paused else RecordingPhase.Recording,
+                    elapsedMs = recording.elapsedMs,
+                    levels = levels,
+                    hint = RecordingHint.Space(recording.space.spaceMs),
+                ),
+            )
+            recording is RecordingState.Finishing && recording.noteId == noteId -> NoteMode.Recording(
+                RecordingBarUi(
+                    phase = RecordingPhase.Stopping,
+                    elapsedMs = recording.elapsedMs,
+                ),
+            )
+            else -> null
+        }
+
+    /** Whether the mode shows the draft (the job's words or live recording words), not the sealed transcript. */
     fun showsDraft(mode: NoteMode): Boolean =
-        mode is NoteMode.Processing || mode is NoteMode.Paused || (mode is NoteMode.Failed && !mode.overDocument) ||
+        mode is NoteMode.Recording || mode is NoteMode.Processing || mode is NoteMode.Paused ||
+            (mode is NoteMode.Failed && !mode.overDocument) ||
             (mode is NoteMode.Queued && !mode.overDocument)
 
-    /** Whether the mode has a player (all but Transcribing and Unplayable). */
+    /** Whether the mode has a player (all but Recording, Transcribing, Unplayable and Loading). */
     fun hasPlayer(mode: NoteMode): Boolean =
-        mode !is NoteMode.Processing && mode != NoteMode.Unplayable && mode != NoteMode.Loading
+        mode !is NoteMode.Recording && mode !is NoteMode.Processing &&
+            mode != NoteMode.Unplayable && mode != NoteMode.Loading
 
     /**
      * Recording metadata for the native bar or the scrolling finished-meeting header, with the provenance of an
@@ -164,6 +191,7 @@ object NoteMapping {
     fun readOnly(details: NoteDetails, mode: NoteMode, namingOpen: Boolean): ReadOnlyReason? {
         val document = details.note.audioKind == AudioKind.DOCUMENT
         return when {
+            mode is NoteMode.Recording -> null
             showsDraft(mode) && !namingOpen -> ReadOnlyReason.SAVING
             showsDraft(mode) -> null
             document && details.job != null && details.job?.state != JobState.NEEDS_CONSENT -> ReadOnlyReason.JOB_PENDING

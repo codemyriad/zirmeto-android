@@ -228,6 +228,7 @@
     <string name="ui_turn_play_from_start">Lire à partir du début du tour de parole</string>
     <string name="ui_follow_playback">Suivre la lecture</string>
     <string name="ui_follow_live">Suivre en direct</string>
+    <string name="ui_live_listening">À l’écoute…</string>
     <string name="ui_player_group">Lecture</string>
     <string name="ui_player_position">Position</string>
     <string name="ui_player_position_state">%1$s sur %2$s</string>
