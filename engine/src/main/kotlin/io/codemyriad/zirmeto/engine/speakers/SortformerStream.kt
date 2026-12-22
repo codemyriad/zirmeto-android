@@ -93,7 +93,7 @@ class SortformerStream(
 
     val turns: List<SpeakerTurn> get() = history.turns
 
-    fun process(audio: PcmAudio, startMs: Long): List<SpeakerTurn> {
+    fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
         require(audio.sampleRate == Limits.ASR_RATE && audio.durationMs <= 28_000)
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         val began = System.nanoTime()
@@ -105,7 +105,7 @@ class SortformerStream(
         }.filter { it.endMs > it.startMs }
         elapsedMs += (System.nanoTime() - began) / 1_000_000
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        history.add(found, startMs)
+        history.add(found, startMs, overlapping)
         return found
     }
 

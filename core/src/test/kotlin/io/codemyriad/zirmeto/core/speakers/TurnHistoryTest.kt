@@ -6,7 +6,7 @@ import org.junit.Test
 class TurnHistoryTest {
     @Test fun theFirstWindowIsKeptOnTheRecordingClock() {
         val history = TurnHistory()
-        history.add(listOf(SpeakerTurn(500, 9000, 0), SpeakerTurn(9000, 27000, 1)), 0)
+        history.add(listOf(SpeakerTurn(500, 9000, 0), SpeakerTurn(9000, 27000, 1)), 0, overlapping = true)
         assertEquals(listOf(SpeakerTurn(500, 9000, 0), SpeakerTurn(9000, 27000, 1)), history.turns)
     }
 
@@ -15,7 +15,7 @@ class TurnHistoryTest {
             listOf(SpeakerTurn(0, 10_000, 0), SpeakerTurn(20_000, 28_000, 1), SpeakerTurn(27_500, 28_000, 0))
         )
         // The window starts at 26 s; its turns are relative to that start.
-        history.add(listOf(SpeakerTurn(0, 5000, 1), SpeakerTurn(5000, 9000, 0)), 26_000)
+        history.add(listOf(SpeakerTurn(0, 5000, 1), SpeakerTurn(5000, 9000, 0)), 26_000, overlapping = true)
         assertEquals(
             listOf(
                 SpeakerTurn(0, 10_000, 0),
@@ -27,9 +27,21 @@ class TurnHistoryTest {
         )
     }
 
+    @Test fun disjointSegmentsKeepBriefRepliesAfterSilenceAndAtDurationSplits() {
+        val history = TurnHistory()
+        history.add(listOf(SpeakerTurn(0, 600, 0)), 4_000, overlapping = false)
+        history.add(listOf(SpeakerTurn(200, 15_000, 1)), 8_000, overlapping = false)
+        val resumed = TurnHistory(history.turns)
+        resumed.add(listOf(SpeakerTurn(0, 800, 0)), 23_000, overlapping = false)
+        assertEquals(
+            listOf(SpeakerTurn(4_000, 4_600, 0), SpeakerTurn(8_200, 23_000, 1), SpeakerTurn(23_000, 23_800, 0)),
+            resumed.turns,
+        )
+    }
+
     @Test fun turnsThatEndBeforeTheCutAreDropped() {
         val history = TurnHistory()
-        history.add(listOf(SpeakerTurn(0, 800, 0), SpeakerTurn(800, 3000, 1)), 26_000)
+        history.add(listOf(SpeakerTurn(0, 800, 0), SpeakerTurn(800, 3000, 1)), 26_000, overlapping = true)
         assertEquals(listOf(SpeakerTurn(27_000, 29_000, 1)), history.turns)
     }
 }

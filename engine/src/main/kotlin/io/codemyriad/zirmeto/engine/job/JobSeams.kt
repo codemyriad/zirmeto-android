@@ -90,8 +90,11 @@ interface StreamingDiarizer : AutoCloseable {
     /** Milliseconds spent in native diarization (`SpeakerAttribution.record`). */
     val elapsedMs: Long
 
-    /** Turns in one 16 kHz window of at most 28 s starting at [startMs]; times are relative to the window. */
-    fun process(audio: PcmAudio, startMs: Long): List<SpeakerTurn>
+    /**
+     * Returns all turns relative to one 16 kHz window of at most 28 s starting at [startMs].
+     * Only the saved history trims the shared prefix of [overlapping] windows. SpeechGate segments are disjoint.
+     */
+    fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn>
 
     /** The `diarizer` member of checkpoint.json. */
     fun checkpoint(): DiarizerState

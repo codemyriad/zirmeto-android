@@ -11,6 +11,10 @@ object SpeakerBudget {
     /** Turns of an earlier window are kept up to this far into the next window, which overlaps it. */
     const val TURN_OVERLAP_MS = 1000L
 
+    /** Both the turn history and the voice clips leave this prefix to the preceding window. */
+    fun sharedPrefixMs(startMs: Long, overlapping: Boolean): Long =
+        if (overlapping && startMs > 0) TURN_OVERLAP_MS else 0L
+
     /**
      * Floats a saved Sortformer streaming state may hold. The JNI side of `restoreStreamingState`
      * (scripts/streaming-diarization.patch) enforces the same bound as a literal: the patch is pinned by hash with

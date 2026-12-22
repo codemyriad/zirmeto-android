@@ -45,11 +45,17 @@ class MeetingInferenceDeviceTest {
                         val cpu = android.os.Process.getElapsedCpuTime()
                         val turns = spans.map { span ->
                             val audio = samples.copyOfRange(span.startSample.toInt(), span.endSample.toInt())
-                            stream.process(PcmAudio(audio, 16000), span.startSample / 16)
+                            val startMs = span.startSample / 16
+                            stream.process(PcmAudio(audio, 16000), startMs, overlapping = false)
                         }
                         val row = JSONObject().put("id", id).put("threads", threads).put("windows", spans.size)
                             .put("wallMs", stream.elapsedMs).put("cpuMs", android.os.Process.getElapsedCpuTime() - cpu)
                         test.sendStatus(0, Bundle().apply { putString("speakerTiming", row.toString()) })
+                        val absolute = turns.flatMapIndexed { index, window ->
+                            val startMs = spans[index].startSample / 16
+                            window.map { it.copy(startMs = startMs + it.startMs, endMs = startMs + it.endMs) }
+                        }
+                        check(stream.turns == absolute)
                         turns
                     }
                 }
@@ -83,7 +89,7 @@ class MeetingInferenceDeviceTest {
                     val callbacks = Recognizer.Callbacks(
                         onChunk = { chunk, offset, transcript ->
                             comparison?.record(chunk.samples.size)
-                            val found = stream.process(chunk, offset)
+                            val found = stream.process(chunk, offset, overlapping = false)
                             val assigned = Diarization.assign(transcript.words, found, stableIds = true)
                             val before = System.nanoTime()
                             val state = stream.checkpoint()

@@ -516,13 +516,14 @@ class TranscriptionJob(
         return try {
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
             val diarizer = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
-            val found = diarizer.process(chunk, startMs)
+            val overlapping = speechModel.overlappingWindows
+            val found = diarizer.process(chunk, startMs, overlapping)
             val assigned = if (found.isEmpty()) {
                 oneVoice(run, words).words
             } else {
                 Diarization.assign(words.words, found, run.speakerPrefix, stableIds = true)
             }
-            if (run.printsReady) run.clipCache.accept(chunk, found, assigned, startMs)
+            if (run.printsReady) run.clipCache.accept(chunk, found, assigned, startMs, overlapping)
             matchLive(run)
             words.copy(words = assigned)
         } catch (
