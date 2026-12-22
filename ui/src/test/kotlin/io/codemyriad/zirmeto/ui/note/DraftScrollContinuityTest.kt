@@ -63,7 +63,11 @@ class DraftScrollContinuityTest {
         )
         val index = TurnTimeIndex.build(nonMonotonic)
         assertEquals(0, index.coveredTurnIndex(1_500L))
-        assertEquals("covered turn appearing later in display order must stay interactive", 2, index.coveredTurnIndex(4_000L))
+        assertEquals(
+            "covered turn appearing later in display order must stay interactive",
+            2,
+            index.coveredTurnIndex(4_000L),
+        )
         assertNull("gap between b0 and a1", index.coveredTurnIndex(7_000L))
         assertEquals(1, index.coveredTurnIndex(12_000L))
         assertNull("past latest end", index.coveredTurnIndex(16_000L))

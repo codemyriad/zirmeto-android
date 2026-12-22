@@ -61,32 +61,7 @@ internal fun MeetingTopBar(
             modifier = Modifier.testTag("meeting-app-bar"),
             title = {
                 if (scrolled) {
-                    val renameLabel = stringResource(R.string.ui_action_rename)
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = ZirmetoSpacing.touchTarget,
-                                minHeight = ZirmetoSpacing.touchTarget,
-                            )
-                            .testTag("meeting-pinned-title")
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = renameLabel,
-                                onClick = { onEvent(NoteEvent.SheetAction(NoteAction.RENAME)) },
-                            )
-                            .semantics(mergeDescendants = true) { heading() },
-                    ) {
-                        Text(
-                            state.title,
-                            style = ZirmetoTheme.type.noteTitle.copy(
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    MeetingPinnedTitle(state.title, onEvent)
                 }
             },
             navigationIcon = {
@@ -114,6 +89,36 @@ internal fun MeetingTopBar(
         if (scrolled && showDivider) {
             HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-scrolled-edge"))
         }
+    }
+}
+
+@Composable
+private fun MeetingPinnedTitle(title: String, onEvent: (NoteEvent) -> Unit) {
+    val renameLabel = stringResource(R.string.ui_action_rename)
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier
+            .defaultMinSize(
+                minWidth = ZirmetoSpacing.touchTarget,
+                minHeight = ZirmetoSpacing.touchTarget,
+            )
+            .testTag("meeting-pinned-title")
+            .clickable(
+                role = Role.Button,
+                onClickLabel = renameLabel,
+                onClick = { onEvent(NoteEvent.SheetAction(NoteAction.RENAME)) },
+            )
+            .semantics(mergeDescendants = true) { heading() },
+    ) {
+        Text(
+            title,
+            style = ZirmetoTheme.type.noteTitle.copy(
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

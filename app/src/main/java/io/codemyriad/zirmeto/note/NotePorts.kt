@@ -487,7 +487,12 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
         dest: String,
         expectedAudioKind: AudioKind?,
         expectedAudioFile: String?,
-    ): ExportOutcome = graph.awaitCatalogue().documents.exportCopy(id, dest.toUri(), expectedAudioKind, expectedAudioFile)
+    ): ExportOutcome = graph.awaitCatalogue().documents.exportCopy(
+        id,
+        dest.toUri(),
+        expectedAudioKind,
+        expectedAudioFile,
+    )
 
     override suspend fun exportTranscript(id: String, request: TranscriptExport, dest: String): ExportOutcome =
         graph.awaitCatalogue().documents.exportTranscript(id, request, dest.toUri())

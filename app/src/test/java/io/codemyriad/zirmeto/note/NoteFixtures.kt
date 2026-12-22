@@ -446,10 +446,9 @@ internal open class FakeNotePorts : NotePorts {
     ): ExportOutcome {
         beforeExportCopy?.invoke()
         val current = details.value?.note
-        if (current != null &&
-            ((expectedAudioKind != null && current.audioKind != expectedAudioKind) ||
-                (expectedAudioFile != null && current.audioFile != expectedAudioFile))
-        ) {
+        val kindMismatch = current != null && expectedAudioKind != null && current.audioKind != expectedAudioKind
+        val fileMismatch = current != null && expectedAudioFile != null && current.audioFile != expectedAudioFile
+        if (kindMismatch || fileMismatch) {
             calls += "exportCopy:changed:$dest"
             return ExportOutcome.VersionChanged
         }

@@ -1329,25 +1329,40 @@ class NoteViewModel(
      */
     private suspend fun share(kind: ExportKind) {
         val initial = details.filterNotNull().first().details ?: return
-        var effect: NoteEffect.Share? = null
-        for (attempt in 0 until MAX_SHARE_ATTEMPTS) {
-            ports.refreshIfStale(noteId)
-            val current = ports.note(noteId).first() ?: initial
-            val file = NoteExports.file(current, kind) ?: if (attempt == 0) return else break
-            val target = ports.shareTarget(file.name) ?: break
-            val outcome = writeOutcome(current, kind, target.file, verifyDocumentVersion = true)
-            if (outcome is ExportOutcome.Saved) {
-                effect = NoteEffect.Share(target.shared, file.mime, file.name, current.note.title)
-                break
-            }
-            if (outcome !is ExportOutcome.VersionChanged) break
-        }
+        val first = tryShare(initial, kind)
+        if (first is ShareAttempt.Unavailable) return
+        val finalAttempt = if (first is ShareAttempt.Retry) tryShare(initial, kind) else first
         closeSheet()
-        if (effect != null) {
-            emit(effect)
+        if (finalAttempt is ShareAttempt.Ready) {
+            emit(finalAttempt.effect)
         } else {
             snackbar(SnackbarKind.SHARE_FAILED, null)
         }
+    }
+
+    private suspend fun tryShare(fallback: NoteDetails, kind: ExportKind): ShareAttempt {
+        ports.refreshIfStale(noteId)
+        val current = ports.note(noteId).first() ?: fallback
+        val file = NoteExports.file(current, kind)
+        val target = file?.let { ports.shareTarget(it.name) }
+        return when {
+            file == null -> ShareAttempt.Unavailable
+            target == null -> ShareAttempt.Failed
+            else -> when (writeOutcome(current, kind, target.file, verifyDocumentVersion = true)) {
+                is ExportOutcome.Saved -> ShareAttempt.Ready(
+                    NoteEffect.Share(target.shared, file.mime, file.name, current.note.title),
+                )
+                is ExportOutcome.VersionChanged -> ShareAttempt.Retry
+                else -> ShareAttempt.Failed
+            }
+        }
+    }
+
+    private sealed interface ShareAttempt {
+        data class Ready(val effect: NoteEffect.Share) : ShareAttempt
+        data object Retry : ShareAttempt
+        data object Unavailable : ShareAttempt
+        data object Failed : ShareAttempt
     }
 
     /** Writes the export of [kind] to [uri] with the row showing its progress; true when it was written. */
@@ -2047,7 +2062,6 @@ class NoteViewModel(
         const val FIRST_TURNS_WAIT_MS = 1_000L
 
         const val SKIP_MS = 10_000L
-        private const val MAX_SHARE_ATTEMPTS = 2
         private const val STOP_TIMEOUT_MS = 5_000L
         private const val TAG = "ZirmetoNote"
         private val AMBER = SpeakerTone.Unnamed
