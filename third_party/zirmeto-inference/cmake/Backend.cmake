@@ -1,9 +1,9 @@
-# CPU-only, offline. The caller verifies and unpacks transcribe.cpp, applies
+# CPU by default, offline. The caller verifies and unpacks transcribe.cpp, applies
 # its transcript grouping patch, the shared decoder and CPU patches and the ISA patch.
 if(NOT EXISTS "${ZI_TRANSCRIBE_SOURCE}/include/transcribe.h")
   message(FATAL_ERROR "Missing transcribe.cpp headers under ${ZI_TRANSCRIBE_SOURCE}")
 endif()
-if(ANDROID AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
   set(zi_modules OFF)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
   set(zi_modules ON)
@@ -11,10 +11,22 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(
   set(zi_modules OFF)
   set(zi_linux_arm64 ON)
 else()
-  message(FATAL_ERROR "Zirmeto CPU source builds support Linux x86-64, Linux arm64 and Android arm64-v8a or x86_64")
+  message(FATAL_ERROR "Zirmeto CPU source builds support Linux x86-64, Linux arm64 and Android arm64-v8a")
 endif()
 foreach(feature METAL VULKAN CUDA HIP BUILD_TESTS BUILD_EXAMPLES BUILD_TOOLS INSTALL USE_OPENMP)
   set(TRANSCRIBE_${feature} OFF CACHE BOOL "" FORCE)
+endforeach()
+foreach(feature VULKAN CUDA HIP)
+  option(ZI_${feature} "Build experimental Linux x86-64 ${feature} module" OFF)
+  if(ZI_${feature})
+    if(NOT zi_modules)
+      message(FATAL_ERROR "ZI_${feature} requires Linux x86-64 dynamic backends")
+    endif()
+    set(TRANSCRIBE_${feature} ON CACHE BOOL "" FORCE)
+    string(TOLOWER "${feature}" module)
+    list(APPEND zi_gpu_definitions ZI_${feature})
+    list(APPEND zi_gpu_modules ggml-${module})
+  endif()
 endforeach()
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
@@ -53,9 +65,9 @@ if(zi_modules)
   # Keep the explicit tinyBLAS reduction order for each vector width.
   set_source_files_properties(cpu/x86_64/conv0.cpp TARGET_DIRECTORY ggml-cpu-haswell
     PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-  add_dependencies(transcribe ggml-cpu-x64 ggml-cpu-sandybridge ggml-cpu-haswell
+  add_dependencies(transcribe ${zi_gpu_modules} ggml-cpu-x64 ggml-cpu-sandybridge ggml-cpu-haswell
     ggml-cpu-alderlake ggml-cpu-cascadelake)
-elseif(NOT ZI_PORTABLE_REFERENCE AND (ANDROID_ABI STREQUAL "arm64-v8a" OR zi_linux_arm64))
+elseif(NOT ZI_PORTABLE_REFERENCE)
   include("${CMAKE_CURRENT_LIST_DIR}/Arm64.cmake")
   if(zi_linux_arm64)
     target_include_directories(ggml-cpu PRIVATE cpu)
