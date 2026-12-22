@@ -179,10 +179,11 @@ private fun momentRowModifier(
             .semantics(mergeDescendants = true) { if (preview == null) contentDescription = markedAt }
             .padding(vertical = 10.dp)
     }
-    else -> Modifier
-        .heightIn(min = 48.dp)
-        .semantics(mergeDescendants = true) {}
-        .padding(vertical = 10.dp)
+    else ->
+        Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {}
+            .padding(vertical = 10.dp)
 }
 
 private fun momentPreviewText(moment: MarkedMomentUi): String? = when {

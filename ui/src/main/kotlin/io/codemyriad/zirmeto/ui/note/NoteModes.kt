@@ -53,8 +53,8 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 
 /** The large step that scrolls the draft to its end; the list stops at the end. */
 private const val TO_END_PX = 1_000_000f
@@ -282,7 +282,7 @@ private fun DraftScrollEffects(
         try {
             listState.scrollToItem(request.index)
         } catch (cancelled: CancellationException) {
-            currentCoroutineContext().ensureActive()
+            if (!currentCoroutineContext().isActive) throw cancelled
         } finally {
             programmatic = false
         }
@@ -299,7 +299,7 @@ private suspend fun LazyListState.scrollDraftToEnd(): Boolean = try {
     scrollBy(TO_END_PX)
     true
 } catch (cancelled: CancellationException) {
-    currentCoroutineContext().ensureActive()
+    if (!currentCoroutineContext().isActive) throw cancelled
     false
 }
 
@@ -320,7 +320,9 @@ private fun ColumnScope.DraftItems(
     val momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = if (state.playback == null) {
         { moment ->
             coveredTurnIndex(turns, moment.atMs)?.let { turnIndex ->
-                { onScrollToTurn(turnIndex + headerItems) }
+                {
+                    onScrollToTurn(turnIndex + headerItems)
+                }
             }
         }
     } else {

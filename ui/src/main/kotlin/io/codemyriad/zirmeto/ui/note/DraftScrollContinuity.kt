@@ -1,4 +1,4 @@
-@file:Suppress("FunctionNaming") // Composable continuity effect.
+@file:Suppress("FunctionNaming", "MatchingDeclarationName") // Composable continuity effect.
 
 package io.codemyriad.zirmeto.ui.note
 
@@ -15,7 +15,7 @@ import androidx.compose.runtime.snapshotFlow
 import io.codemyriad.zirmeto.ui.components.TurnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 
 /** Where the user was reading in the draft before transcription finished. */
 internal data class DraftScrollAnchor(val turnId: String, val startMs: Long, val offset: Int)
@@ -28,15 +28,15 @@ internal fun turnEndMs(turn: TurnUi): Long =
  * The index of the turn in [turns] covering [atMs], or null when [turns] have not reached [atMs] yet.
  */
 internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? {
-    if (turns.isEmpty()) return null
-    if (atMs > turns.maxOf(::turnEndMs)) return null
+    if (turns.isEmpty() || atMs > turns.maxOf(::turnEndMs)) return null
     val exact = turns.indexOfFirst { turn ->
         val end = turnEndMs(turn)
         atMs in turn.startMs..end && (end > atMs || turn.startMs == atMs)
     }
-    if (exact >= 0) return exact
-    val atOrBefore = turns.indexOfLast { it.startMs <= atMs }
-    return if (atOrBefore >= 0) atOrBefore else 0
+    return when {
+        exact >= 0 -> exact
+        else -> turns.indexOfLast { it.startMs <= atMs }.coerceAtLeast(0)
+    }
 }
 
 /**
@@ -46,10 +46,11 @@ internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? {
 internal fun findRestoredTurnIndex(turns: List<TurnUi>, anchor: DraftScrollAnchor): Int? {
     if (turns.isEmpty()) return null
     val byId = turns.indexOfFirst { it.id == anchor.turnId }
-    if (byId >= 0) return byId
-    if (turns.maxOf(::turnEndMs) < anchor.startMs) return null
-    val atOrBefore = turns.indexOfLast { it.startMs <= anchor.startMs }
-    return if (atOrBefore >= 0) atOrBefore else 0
+    return when {
+        byId >= 0 -> byId
+        turns.maxOf(::turnEndMs) < anchor.startMs -> null
+        else -> turns.indexOfLast { it.startMs <= anchor.startMs }.coerceAtLeast(0)
+    }
 }
 
 /**
@@ -60,15 +61,30 @@ internal fun findRestoredTurnIndex(turns: List<TurnUi>, anchor: DraftScrollAncho
 internal fun DraftScrollContinuity(state: NoteUiState, listState: LazyListState) {
     val holder = remember(state.noteId) { DraftAnchorHolder(state.showsDraftList()) }
     val isDraft = state.showsDraftList()
+    syncDraftTransition(holder, state, isDraft)
+    TrackDraftScrollAnchor(listState, state, isDraft, holder)
+    RestoreDraftScrollAnchor(listState, state, holder)
+}
+
+private fun syncDraftTransition(holder: DraftAnchorHolder, state: NoteUiState, isDraft: Boolean) {
+    val canRestore = state.mode == NoteMode.Reading && state.search == null && !state.noWords
     if (holder.wasDraft && !isDraft) {
-        holder.pending = if (state.mode == NoteMode.Reading && state.search == null) holder.lastDraft else null
+        holder.pending = if (canRestore) holder.lastDraft else null
         holder.lastDraft = null
     }
     holder.wasDraft = isDraft
-    if (state.mode != NoteMode.Reading || state.search != null || state.noWords) {
+    if (!canRestore) {
         holder.pending = null
     }
+}
 
+@Composable
+private fun TrackDraftScrollAnchor(
+    listState: LazyListState,
+    state: NoteUiState,
+    isDraft: Boolean,
+    holder: DraftAnchorHolder,
+) {
     val currentDraft by rememberUpdatedState(isDraft)
     val currentSearching by rememberUpdatedState(state.search != null)
     val currentTurns by rememberUpdatedState(state.turns)
@@ -94,6 +110,14 @@ internal fun DraftScrollContinuity(state: NoteUiState, listState: LazyListState)
             if (interaction is DragInteraction.Start) holder.pending = null
         }
     }
+}
+
+@Composable
+private fun RestoreDraftScrollAnchor(
+    listState: LazyListState,
+    state: NoteUiState,
+    holder: DraftAnchorHolder,
+) {
     val pending = holder.pending
     LaunchedEffect(pending, state.turns, state.mode, state.search) {
         if (pending == null || state.mode != NoteMode.Reading || state.search != null) return@LaunchedEffect
@@ -102,7 +126,7 @@ internal fun DraftScrollContinuity(state: NoteUiState, listState: LazyListState)
             // Reading mode with search == null always places MeetingHeader at index 0.
             listState.scrollToItem(target + 1, pending.offset)
         } catch (cancelled: CancellationException) {
-            currentCoroutineContext().ensureActive()
+            if (!currentCoroutineContext().isActive) throw cancelled
         } finally {
             holder.pending = null
         }
