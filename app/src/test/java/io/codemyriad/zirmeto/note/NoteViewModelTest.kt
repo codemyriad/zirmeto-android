@@ -2371,6 +2371,63 @@ class NoteViewModelTest {
         assertEquals(22L * 1024 * 1024, (restored.now().sheet as NoteSheet.Actions).ui.documentBytes)
     }
 
+    @Test fun transcribeAgainHidesPreviousVariantTurnsUntilNewVariantLoads() = runTest(dispatcher) {
+        val v2FirstPageGate = CompletableDeferred<List<WordEntity>>()
+        val v2FullGate = CompletableDeferred<List<WordEntity>>()
+        val v2Words = List(450) { i ->
+            WordEntity(NOTE, "v2", i, i * 100L, i * 100L + 80L, "a", "new$i")
+        }
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> = when {
+                variantId == "v1" -> WORDS.drop(from).take(limit)
+                limit < Int.MAX_VALUE -> v2FirstPageGate.await()
+                else -> v2FullGate.await()
+            }
+        }
+        gatedPorts.details.value = documentNote(variants = 1)
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertEquals(NoteMode.Reading, vm.now().mode)
+        assertTrue("v1 turns loaded", vm.now().turns.isNotEmpty())
+
+        val draftWords = listOf(Word("a", 0, 400, "draft"))
+        val draftState = DraftState(draftWords, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true)
+        gatedPorts.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draftState))
+        advanceUntilIdle()
+        assertTrue(vm.now().mode is NoteMode.Processing)
+
+        val v2Speaker = SpeakerEntity(
+            NOTE,
+            "v2",
+            "a",
+            0,
+            "Giulia",
+            isPlaceholder = false,
+            speakingMs = 1_000,
+            wordCount = v2Words.size,
+        )
+        val v2Details = documentNote(variants = 2).let { d ->
+            d.copy(
+                note = d.note.copy(selectedVariant = "v2", documentSignature = "2:2:def"),
+                variants = d.variants.map { v -> if (v.variantId == "v2") v.copy(wordCount = v2Words.size) else v },
+                speakers = d.speakers + v2Speaker,
+            )
+        }
+        gatedPorts.setJob(null, phase = null)
+        gatedPorts.details.value = v2Details
+        runCurrent()
+        assertEquals(NoteMode.Reading, vm.now().mode)
+        assertTrue("stale v1 turns must not leak while v2 loads", vm.now().turns.isEmpty())
+
+        v2FirstPageGate.complete(v2Words.take(400))
+        runCurrent()
+        assertEquals(400, vm.now().turns.sumOf { it.words.size })
+
+        v2FullGate.complete(v2Words)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+    }
+
     private fun progress() = RunningProgress(
         headline = EngineHeadline.FINDING_WORDS,
         rangeStartMs = 0,

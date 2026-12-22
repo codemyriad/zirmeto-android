@@ -25,19 +25,13 @@ internal fun turnEndMs(turn: TurnUi): Long =
     maxOf(turn.startMs, turn.words.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: turn.startMs)
 
 /**
- * The index of the turn in [turns] covering [atMs], or null when [turns] have not reached [atMs] yet.
+ * The index of the turn in [turns] covering [atMs], or null when no turn covers [atMs] (before the first spoken turn,
+ * inside a silence gap between turns, or past the latest transcribed word).
  */
-internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? {
-    if (turns.isEmpty() || atMs > turns.maxOf(::turnEndMs)) return null
-    val exact = turns.indexOfFirst { turn ->
-        val end = turnEndMs(turn)
-        atMs in turn.startMs..end && (end > atMs || turn.startMs == atMs)
-    }
-    return when {
-        exact >= 0 -> exact
-        else -> turns.indexOfLast { it.startMs <= atMs }.coerceAtLeast(0)
-    }
-}
+internal fun coveredTurnIndex(turns: List<TurnUi>, atMs: Long): Int? = turns.indexOfFirst { turn ->
+    val end = turnEndMs(turn)
+    atMs in turn.startMs..end && (end > atMs || turn.startMs == atMs)
+}.takeIf { it >= 0 }
 
 /**
  * The sealed turn index matching [anchor], or null while the sealed transcript is still empty or only on its first
