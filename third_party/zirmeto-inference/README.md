@@ -1,14 +1,15 @@
 # Zirmeto Inference sources
 
 This is a source snapshot from `codemyriad/zirmeto-inference` at
-`1e97fbab008465d60aaf6b555c8dd4e49fe8b740`.
+`1510fe7d00522ab02617058f89d779a289b8d79c`.
 The offline speech engine builds from these files and the pinned
 transcribe.cpp archive. App builds need no access to the shared
 repository.
 
-Android uses the Arm64 patch and baseline x86-64 on emulators. The
-source bundle includes the debug plugin sources for developer builds. Other
-platforms have their own integrations and patches.
+On Arm64, the Android app computes word times using the text labels in the
+decoded passage and a blank symbol. Reference builds and x86-64
+emulators retain the full calculation. The snapshot also includes the
+sources for the optional debug plugin.
 
 ## Refreshing the source
 

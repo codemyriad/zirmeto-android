@@ -11,7 +11,7 @@ url=$(pin transcribe.cpp url)
 sha=$(pin transcribe.cpp sha256)
 patches=(
     scripts/transcribe-mixed-script.patch
-    third_party/zirmeto-inference/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64}.patch
+    third_party/zirmeto-inference/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64,ctc}.patch
 )
 stamp_value=$sha
 for patch_file in "${patches[@]}"; do

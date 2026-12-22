@@ -116,8 +116,8 @@ environment, CMake, Ninja, ffmpeg, adb and the NDK above. Extract
 `android_arm64` and `litert_cc_sdk` from the
 [LiteRT 2.5.0 archive](https://storage.googleapis.com/litert/binaries/2.5.0/litert_prebuilts.zip)
 there. Use a disposable transcribe.cpp source tree at
-`fcdf11ce393741db1bf7a84c9d3b6d74c6684866` for `TC`. The patch below
-changes that copy. Set `GGUF` to the pinned Nano file, `ANDROID_REPO`
+`fcdf11ce393741db1bf7a84c9d3b6d74c6684866` for `TC`. The patches below
+change that copy. Set `GGUF` to the pinned Nano file, `ANDROID_REPO`
 to this checkout and `MEETING_WINDOWS` to the public AMI fixture
 directory described above. Keep the model files and all output outside
 the checkout. Logs include transcripts.
@@ -125,6 +125,7 @@ the checkout. Logs include transcripts.
 ```bash
 TOOLS="$ANDROID_REPO/third_party/zirmeto-inference/tools/tensor"
 python -m pip install ai-edge-litert==2.5.0 gguf==0.19.0 numpy==2.4.6 flatbuffers==26.12.11
+patch --fuzz=0 -p1 -d "$TC" < "$TOOLS/../../patches/ctc.patch"
 patch --fuzz=0 -p1 -d "$TC" < "$TOOLS/pixel.patch"
 python "$TOOLS/test_masks.py" "$GGUF"
 python "$TOOLS/test_boundary.py" "$GGUF"

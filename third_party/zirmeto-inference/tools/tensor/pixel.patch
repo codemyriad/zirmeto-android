@@ -1,3 +1,16 @@
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -99,6 +99,10 @@
+ };
+
+ struct CohereV2Session final : public transcribe_session {
++#ifdef ZI_PIXEL_APP
++    // Drop the compiled graphs only for sessions that reached the plugin.
++    void (*release_pixel)() = nullptr;
++#endif
+     std::vector<float>                    mel_buf;
+     // Decoder caches, reused across runs / chunks (index = batch stream).
+     std::vector<std::unique_ptr<KvCache>> caches;
 --- a/src/arch/cohere_v2/encoder.cpp
 +++ b/src/arch/cohere_v2/encoder.cpp
 @@ -428,7 +428,14 @@
@@ -26,7 +39,7 @@
      int       n_mel_frames = 0;      // T_mel
      int       n_mel_valid  = 0;      // L
      bool      heads        = false;  // CTC + boundary heads
-@@ -50,6 +51,8 @@
+@@ -51,6 +52,8 @@
  };
 
  struct EncoderGraph {
@@ -37,7 +50,7 @@
      // Inputs (host-filled after allocation).
 --- a/src/arch/cohere_v2/model.cpp
 +++ b/src/arch/cohere_v2/model.cpp
-@@ -28,6 +28,10 @@
+@@ -29,6 +29,10 @@
  #include "transcribe-meta.h"
  #include "weights.h"
 
@@ -48,15 +61,25 @@
  #include <algorithm>
  #include <cmath>
  #include <cstdint>
-@@ -653,6 +657,7 @@
+@@ -86,6 +90,9 @@
+
+ CohereV2Session::~CohereV2Session() {
+     caches.clear();  // frees the KV buffers before the base frees sched / compute_ctx
++#ifdef ZI_PIXEL_APP
++    if (release_pixel) release_pixel();
++#endif
+ }
+
+ namespace {
+@@ -650,6 +657,7 @@
+ // ---------------------------------------------------------------------------
+
+ struct Encoded {
++    bool               used_pixel = false;
+     int                n_mel_valid = 0;  // L
      int                T_full      = 0;
      int                T_valid     = 0;
-     std::vector<float> enc_dec;  // [T_valid, D] row-major
-+    std::vector<float> pixel_states;
-     std::vector<float> ctc;      // [T_full, n_classes] (heads)
-     std::vector<float> wbh;      // [L, 2] (heads)
-     int64_t            mel_us = 0;
-@@ -660,6 +665,9 @@
+@@ -662,6 +670,9 @@
  };
 
  struct EncodeOptions {
@@ -66,9 +89,9 @@
      bool         heads         = false;
      DumpLevel    dump          = DumpLevel::None;
      bool         long_form     = false;
-@@ -744,6 +752,80 @@
-                   k == BackendKind::Sycl || k == BackendKind::OtherGpu;
-     }
+@@ -766,6 +777,87 @@
+     cfg.compact_ctc = opt.can_compact(*m);
+ #endif
      cfg.dw_direct   = cfg.gpu || m->quantized_weights;
 +#if defined(__ANDROID__) || defined(ZI_PIXEL_APP)
 +    // The app plugin uses a fixed, precompiled 192-frame compact pack.
@@ -88,8 +111,9 @@
 +    const int window = std::getenv("ZIRMETO_MEETING_WINDOW") ? 192 :
 +                       std::getenv("ZIRMETO_LONG_WINDOW") ? 384 : 64;
 +#endif
-+    out.pixel_states.clear();
++    out.used_pixel = false;
 +    const bool pixel = root && !cfg.gpu && !opt.long_form && opt.dump == DumpLevel::None &&
++        (!compact || !opt.heads || opt.can_compact(*m)) &&
 +        hp.enc_d_model == 768 && hp.dec_d_model == 1024 && n_mels == 128 && hp.enc_n_layers == 24 &&
 +        hp.sub_factor == 8 && T_mel >= 3 && T_mel <= window * 8;
 +    std::vector<float> ctc, boundary;
@@ -98,6 +122,9 @@
 +        if (const auto st = ensure_sched(s, m); st != TRANSCRIBE_OK) return st;
 +#ifdef ZI_PIXEL_APP
 +        static void * plugin = dlopen("libzirmeto_pixel.so", RTLD_NOW);
++        using Release = void (*)();
++        static auto release = plugin ? reinterpret_cast<Release>(dlsym(plugin, "pixel_release_encoder")) : nullptr;
++        s->release_pixel = release;
 +#else
 +        static void * plugin = dlopen("libpixel.so", RTLD_NOW);
 +#endif
@@ -124,6 +151,7 @@
 +#ifdef ZI_PIXEL_APP
 +            if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
 +#endif
++            out.used_pixel = true;
 +            out.enc_dec.resize(out.T_valid * 1024);
 +            std::fprintf(stderr, "Pixel TPU: %d mel, %d stages, heads %d\n", T_mel, window == 64 ? 26 : 25, opt.heads);
 +            if (!opt.heads) {
@@ -133,12 +161,14 @@
 +                return TRANSCRIBE_OK;
 +            }
 +            if (compact) {
-+                out.pixel_states = std::move(ctc);
++                out.compact_ctc = true;
++                out.ctc = std::move(ctc);
 +                out.wbh.assign(boundary.begin(), boundary.begin() + 2 * out.n_mel_valid);
 +                out.enc_us = ggml_time_us() - pixel_start;
 +                return TRANSCRIBE_OK;
 +            }
 +            cfg.pixel_heads = true;
++            cfg.compact_ctc = false;
 +        }
 +    } else if (root) {
 +        std::fprintf(stderr, "Pixel CPU fallback: %d mel\n", T_mel);
@@ -147,7 +177,7 @@
      EncoderGraph eg = build_encoder_graph(s->compute_ctx, m->weights, hp, cfg);
      out.T_full      = eg.T_full;
      out.T_valid     = eg.T_valid;
-@@ -767,6 +849,13 @@
+@@ -789,6 +881,13 @@
              s, eg.graph,
              [&]() {
                  ggml_backend_tensor_set(eg.mel_in, s->mel_buf.data(), 0, s->mel_buf.size() * sizeof(float));
@@ -161,7 +191,7 @@
                  fill_encoder_inputs(eg, hp, dump_rope ? &cos_tab : nullptr, dump_rope ? &sin_tab : nullptr);
              },
              "encoder");
-@@ -774,10 +863,13 @@
+@@ -796,10 +895,13 @@
          return st;
      }
      out.enc_us = ggml_time_us() - t_enc0;
@@ -174,62 +204,16 @@
 -    ggml_backend_tensor_get(eg.enc_dec_out, out.enc_dec.data(), 0, out.enc_dec.size() * sizeof(float));
 +    if (!cfg.pixel_heads) ggml_backend_tensor_get(eg.enc_dec_out, out.enc_dec.data(), 0, out.enc_dec.size() * sizeof(float));
      if (opt.heads) {
-         out.ctc.resize(static_cast<size_t>(hp.ctc_n_classes) * out.T_full);
-         ggml_backend_tensor_get(eg.ctc_logits, out.ctc.data(), 0, out.ctc.size() * sizeof(float));
-@@ -1118,8 +1210,43 @@
-     ap.window_frames       = hp.ts_window_frames;
-     ap.penalty             = hp.ts_penalty;
-     ap.min_duration_frames = hp.ts_min_duration;
--    AlignOutput ao         = align_row(words, label_error, e.ctc.data(), e.T_full, hp.ctc_n_classes, hp.ctc_blank_id,
--                                       e.wbh.data(), e.n_mel_valid, ap);
-+    int classes = hp.ctc_n_classes, blank = hp.ctc_blank_id;
-+    const float * logits = e.ctc.data();
-+    std::vector<float> compact;
-+    if (!e.pixel_states.empty() && !label_error) {
-+        // Every admissible CTC path visits every frame once. Restricting
-+        // softmax to reachable labels changes every path by the same offset.
-+        std::vector<int> rows{blank};
-+        for (auto & word : words) {
-+            for (auto & label : word.labels) {
-+                if (label < 0 || label >= blank) {
-+                    label_error = true;
-+                    continue;
-+                }
-+                auto it = std::find(rows.begin(), rows.end(), label);
-+                const int index = static_cast<int>(it - rows.begin());
-+                if (it == rows.end()) rows.push_back(label);
-+                label = index;
-+            }
-+        }
-+        blank = 0;
-+        classes = static_cast<int>(rows.size());
-+        compact.resize(e.T_full * classes);
-+        const auto * w = ggml_get_data_f32(m->weights.ctc_w);
-+        const auto * bias = ggml_get_data_f32(m->weights.ctc_b);
-+        for (int t = 0; t < e.T_full; ++t) {
-+            const float * x = e.pixel_states.data() + t * hp.enc_d_model;
-+            for (int c = 0; c < classes; ++c) {
-+                const float * row = w + rows[c] * hp.enc_d_model;
-+                float sum = 0;
-+                for (int k = 0; k < hp.enc_d_model; ++k) sum += x[k] * row[k];
-+                compact[t * classes + c] = sum + bias[rows[c]];
-+            }
-+        }
-+        logits = compact.data();
-+    }
-+    AlignOutput ao = align_row(words, label_error, logits, e.T_full, classes, blank,
-+                               e.wbh.data(), e.n_mel_valid, ap);
-     pr.words               = std::move(ao.words);
-     pr.align_error         = ao.error;
-     if (dump && !ao.frame_labels.empty()) {
-@@ -1300,6 +1427,18 @@
+         out.compact_ctc = eg.compact_ctc;
+         out.ctc.resize(static_cast<size_t>(eg.compact_ctc ? hp.enc_d_model : hp.ctc_n_classes) * out.T_full);
+@@ -1333,6 +1435,18 @@
          dr.dump      = dump;
          dr.long_form = long_form;
          st           = decode_streams(s, m, { &enc }, dr, outs);
 +#ifdef ZI_PIXEL_APP
 +        // Never publish an incomplete accelerated result without trying
 +        // the original encoder. The CPU retry owns fresh output buffers.
-+        if (st == TRANSCRIBE_OK && !enc.pixel_states.empty() && !outs.empty() && outs[0].truncated) {
++        if (st == TRANSCRIBE_OK && enc.used_pixel && !outs.empty() && outs[0].truncated) {
 +            if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
 +            eo.cpu_retry = true;
 +            enc = Encoded{};

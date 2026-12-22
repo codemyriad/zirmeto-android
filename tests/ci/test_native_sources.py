@@ -20,7 +20,9 @@ class InferenceSourcesTest(unittest.TestCase):
     def test_receipt_covers_the_checkout(self):
         root = ROOT / 'third_party/zirmeto-inference'
         paths = {file.relative_to(root).as_posix() for file in sources(root)}
-        self.assertTrue({'CMakeLists.txt', 'inference.c', 'patches/arm64.patch', 'tools/tensor/pixel.patch'} <= paths)
+        required = {'CMakeLists.txt', 'inference.c', 'patches/arm64.patch', 'patches/ctc.patch',
+                    'tools/tensor/pixel.patch'}
+        self.assertTrue(required <= paths)
         self.assertFalse(any(path.startswith(('docs/', '.github/')) for path in paths))
         if (ROOT / '.git').exists():
             self.assertEqual(paths, tracked(root))
