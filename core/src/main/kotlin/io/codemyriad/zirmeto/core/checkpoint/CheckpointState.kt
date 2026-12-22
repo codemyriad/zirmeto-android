@@ -61,7 +61,19 @@ class EncoderState(
 )
 
 /** `diarizer`: the Sortformer streaming cache, its compute time and the speaker turns so far. */
-class DiarizerState(val cache: FloatArray, val elapsedMs: Long, val turns: List<SpeakerTurn>)
+class DiarizerState(
+    val cache: FloatArray,
+    val elapsedMs: Long,
+    val turns: List<SpeakerTurn>,
+    /** Absent in older checkpoints and when different sessions used different worker counts. */
+    val threads: Int? = null,
+) {
+    companion object {
+        /** Metadata only. A resumed session always chooses its own worker count from current conditions. */
+        fun consistentThreads(restored: DiarizerState?, current: Int): Int? =
+            current.takeIf { restored == null || restored.threads == current }
+    }
+}
 
 /**
  * `work/checkpoint.json`, version 2: the members of the 0.1.0 checkpoint in its order, then `wordLog` ([WordLogRef]).
@@ -418,11 +430,13 @@ data class CheckpointState(
                     val turn = turns.getJSONArray(i)
                     SpeakerTurn(turn.getLong(0), turn.getLong(1), turn.getInt(2))
                 },
+                json.optInt("threads").takeIf { it > 0 },
             )
         }
 
         fun json(diarizer: DiarizerState): JSONObject = JSONObject().put("cache", CheckpointData.floats(diarizer.cache))
             .put("elapsedMs", diarizer.elapsedMs)
+            .put("threads", diarizer.threads)
             .put("turns", JSONArray(diarizer.turns.map { JSONArray(listOf(it.startMs, it.endMs, it.speaker)) }))
 
         fun voiceClips(json: JSONObject): Map<String, List<PrintWindow>> = json.keys().asSequence().associateWith { id ->

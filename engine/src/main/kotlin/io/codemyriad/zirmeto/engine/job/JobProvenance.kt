@@ -7,7 +7,6 @@ import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.speakers.Match
-import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
 import org.json.JSONObject
 
@@ -40,12 +39,11 @@ object JobProvenance {
     /** [recognition] plus `x-speakerDiarization` (SpeakerAttribution.record) and `x-incrementalDiarization`. */
     fun diarization(
         words: List<Word>,
-        turns: List<SpeakerTurn>,
+        analysis: SpeakerAttribution.Analysis,
         recognition: JSONObject,
-        diarizationMs: Long,
         speechModel: SpeechModel = SpeechModel.PARAKEET,
     ): JSONObject =
-        SpeakerAttribution.record(words, turns, recognition, null, diarizationMs)
+        SpeakerAttribution.record(words, analysis, recognition, null)
             .put(
                 "x-incrementalDiarization",
                 if (speechModel.overlappingWindows) INCREMENTAL_DIARIZATION else SPEECH_GATE_DIARIZATION,

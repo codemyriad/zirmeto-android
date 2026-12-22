@@ -387,6 +387,26 @@ class TranscriptionJobTest {
         assertFalse(NativeBudget.isHeld)
     }
 
+    @Test fun aTranscriptReportsOnlyAWorkerCountUsedForEverySpeakerWindow() = runBlocking {
+        val whole = Harness()
+        whole.script.speakerThreads = 4
+        assertEquals(JobOutcome.Done, whole.run().first)
+        val backend = "sherpa-onnx 1.13.7 with Sortformer diarization, CPU"
+        val detection = whole.provenance().getJSONObject("x-speakerDiarization")
+        assertEquals("$backend, 4 threads", detection.getString("backend"))
+
+        val stopped = Harness()
+        stopped.script.speakerThreads = 4
+        val first = stopped.job()
+        stopped.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), stopped.run(first).first)
+        assertEquals(4, stopped.storage.saved.last().diarizer?.threads)
+        stopped.script.speakerThreads = 2
+        stopped.script.beforeDecode = {}
+        assertEquals(JobOutcome.Done, stopped.run().first)
+        assertEquals(backend, stopped.provenance().getJSONObject("x-speakerDiarization").getString("backend"))
+    }
+
     @Test fun stopAtAWindowThenResumeEqualsAnUninterruptedRun() = runBlocking {
         val whole = Harness(source = "source.mp3").also { assertEquals(JobOutcome.Done, it.run().first) }
 

@@ -101,6 +101,19 @@ class CheckpointStateTest {
         assertEquals("[[0,8000],[8000,16000]]", json.getJSONObject("voiceClips").getJSONArray("${prefix}1").toString())
     }
 
+    @Test fun aWorkerCountSurvivesOnlyWhenKnownAndConsistent() {
+        val state = Job().state
+        val original = checkNotNull(state.diarizer)
+        val old = CheckpointState.decode(stored(state)).diarizer
+        assertEquals(null, DiarizerState.consistentThreads(old, 4))
+        assertEquals(4, DiarizerState.consistentThreads(null, 4))
+
+        val session = DiarizerState(original.cache, original.elapsedMs, original.turns, threads = 4)
+        val back = CheckpointState.decode(stored(state.copy(diarizer = session))).diarizer
+        assertEquals(4, DiarizerState.consistentThreads(back, 4))
+        assertEquals(null, DiarizerState.consistentThreads(back, 2))
+    }
+
     @Test fun decodingRestoresEveryMemberBitForBit() {
         val state = Job().state
         val back = CheckpointState.decode(stored(state))

@@ -90,6 +90,9 @@ interface StreamingDiarizer : AutoCloseable {
     /** Milliseconds spent in native diarization (`SpeakerAttribution.record`). */
     val elapsedMs: Long
 
+    /** A single worker count for all the turns, if known. */
+    val reportedThreads: Int? get() = null
+
     /**
      * Returns all turns relative to one 16 kHz window of at most 28 s starting at [startMs].
      * Only the saved history trims the shared prefix of [overlapping] windows. SpeechGate segments are disjoint.

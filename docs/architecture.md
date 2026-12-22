@@ -388,7 +388,7 @@ Version 1 holds all the words in `chunks.words`, and the job writes the file aga
 - The first save of a note in a process writes the whole log again, through `words.log.tmp` and a rename. The old prefix stays the same, because settled words do not change. A save whose words do not continue the log also writes it again.
 - `CheckpointState.validate` also makes sure that the log has at least `wordLog.bytes` bytes. A short or damaged log is a mismatch (`MismatchReason.WORDS`).
 
-The codec writes version 2 and reads both versions. A version 1 file resumes with all its words inline, and the next save writes version 2.
+The optional `threads` field in `diarizer` records the number of CPU workers only when all sessions agree. A missing count in an old checkpoint or a change in power conditions can leave the count unknown. The reader always chooses the next worker count from current conditions. A transcript omits the count when it cannot describe the entire job.
 
 In the new layout, `source` holds the name of the audio file of the note (`capture.opus`, `source.mp3`, `document.opus`, …). `CheckpointState.validate` compares `source`, the signature, the Parakeet revision and the SHA of the diarizer with values from the note row. Thus a checkpoint that Parakeet TDT 0.6B v3 made does not resume with Parakeet Ultra: the job fails with "Saved progress no longer matches" (MismatchReason.MODEL), and the recording stays. The words of two models never mix in one transcript.
 

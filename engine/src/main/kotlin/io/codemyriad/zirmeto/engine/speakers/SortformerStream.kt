@@ -67,6 +67,7 @@ class SortformerStream(
     }
 
     private val diarizer = OfflineSpeakerDiarization(config = config(model, threads.also { require(it > 0) }))
+    val reportedThreads = DiarizerState.consistentThreads(restored, threads)
     var elapsedMs = 0L
         private set
     private val history: TurnHistory
@@ -88,7 +89,7 @@ class SortformerStream(
     fun checkpoint(): DiarizerState {
         val cache = diarizer.saveStreamingState()
         require(cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
-        return DiarizerState(cache, elapsedMs, history.turns)
+        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads)
     }
 
     val turns: List<SpeakerTurn> get() = history.turns
