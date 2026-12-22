@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -29,6 +30,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -190,6 +192,60 @@ class ModelInstallOwnerTest {
         assertTrue(interrupted.get())
         assertTrue(File(ModelCatalog.PARAKEET.directory(modelRoot), "encoder.int8.onnx.part").isFile)
         assertEquals(ModelStatus.Missing(consented = true), models.status.value[ModelPart.SPEECH])
+    }
+
+    @Test fun aQueuedRequestClearsProgressBeforeItsJobCanBeJoined() = runBlocking {
+        // Unconfined lets the second install suspend behind the first before we cancel it.
+        val attaching = CoroutineScope(scope.coroutineContext + Dispatchers.Unconfined)
+        val completionAtCleanup = mutableListOf<Boolean>()
+        lateinit var queued: Job
+        val backend = object : ModelInstallBackend by models {
+            override fun clearProgress(part: ModelPart) {
+                if (part == ModelPart.VOICES) completionAtCleanup += queued.isCompleted
+                models.clearProgress(part)
+            }
+        }
+        owner = ModelInstallOwner(backend, attaching, Dispatchers.IO)
+        val speech = owner.startDownload(setOf(ModelPart.SPEECH))
+        assertTrue(started.await(WAIT_S, TimeUnit.SECONDS))
+        queued = owner.startDownload(setOf(ModelPart.VOICES))
+        assertTrue(models.status.value[ModelPart.VOICES] is ModelStatus.Downloading)
+        owner.cancel()
+        withTimeout(WAIT_MS) {
+            queued.join()
+            speech.join()
+        }
+        assertEquals(listOf(false), completionAtCleanup)
+        assertEquals(ModelStatus.Missing(true), models.status.value[ModelPart.VOICES])
+        assertEquals(listOf(key(ModelCatalog.PARAKEET)), fetched.toList())
+    }
+
+    @Test fun cancelBeforeDispatchClearsTheRequestBeforeCompletion() {
+        val tasks = ArrayDeque<Runnable>()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                tasks.addLast(block)
+            }
+        }
+        lateinit var request: Job
+        val completionAtCleanup = mutableListOf<Boolean>()
+        val backend = object : ModelInstallBackend by models {
+            override fun clearProgress(part: ModelPart) {
+                completionAtCleanup += request.isCompleted
+                models.clearProgress(part)
+            }
+        }
+        owner = ModelInstallOwner(backend, CoroutineScope(scope.coroutineContext + dispatcher), Dispatchers.IO)
+        val parts = setOf(ModelPart.VOICES)
+        request = owner.startDownload(parts)
+        assertTrue(models.status.value[ModelPart.VOICES] is ModelStatus.Downloading)
+        assertSame(request, owner.startDownload(parts))
+        owner.cancel()
+        while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        assertTrue(request.isCompleted)
+        assertEquals(listOf(false), completionAtCleanup)
+        assertEquals(ModelStatus.Missing(true), models.status.value[ModelPart.VOICES])
+        assertTrue(fetched.isEmpty())
     }
 
     @Test fun aRequestRightAfterACancelWaitsForTheCancelledFetchToEnd() = runBlocking {
