@@ -19,11 +19,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -141,13 +143,24 @@ class ModelInstallOwner(
         require(parts.isNotEmpty()) { "No model part to download" }
         requests[parts]?.takeUnless { it.isCompleted || it.isCancelled }?.let { return@synchronized it }
         val generation = downloadGeneration
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        // Register immediately, including when the scope is cancelled before the first dispatch.
+        // join() can observe a completed job before its completion handlers have finished.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val job = coroutineContext.job
+            registerRequest(parts, job)
             try {
+                yield()
                 install(parts, {}, standalone = true, generation = generation)
             } catch (_: CancellationException) {
                 // A user cancel leaves resumable files, without reporting a download failure.
+            } finally {
+                completeRequest(parts, job)
             }
         }
+    }
+
+    /** Called under downloadLock before the request can suspend. */
+    private fun registerRequest(parts: Set<ModelPart>, job: Job) {
         requests[parts] = job
         lastStandaloneParts = (lastStandaloneParts.orEmpty() + parts).filterNot(::ready).toSet()
         if (standaloneFailures.keys.removeAll(parts) || standaloneFailures.isEmpty()) publishFailures()
@@ -157,9 +170,6 @@ class ModelInstallOwner(
             markRequested(part)
         }
         track(job)
-        job.invokeOnCompletion { completeRequest(parts, job) }
-        job.start()
-        job
     }
 
     private fun markRequested(part: ModelPart) {
