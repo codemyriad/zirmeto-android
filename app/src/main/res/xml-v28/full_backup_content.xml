@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- API 28–30: the library ceiling for both channels (D98). requireFlags would AND the flags, so the agent decides:
-     device-to-device transfer follows the transfer choice, cloud needs client-side encryption and the cloud choice. -->
-<full-backup-content>
-    <include domain="file" path="zirmeto.db" />
-    <include domain="file" path="notes/" />
-    <include domain="file" path="voices/" />
-    <include domain="file" path="backup/manifest.json" />
-</full-backup-content>

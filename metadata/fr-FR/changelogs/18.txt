@@ -1,1 +1,0 @@
-Les paramètres téléchargent désormais le modèle sélectionné pour distinguer les voix ou reconnaître les voix enregistrées. Si une note nécessite le modèle qui distingue les voix, vous pouvez le télécharger depuis la note. Zirmeto relance ensuite automatiquement la distinction des voix.

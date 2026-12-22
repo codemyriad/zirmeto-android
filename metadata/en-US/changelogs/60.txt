@@ -1,7 +1,0 @@
-Highlights
-• Choose Cohere Transcribe 2 Nano in Settings.
-• See words and speakers while recording with Parakeet Ultra on supported phones.
-• Download, retry or remove individual models in Settings, with more reliable downloads.
-
-Before you update
-This installs beside 0.4.1. Save each note you want to keep as a Zirmeto document in the old app, then open it here before uninstalling the old app. Saved voices and settings do not move; download optional models again.

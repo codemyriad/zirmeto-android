@@ -1,5 +1,0 @@
-<resources>
-    <string name="ui_title_model_size">Transferência de %1$s · %2$s instalado</string>
-    <string name="ui_title_model_limited">Não há memória disponível suficiente para criar títulos neste momento.</string>
-    <string name="ui_title_model_disk">Não há espaço de armazenamento suficiente para transferir o modelo de títulos.</string>
-</resources>

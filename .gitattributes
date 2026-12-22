@@ -1,5 +1,0 @@
-# The export goldens compare byte for byte and must keep LF line endings on every checkout.
-core/src/test/resources/export/** text eol=lf
-
-# The model host's NOTICE.txt is a byte-for-byte copy (LicenseAssetsTest pins its SHA-256).
-app/src/main/assets/licenses/model-distribution/NOTICE.txt -text

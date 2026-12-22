@@ -1,5 +1,0 @@
-<resources>
-    <string name="ui_title_model_size">Download %1$s · %2$s installato</string>
-    <string name="ui_title_model_limited">Memoria disponibile insufficiente per creare titoli in questo momento.</string>
-    <string name="ui_title_model_disk">Spazio insufficiente per scaricare il modello per i titoli.</string>
-</resources>

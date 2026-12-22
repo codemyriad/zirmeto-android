@@ -1,5 +1,0 @@
-<resources>
-    <string name="ui_title_model_size">%1$s download · %2$s installed</string>
-    <string name="ui_title_model_limited">Not enough free memory to create titles right now.</string>
-    <string name="ui_title_model_disk">Not enough storage space to download the title model.</string>
-</resources>

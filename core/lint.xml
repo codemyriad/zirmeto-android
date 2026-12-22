@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<lint>
-    <!-- Version freshness depends on the network and on the day of the build; Dependabot proposes updates. -->
-    <issue id="AndroidGradlePluginVersion" severity="ignore" />
-    <issue id="GradleDependency" severity="ignore" />
-    <issue id="NewerVersionAvailable" severity="ignore" />
-    <!-- The model download's free-space floor compares against usable space on purpose (see app/lint.xml). -->
-    <issue id="UsableSpace" severity="ignore" />
-</lint>
