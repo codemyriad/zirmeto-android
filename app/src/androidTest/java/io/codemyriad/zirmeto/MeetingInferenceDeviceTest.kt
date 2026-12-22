@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.engine.job.NativeBudget
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.speakers.SortformerStream
 import io.codemyriad.zirmeto.test.Manual
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import java.io.File
@@ -78,8 +79,17 @@ class MeetingInferenceDeviceTest {
                 SortformerStream(speakers.path, threads = threads).use { stream ->
                     var windows = 0
                     var snapshotNs = 0L
+                    val compare = InstrumentationRegistry.getArguments().getString("compareWindows") == "true"
+                    val timings = JSONArray()
+                    lateinit var recognizer: Recognizer
+                    var previousMs = 0L
                     val callbacks = Recognizer.Callbacks(
                         onChunk = { chunk, offset, transcript ->
+                            if (compare) {
+                                val currentMs = recognizer.inferenceMs
+                                timings.put(JSONArray().put(chunk.samples.size).put(currentMs - previousMs))
+                                previousMs = currentMs
+                            }
                             val found = stream.process(chunk, offset)
                             val assigned = Diarization.assign(transcript.words, found, stableIds = true)
                             val before = System.nanoTime()
@@ -92,7 +102,8 @@ class MeetingInferenceDeviceTest {
                         onStage = { _, _, _ -> },
                         onProgress = {},
                     )
-                    factory.open(null, callbacks).use { rec ->
+                    recognizer = factory.open(null, callbacks)
+                    recognizer.use { rec ->
                         while (pcm.hasRemaining()) {
                             val count = minOf(pcm.remaining(), block.size)
                             for (i in 0 until count) block[i] = pcm.get() / 32768f
@@ -110,6 +121,10 @@ class MeetingInferenceDeviceTest {
                         if (android.os.Build.VERSION.SDK_INT >= 29) {
                             val power = test.targetContext.getSystemService(PowerManager::class.java)
                             result.put("thermal", power.currentThermalStatus)
+                        }
+                        if (compare) {
+                            File(root, "$id.windows.json").writeText(timings.toString())
+                            File(root, "$id.words.json").writeText(output.json())
                         }
                         test.sendStatus(0, Bundle().apply { putString("meeting", result.toString()) })
                     }

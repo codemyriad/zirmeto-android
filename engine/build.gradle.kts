@@ -40,6 +40,11 @@ android {
             }
         }
     }
+    if (providers.gradleProperty("pixelApp").isPresent) {
+        buildTypes.getByName("debug") {
+            externalNativeBuild.cmake.arguments += "-DZI_PIXEL_SOURCE=${rootDir.resolve(".tools/pixel-app/source").absolutePath}"
+        }
+    }
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
