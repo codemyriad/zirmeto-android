@@ -37,7 +37,7 @@ collectionsImmutable = "0.5.2"
 
 # Third party
 zstd = "1.6.0-2"
-orgJson = "20260814"
+orgJson = "20261213"
 # Patched sherpa-onnx AAR served from the repo-local Maven directory native/m2 (scripts/setup.sh).
 sherpaOnnx = "1.13.7-0c2ee3f3"
 
