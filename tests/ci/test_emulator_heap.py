@@ -63,26 +63,28 @@ class EmulatorHeapTest(unittest.TestCase):
 
     @mock.patch.dict(os.environ, GITHUB_ACTIONS='true')
     def test_restart_checks_identity_and_configured_heap_before_acting(self):
-        ready = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '512m', '101']
-        for pos, bad in enumerate(['phone', 'other\nOK', '0', '35', '16m', '']):
+        ready = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '1', '512m', '101']
+        for pos, bad in enumerate(['phone', 'other\nOK', '0', '35', '0', '16m', '']):
             with self.subTest(value=bad), mock.patch.object(MODULE, 'adb', side_effect=ready[:pos]+[bad]) as adb:
                 with self.assertRaises(SystemExit):
                     MODULE.restart_framework(29, 'zirmeto-ci')
-                self.assertFalse(any('restart' in call.args for call in adb.call_args_list))
+                self.assertFalse(any('su' in call.args for call in adb.call_args_list))
 
     @mock.patch.dict(os.environ, GITHUB_ACTIONS='true')
     def test_restart_waits_for_a_different_booted_server(self):
-        output = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '512m', '101', 'Restart the system...',
+        output = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '1', '512m', '101', '',
                   '101', '', '202', 'mBooted=false', '202', 'mSystemReady=true mBooted=true', '']
         with mock.patch.object(MODULE, 'adb', side_effect=output) as adb, mock.patch.object(MODULE.time, 'sleep'):
             MODULE.restart_framework(29, 'zirmeto-ci')
             commands = [c.args for c in adb.call_args_list]
-            self.assertEqual(commands.count(('-s', 'emulator-5554', 'shell', 'am', 'restart')), 1)
+            restart = ('-s', 'emulator-5554', 'shell', 'su', '0', 'setprop', 'ctl.restart', 'zygote')
+            self.assertEqual([cmd for cmd in commands if 'su' in cmd], [restart])
+            self.assertFalse(any('root' in cmd for cmd in commands))
             self.assertEqual(commands[-1], ('-s', 'emulator-5554', 'shell', 'wm', 'dismiss-keyguard'))
 
     @mock.patch.dict(os.environ, GITHUB_ACTIONS='true')
     def test_restart_timeout_is_a_boot_failure(self):
-        output = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '512m', '101', 'Restart the system...']
+        output = ['emulator-5554', 'zirmeto-ci\nOK', '1', '29', '1', '512m', '101', '']
         with mock.patch.object(MODULE, 'adb', side_effect=output), mock.patch.object(
                 MODULE.time, 'monotonic', side_effect=[0, 121]), self.assertRaises(SystemExit):
             MODULE.restart_framework(29, 'zirmeto-ci')

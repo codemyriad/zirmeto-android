@@ -35,7 +35,7 @@ def verify(api, value):
 
 
 def adb(*args, check=True):
-    return subprocess.run(['adb', *args], capture_output=True, check=check, text=True, timeout=15).stdout.strip()
+    return subprocess.run(['adb', *args], stdout=subprocess.PIPE, check=check, text=True, timeout=15).stdout.strip()
 
 
 def restart_framework(api, avd):
@@ -51,7 +51,8 @@ def restart_framework(api, avd):
 
     if (device('emu', 'avd', 'name').splitlines()[:1] != [avd]
             or device('shell', 'getprop', 'ro.kernel.qemu') != '1'
-            or device('shell', 'getprop', 'ro.build.version.sdk') != '29'):
+            or device('shell', 'getprop', 'ro.build.version.sdk') != '29'
+            or device('shell', 'getprop', 'ro.debuggable') != '1'):
         raise SystemExit('Unexpected CI emulator identity')
 
     # Android 10 can start Zygote with ART's 16 MiB default, then publish
@@ -60,7 +61,10 @@ def restart_framework(api, avd):
     old = device('shell', 'pidof', 'system_server')
     if not old.isdigit():
         raise SystemExit('No initial system server')
-    device('shell', 'am', 'restart')
+    # The Google APIs debug image supports a single privileged command.
+    # Keep adbd and the rest of the smoke test running as the shell user.
+    # https://github.com/ReactiveCircus/android-emulator-runner/issues/264
+    device('shell', 'su', '0', 'setprop', 'ctl.restart', 'zygote')
     # sys.boot_completed can remain set throughout a framework restart.
     # Require the replacement process itself to report a completed boot.
     deadline = time.monotonic() + 120
