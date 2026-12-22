@@ -30,11 +30,20 @@ projection. The pack cannot handle arbitrary lengths or word timing.
 ## Use Tensor G5 for real debug app transcriptions
 
 The separate `-PpixelApp` option builds the Android recognizer with the
-384-frame compact encoder and word boundary graphs. This is for Pixel 10
-Pro device testing. It uses the normal installed GGUF and diarizer. It
-keeps short windows below nine seconds on CPU and puts the mixed engine's
+192-frame compact encoder and word boundary graphs for Pixel 10 and
+Pixel 10 Pro device tests. A full input covers the longest speech span
+in the app, so a shorter graph saves work without splitting a phrase.
+The app uses the normal installed GGUF and diarizer. It keeps speech
+windows below three seconds on CPU and puts the mixed engine's
 segment cache in a separate directory. A missing pack uses CPU. The normal
 debug and release APKs contain no LiteRT plugin or model pack.
+
+This procedure is for lab devices with a working Tensor compiler. The
+Pixel 10 on Android 17 compiled all 26 stages. Some Android 16 factory
+images rejected compilation on Pixel 10 and Pixel 10 Pro. If the compiler
+refuses a graph, leave the CPU selected. A successful timing run must show
+`Tensor G5 encoder completed` and use a fresh recording with no saved
+recognition results. Check the compiler and driver again after OS updates.
 
 1. Run the normal project setup. Set `ANDROID_NDK_HOME` to NDK 28.2.13676358,
    `SDK` to the extracted LiteRT 2.5.0 directory and `SERIAL` to the Pixel.
@@ -48,10 +57,16 @@ debug and release APKs contain no LiteRT plugin or model pack.
    ```
 
 2. Use the [shared Tensor tools](../../third_party/zirmeto-inference/tools/tensor/README.md)
-   to generate the masked 384-frame graphs for the pinned GGUF. With the
+   to generate the masked 192-frame graphs for the pinned GGUF (`MEETING_WINDOWS`). With the
    extracted SDK, `mobile/bin/transcribe-cli`, CLI `libpixel.so` and
    `graphs/` in a scratch directory, compile once on the same device.
    Set `ANDROID_REPO` to this checkout and `TC` to the CLI source tree.
+   Close the debug app when staging. A pack from a different graph size
+   cannot be reused. The app keeps packs and cached transcripts for the
+   192-frame encoder separate from other configurations. Finish any
+   recordings and close the debug app before staging. The installer refuses
+   to replace graphs while the app process is running. It needs room for
+   the current and incoming packs until the new one is verified.
 
    ```bash
    set -eu
@@ -63,17 +78,20 @@ debug and release APKs contain no LiteRT plugin or model pack.
    phone push mobile/bin/transcribe-cli libpixel.so "$TC/samples/jfk.wav" \
      graphs/{pre,{0..23},boundary}.tflite android_arm64/{libLiteRt.so,libLiteRtCompilerPlugin_google_tensor.so,libLiteRtDispatch_GoogleTensor.so} "$dir/"
    phone shell "cd $dir && chmod +x transcribe-cli && LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir \
-     ZIRMETO_COMPACT=1 ZIRMETO_LONG_WINDOW=1 ./transcribe-cli --timestamps word --threads 4 -m nano.gguf jfk.wav"
+     ZIRMETO_COMPACT=1 ZIRMETO_MEETING_WINDOW=1 ./transcribe-cli --timestamps word --threads 4 -m nano.gguf jfk.wav"
    "$ANDROID_REPO/tools/pixel-encoder/stage-app.sh" "$SERIAL" "$dir"
    ```
 
-3. Restart the debug app and transcribe a meeting. Check
+3. Start the debug app and transcribe a meeting. Check
    `adb -s "$SERIAL" logcat -s ZirmetoPixel:I` for a completed encoder.
-   The 763 MiB pack lives in the debug app's private no-backup directory.
-   To switch back to CPU remove only its activation marker and restart.
+   The compiled pack lives in the debug app's private no-backup directory.
+   Each pack has a directory named for the SHA-256 digest of its list of
+   stage checksums. The app only reuses saved recognition results from
+   that pack. The activation marker selects the complete directory in one
+   rename. To switch back to CPU, remove the marker and restart the app.
 
    ```bash
-   adb -s "$SERIAL" shell run-as io.codemyriad.zirmeto.debug rm -f no_backup/tensor-g5/ready
+   adb -s "$SERIAL" shell run-as io.codemyriad.zirmeto.debug rm -f no_backup/tensor-g5-192/ready
    ```
 
 The [meeting test](../../scripts/meeting-inference.sh) exercises recognition,

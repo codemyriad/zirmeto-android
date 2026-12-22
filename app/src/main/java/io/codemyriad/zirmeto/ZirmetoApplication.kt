@@ -57,9 +57,8 @@ class ZirmetoApplication : Application() {
         // Set before graph/sherpa initialization can load ORT.
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
         backupDirectory = noBackupFilesDir
-        if (BuildConfig.PIXEL_APP && android.os.Build.MODEL == "Pixel 10 Pro") {
-            val pack = File(noBackupFilesDir, "tensor-g5")
-            if (File(pack, "ready").isFile) {
+        if (BuildConfig.PIXEL_APP) {
+            PixelEncoderPack.active(noBackupFilesDir, android.os.Build.MODEL)?.let { pack ->
                 Os.setenv("ZIRMETO_PIXEL_DISPATCH", applicationInfo.nativeLibraryDir, true)
                 Os.setenv("ZIRMETO_PIXEL_ENCODER", pack.absolutePath, true)
             }
