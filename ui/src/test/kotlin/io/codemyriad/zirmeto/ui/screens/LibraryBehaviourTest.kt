@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.ImportRowUi
+import io.codemyriad.zirmeto.ui.components.NoteStatusUi
 import io.codemyriad.zirmeto.ui.components.TITLE_MAX_LENGTH
 import io.codemyriad.zirmeto.ui.fixtures.BoardFixtures
 import io.codemyriad.zirmeto.ui.fixtures.VariantFixtures
@@ -205,6 +206,16 @@ class LibraryBehaviourTest {
         rule.onNode(hasContentDescription("Return to recording") and hasClickAction()).performClick()
         rule.onNodeWithText("Recording · Standup", substring = true).performClick()
         assertEvents(LibraryEvent.ReturnToRecording, LibraryEvent.ReturnToRecording)
+    }
+
+    @Test fun tappingTheActiveRecordingRowReturnsToRecording() {
+        val base = VariantFixtures.library.getValue("library-recording-card")
+        val firstSection = base.sections.first()
+        val recordingRow = firstSection.rows.first().copy(status = NoteStatusUi.Recording)
+        val sections = listOf(firstSection.copy(rows = listOf(recordingRow).toImmutableList())).toImmutableList()
+        show(base.copy(sections = sections))
+        rule.onNode(hasContentDescription("${recordingRow.title},", substring = true)).performClick()
+        assertEvents(LibraryEvent.ReturnToRecording)
     }
 
     @Test fun undoAnswersTheSnackbar() {

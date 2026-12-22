@@ -23,13 +23,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,8 +55,9 @@ import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
  * system back then closes the search first ([NoteEvent.CloseSearch]) and only a second back leaves the screen
  * (the navigation in :app handles that one). The player sits at the bottom whenever [NoteUiState.playback] is set.
  *
- * Reading mode (board 03) is [ReadAndListenBody]; every other mode shows the top bar with the subtitle and the
- * body of [NoteModeBody] (board 02 and the modes without a board). The sheets and dialogs are [NoteOverlays].
+ * Reading mode and draft modes (Processing, Paused, Failed without a document) share [MeetingTopBar],
+ * [MeetingHeader], [ZirmetoTheme.colors.meetingSurface] and one [LazyListState], so scroll position and typography
+ * stay continuous when transcription completes. The sheets and dialogs are [NoteOverlays].
  */
 @Composable
 fun NoteScreen(
@@ -68,14 +70,13 @@ fun NoteScreen(
     val search = state.search
     BackHandler(enabled = isCurrent && search != null) { onEvent(NoteEvent.CloseSearch) }
     val listState = rememberLazyListState()
-    val draftListState = rememberLazyListState()
     val draftFollow = rememberSaveable(state.noteId) { mutableStateOf(true) }
-    val draftMode = state.mode is NoteMode.Processing || state.mode is NoteMode.Paused ||
-        (state.mode is NoteMode.Failed && !state.mode.overDocument) ||
-        (state.mode is NoteMode.Queued && !state.mode.overDocument)
-    val draftScrolled by remember { derivedStateOf { draftListState.pastTop() } }
-    MeetingFindPosition(search != null, state.mode == NoteMode.Reading, listState, state.turns.firstOrNull()?.id)
+    var followLiveRequest by remember(state.noteId) { mutableIntStateOf(0) }
+    MeetingFindPosition(search != null, state.usesMeetingLayout(), listState, state.turns.firstOrNull()?.id)
     val scrolled by remember { derivedStateOf { listState.pastTop() } }
+    val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
+    val followLive = state.mode is NoteMode.Processing && search == null && state.turns.isNotEmpty() &&
+        !draftFollow.value && canScrollForward
     Column(
         modifier
             .fillMaxSize()
@@ -85,20 +86,24 @@ fun NoteScreen(
             .then(if (search != null) Modifier.imePadding() else Modifier)
             .screenContentWidth(),
     ) {
-        NoteHeader(state, scrolled, draftMode && draftScrolled, onEvent)
+        NoteHeader(state, scrolled, onEvent)
         if (state.showSummary()) summary()
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize()) {
                 when (state.mode) {
                     NoteMode.Reading -> ReadAndListenBody(state, listState, onEvent)
-                    else -> NoteModeBody(state, listState, draftListState, draftFollow, onEvent)
+                    else -> NoteModeBody(state, listState, scrolled, draftFollow, followLiveRequest, onEvent)
                 }
             }
-            NoteFloating(state, onEvent)
+            NoteFloating(
+                state = state,
+                followLive = followLive,
+                onFollowLive = {
+                    draftFollow.value = true
+                    followLiveRequest++
+                },
+                onEvent = onEvent,
+            )
         }
         NotePlayer(state, onEvent)
     }
@@ -129,29 +134,38 @@ private fun NotePlayer(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
     )
 }
 
-/** Native header actions stay fixed; scrolling a draft removes its date and retains the divider. */
+/** Native header actions stay fixed; Reading and draft modes share [MeetingTopBar]. */
 @Composable
-private fun NoteHeader(state: NoteUiState, scrolled: Boolean, draftScrolled: Boolean, onEvent: (NoteEvent) -> Unit) {
+private fun NoteHeader(state: NoteUiState, scrolled: Boolean, onEvent: (NoteEvent) -> Unit) {
     val search = state.search
     when {
         search != null -> TranscriptSearchHeader(search, onEvent)
-        state.mode == NoteMode.Reading -> MeetingTopBar(state, scrolled, onEvent)
-        else -> {
-            NoteTopBar(state, onEvent, compact = draftScrolled)
-            if (draftScrolled && state.mode !is NoteMode.Processing) HorizontalDivider(color = ZirmetoTheme.colors.line)
-        }
+        state.usesMeetingLayout() -> MeetingTopBar(
+            state = state,
+            scrolled = scrolled,
+            onEvent = onEvent,
+            showDivider = state.mode !is NoteMode.Processing,
+        )
+        else -> NoteTopBar(state, onEvent)
     }
 }
 
 /**
- * What floats at the bottom of the content box: the Follow playback chip, 16 dp above the player, while playback runs
- * with auto-follow paused (only then does it resume by itself), and the snackbar host, above the chip while it shows.
+ * What floats at the bottom of the content box: the Follow playback chip (above the player while playback runs with
+ * auto-follow paused), the Follow live chip (during live transcription when scrolled up away from the bottom), and
+ * the snackbar host, above the chip while it shows.
  */
 @Composable
-private fun BoxScope.NoteFloating(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
+private fun BoxScope.NoteFloating(
+    state: NoteUiState,
+    followLive: Boolean,
+    onFollowLive: () -> Unit,
+    onEvent: (NoteEvent) -> Unit,
+) {
     val playback = state.playback
-    val chip = playback != null && !playback.following && playback.playing
-    if (chip) {
+    val followPlayback = playback != null && !playback.following && playback.playing
+    val chip = followPlayback || followLive
+    if (followPlayback) {
         FollowChip(
             text = stringResource(R.string.ui_follow_playback),
             onClick = { onEvent(NoteEvent.FollowPlayback) },
@@ -159,6 +173,16 @@ private fun BoxScope.NoteFloating(state: NoteUiState, onEvent: (NoteEvent) -> Un
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 8.dp),
+        )
+    } else if (followLive) {
+        FollowChip(
+            text = stringResource(R.string.ui_follow_live),
+            onClick = onFollowLive,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp)
+                .testTag("follow-live-chip"),
         )
     }
     ZirmetoSnackbarHost(
@@ -177,35 +201,20 @@ private fun BoxScope.NoteFloating(state: NoteUiState, onEvent: (NoteEvent) -> Un
 /** The chip's 8 dp gap and 48 dp layout, plus 8 dp, less the snackbar host's own 24 dp. */
 private val SnackbarOverChip = 40.dp
 
-/**
- * The top bar. Reading mode (board 03): no subtitle, Search ("Search in transcript", 21/1.8) and More ("Share and
- * more"). Every other mode (board 02): the subtitle "Today, 10:02 · 48:13" and More ("More actions").
- */
+/** The top bar for non-meeting modes (Audio only, Unplayable, Queued/Failed over a document): subtitle and More. */
 @Composable
-private fun NoteTopBar(state: NoteUiState, onEvent: (NoteEvent) -> Unit, compact: Boolean) {
-    val reading = state.mode == NoteMode.Reading
-    val subtitle = state.subtitle?.takeUnless { compact }?.let { subtitleText(it) }
+private fun NoteTopBar(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
+    val subtitle = state.subtitle?.let { subtitleText(it) }
     ZirmetoTopBar(
         title = state.title,
         onBack = { onEvent(NoteEvent.Back) },
         backLabel = stringResource(R.string.ui_back_to_library),
-        style = if (reading) TopBarStyle.Read else TopBarStyle.Note,
-        subtitle = if (reading) null else subtitle,
+        style = TopBarStyle.Note,
+        subtitle = subtitle,
     ) {
-        if (reading) {
-            IconButton44(
-                glyph = Glyph.Search,
-                contentDescription = stringResource(R.string.ui_note_search),
-                onClick = { onEvent(NoteEvent.OpenSearch) },
-                iconSize = 21.dp,
-                stroke = 1.8f,
-            )
-        }
         IconButton44(
             glyph = Glyph.More,
-            contentDescription = stringResource(
-                if (reading) R.string.ui_note_share_more else R.string.ui_note_more_actions,
-            ),
+            contentDescription = stringResource(R.string.ui_note_more_actions),
             onClick = { onEvent(NoteEvent.More) },
             stroke = 0f,
         )
@@ -225,7 +234,7 @@ internal fun ColumnScope.ReadAndListenBody(
     if (!scrollingHeader) {
         if (state.mode != NoteMode.Reading) state.chips?.let { NoteChipsRow(it, onEvent) }
         MeetingBanners(state, onEvent)
-        MarkedMomentsCard(state.moments, onEvent)
+        MarkedMomentsCard(state.moments, onEvent, canSeek = state.playback != null)
     }
     TranscriptPane(
         turns = state.turns,

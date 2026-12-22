@@ -7,8 +7,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.codemyriad.zirmeto.ui.fixtures.BoardFixtures
 import io.codemyriad.zirmeto.ui.format.ProvideFixedFormat
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -156,5 +160,59 @@ class TranscribingPresentationTest {
         rule.onNodeWithTag("transcribing-details").performClick()
         rule.onNodeWithTag("transcribing-details-stop").performScrollTo().assertIsNotEnabled()
         rule.runOnIdle { assertEquals(listOf<NoteEvent>(NoteEvent.Stop), events) }
+    }
+
+    @Test fun unifiedTranscribingShowsMeetingHeaderMomentsSearchAndFollowLiveChip() {
+        val turn = BoardFixtures.transcribing.turns.first().copy(suggestion = null)
+        val turns = List(30) { turn.copy(id = "turn-$it", startMs = it * 1_000L) }.toImmutableList()
+        val moments = persistentListOf(MarkedMomentUi(id = "m1", atMs = 4_000L, label = "Key decision"))
+        state = state.copy(turns = persistentListOf(), moments = moments)
+        show()
+        rule.onNodeWithTag("meeting-app-bar").assertIsDisplayed()
+        rule.onNodeWithTag("meeting-header").assertIsDisplayed()
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed()
+        rule.onNodeWithTag("marked-moments-card").assertIsDisplayed()
+        rule.onNodeWithText("Key decision", useUnmergedTree = true).assertIsDisplayed()
+        // Without playback during Processing, moment rows are non-interactive (no seek button) while remove stays active.
+        rule.onNode(hasContentDescription("Jump to marked moment", substring = true)).assertDoesNotExist()
+        rule.onNode(hasContentDescription("Search in transcript") and hasClickAction()).assertIsNotEnabled()
+        rule.onNodeWithTag("marked-moment-remove-m1").performClick()
+
+        rule.runOnIdle { state = state.copy(turns = turns) }
+        rule.onNode(hasContentDescription("Search in transcript") and hasClickAction()).assertIsEnabled()
+        rule.onNodeWithTag("follow-live-chip").assertDoesNotExist()
+
+        // Scrolling away from the live bottom shows Follow live; tapping it snaps back and hides the chip.
+        val draft = rule.onNodeWithTag("transcribing-draft")
+        draft.performScrollToIndex(5)
+        draft.performTouchInput { swipeUp() }
+        rule.onNodeWithTag("follow-live-chip").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("follow-live-chip").assertDoesNotExist()
+
+        // Opening in-meeting Search hides MeetingHeader while keeping TranscribingStatus pinned.
+        rule.runOnIdle {
+            state = state.copy(
+                search = TranscriptSearchUi("October", persistentListOf(TranscriptMatch("turn-0", 11..17)), 0),
+            )
+        }
+        rule.onNodeWithTag("meeting-header").assertDoesNotExist()
+        rule.onNodeWithTag("transcribing-status").assertIsDisplayed()
+        rule.onNodeWithTag("follow-live-chip").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf<NoteEvent>(NoteEvent.RemoveMoment("m1")), events) }
+    }
+
+    @Test fun completingTranscriptionPreservesTheSharedScrollPosition() {
+        val turn = BoardFixtures.transcribing.turns.first().copy(suggestion = null)
+        val turns = List(30) { turn.copy(id = "turn-$it", startMs = it * 1_000L) }.toImmutableList()
+        state = state.copy(turns = turns)
+        show()
+        rule.onNodeWithTag("transcribing-draft").performScrollToIndex(12)
+        rule.onNodeWithTag("transcript-turn-turn-11").assertIsDisplayed()
+        rule.runOnIdle {
+            state = state.copy(mode = NoteMode.Reading)
+        }
+        rule.onNodeWithTag("transcript-turn-turn-11").assertIsDisplayed()
+        rule.onNodeWithTag("meeting-scrolled-edge").assertIsDisplayed()
     }
 }

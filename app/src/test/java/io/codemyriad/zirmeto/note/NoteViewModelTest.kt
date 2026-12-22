@@ -593,6 +593,38 @@ class NoteViewModelTest {
         assertNull(viewModel.now().search)
     }
 
+    @Test
+    fun inMeetingSearchMatchesPartialDraftTurnsWhileTranscribingAndUpdatesLive() = runTest(dispatcher) {
+        ports.details.value = documentNote(audioKind = AudioKind.PLAIN)
+        val initialWords = listOf(
+            Word("s1", 0, 400, "Before"),
+            Word("s1", 400, 800, "café"),
+            Word("s2", 1_000, 1_400, "draft"),
+        )
+        val draft = DraftState(initialWords, emptyMap(), emptySet(), emptyList(), 1_000, true)
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draft))
+        val viewModel = viewModel()
+        assertTrue(viewModel.now().mode is NoteMode.Processing)
+
+        send(viewModel, NoteEvent.OpenSearch, NoteEvent.SearchQuery("cafe"))
+        assertEquals(1, viewModel.now().search!!.total)
+
+        val moreWords = initialWords + Word("s2", 1_500, 1_900, "cafe")
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draft.copy(words = moreWords)))
+        advanceUntilIdle()
+        assertEquals(2, viewModel.now().search!!.total)
+        send(viewModel, NoteEvent.NextMatch)
+        assertEquals(1, viewModel.now().search!!.current)
+        send(viewModel, NoteEvent.CloseSearch)
+        assertNull(viewModel.now().search)
+
+        // Tap-to-rename works during Processing, while playback moment seek is ignored without a player.
+        send(viewModel, NoteEvent.SheetAction(NoteAction.RENAME))
+        assertEquals(NoteDialog.Rename("Weekly sync"), viewModel.now().dialog)
+        send(viewModel, NoteEvent.DismissDialog, NoteEvent.SeekToMoment(1_000L))
+        assertTrue(ports.calls.none { it.startsWith("seek:") || it == "play" })
+    }
+
     // Exports. --------------------------------------------------------------------------------------------------
 
     @Test

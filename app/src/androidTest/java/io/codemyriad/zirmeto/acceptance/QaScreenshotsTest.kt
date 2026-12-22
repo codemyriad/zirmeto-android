@@ -178,7 +178,7 @@ class QaScreenshotsTest {
         // 03 Transcribing
         openRow(ALL_HANDS_TITLE)
         see(rule.text(UiR.string.ui_tx_stop_keep))
-        see(rule.text(UiR.string.ui_tx_transcript))
+        see(ALL_HANDS_TITLE)
         shot(fileName("03", "transcribing"))
         library()
 

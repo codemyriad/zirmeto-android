@@ -77,7 +77,7 @@ internal val LocalTurnParagraphProbe = staticCompositionLocalOf<(() -> Unit)?> {
  * rectangle (radius 4, 3 dp wider on each side, the height of the font's content area as on board 03) is drawn
  * behind them from the text layout, one rectangle per line when the word wraps, so the text never reflows.
  *
- * [TurnMode.Draft] (`draft`, ink; unsettled words use text4): plain text, taps do nothing.
+ * [TurnMode.Draft] (`transcript`, ink; unsettled words use text4): plain text, taps do nothing.
  *
  * The paragraph that holds the active word has [ActiveWordStart] in its semantics: that word's start (ms), for tests.
  * It is not given to accessibility services.
@@ -116,7 +116,7 @@ fun TurnParagraph(
     val probe = LocalTurnParagraphProbe.current
     if (probe != null) SideEffect { probe() }
     val c = ZirmetoTheme.colors
-    val style = if (mode == TurnMode.Read) ZirmetoTheme.type.transcript else ZirmetoTheme.type.draft
+    val style = ZirmetoTheme.type.transcript
     val color = c.ink
     val tap by rememberUpdatedState(onWordTap)
     val longPress by rememberUpdatedState(onLongPress)

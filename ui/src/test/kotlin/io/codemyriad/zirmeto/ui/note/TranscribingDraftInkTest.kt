@@ -35,10 +35,14 @@ class TranscribingDraftInkTest {
         var boundary by mutableStateOf<Int?>(0)
         var ink = Color.Unspecified
         var lighter = Color.Unspecified
+        var expectedSize = androidx.compose.ui.unit.TextUnit.Unspecified
+        var expectedLineHeight = androidx.compose.ui.unit.TextUnit.Unspecified
         rule.setContent {
             ZirmetoTheme {
                 ink = ZirmetoTheme.colors.ink
                 lighter = ZirmetoTheme.colors.text4
+                expectedSize = ZirmetoTheme.type.transcript.fontSize
+                expectedLineHeight = ZirmetoTheme.type.transcript.lineHeight
                 // Explicit unsettled flags take precedence over this legacy boundary.
                 TurnParagraph(words, null, {}, Modifier.testTag("draft-ink"), TurnMode.Draft, unsettledFrom = boundary)
             }
@@ -50,6 +54,8 @@ class TranscribingDraftInkTest {
             return results.single()
         }
         val before = layout().layoutInput
+        assertEquals(expectedSize, before.style.fontSize)
+        assertEquals(expectedLineHeight, before.style.lineHeight)
         assertEquals(ink, before.style.color)
         assertEquals(lighter, before.text.spanStyles.single().item.color)
         assertEquals("changing", before.text.substring(before.text.spanStyles.single().start))

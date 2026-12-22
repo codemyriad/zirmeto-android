@@ -250,6 +250,7 @@
     <string name="ui_turn_auto">auto</string>
     <string name="ui_turn_play_from_start">Play from start of turn</string>
     <string name="ui_follow_playback">Follow playback</string>
+    <string name="ui_follow_live">Follow live</string>
     <string name="ui_player_group">Playback</string>
     <string name="ui_player_position">Position</string>
     <string name="ui_player_position_state">%1$s of %2$s</string>

@@ -72,8 +72,8 @@ private val ChipSlack = 8.dp
 private const val FOLLOW_AT = 0.3f
 private const val FOLLOW_BAND = 0.7f
 
-/** The extra space between a turn header and its paragraph in Read mode (see [Turn]). */
-private val ParagraphGap = 1.5.dp
+/** The extra space between a turn header and its paragraph in Read and Draft modes (see [Turn]). */
+internal val ParagraphGap = 1.5.dp
 
 /** Auto-follow resumes after 4 s without scrolling (ui.md section 6, TurnParagraph). */
 private const val FOLLOW_RESUME_MS = 4_000L
@@ -356,7 +356,7 @@ private fun FollowEffects(
 
 /** Scrolls the turn of the current search match into view when it is off screen. */
 @Composable
-private fun SearchScroll(
+internal fun SearchScroll(
     turns: ImmutableList<TurnUi>,
     search: TranscriptSearchUi?,
     listState: LazyListState,
@@ -492,7 +492,7 @@ private fun TurnParagraphWithMenu(
 }
 
 /** The search hits per turn id, with the current hit marked in its own turn. */
-private fun TranscriptSearchUi.byTurn(): Map<String, TurnMatches> {
+internal fun TranscriptSearchUi.byTurn(): Map<String, TurnMatches> {
     val current = matches.getOrNull(current)
     return matches.groupBy { it.turnId }.mapValues { (_, hits) ->
         TurnMatches(

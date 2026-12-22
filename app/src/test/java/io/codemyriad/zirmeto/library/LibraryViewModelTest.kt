@@ -333,6 +333,36 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun tappingTheActiveRecordingRowReturnsToRecordingInsteadOfOpeningAudioOnlyNote() = runTest(dispatcher) {
+        ports.add(libraryRow("rec", title = "Standup", audioKind = AudioKind.LIVE_CAPTURE))
+        ports.add(libraryRow("other", title = "Earlier call"))
+        ports.recording.value = RecordingState.Active(
+            noteId = "rec",
+            title = "Standup",
+            defaultTitle = "Voice note",
+            format = CaptureFormat.OPUS,
+            sampleRateHz = 48_000,
+            elapsedMs = 45_000,
+            pause = null,
+            space = RecordingSpace(1),
+            warning = null,
+        )
+        val viewModel = viewModel()
+        viewModel.effects.test {
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            viewModel.onEvent(LibraryEvent.Query("standup"))
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            viewModel.onEvent(LibraryEvent.OpenNote("other"))
+            assertEquals(LibraryEffect.OpenNote(NoteKey("other", "standup")), awaitItem())
+            ports.recording.value = RecordingState.Finishing(noteId = "rec", title = "Standup", elapsedMs = 45_000)
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+        }
+    }
+
+    @Test
     fun statusAndRunningRowFollowTheCoordinatorAndTheRecorder() = runTest(dispatcher) {
         ports.add(libraryRow("run", jobState = JobState.RUNNING))
         ports.add(libraryRow("rec", audioKind = AudioKind.LIVE_CAPTURE))

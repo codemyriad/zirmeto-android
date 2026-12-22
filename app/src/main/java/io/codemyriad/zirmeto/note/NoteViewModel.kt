@@ -820,6 +820,7 @@ class NoteViewModel(
     }
 
     private fun seekAndPlay(positionMs: Long) {
+        if (core.value?.mode?.let(NoteMapping::hasPlayer) != true) return
         local.update { it.copy(following = true) }
         if (playerFailed()) {
             launch { retryPlayer(positionMs) }

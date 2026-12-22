@@ -228,6 +228,7 @@
     <string name="ui_turn_auto">auto</string>
     <string name="ui_turn_play_from_start">Reproducir desde el inicio del turno</string>
     <string name="ui_follow_playback">Seguir la reproducción</string>
+    <string name="ui_follow_live">Seguir en directo</string>
     <string name="ui_player_group">Reproducción</string>
     <string name="ui_player_position">Posición</string>
     <string name="ui_player_position_state">%1$s de %2$s</string>

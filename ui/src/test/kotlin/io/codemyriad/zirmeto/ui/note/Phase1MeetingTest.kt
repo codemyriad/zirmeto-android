@@ -101,6 +101,31 @@ class Phase1MeetingTest {
         }
     }
 
+    @Test fun tappingTheMeetingTitleAsksToRenameInBothReadingAndProcessing() {
+        var state by mutableStateOf(BoardFixtures.readAndListen.copy(playback = null))
+        val events = mutableListOf<NoteEvent>()
+        rule.setContent {
+            ZirmetoTheme {
+                ProvideFixedFormat(locale = Locale.ENGLISH) { NoteScreen(state, onEvent = { events += it }) }
+            }
+        }
+        val title = rule.onNodeWithTag("meeting-title")
+        title.assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val bounds = title.getBoundsInRoot()
+        assertTrue("Title touch target height ${bounds.bottom - bounds.top} < 48 dp", bounds.bottom - bounds.top >= 48.dp)
+        title.performClick()
+        rule.runOnIdle { state = BoardFixtures.transcribing }
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.SheetAction(NoteAction.RENAME), NoteEvent.SheetAction(NoteAction.RENAME)),
+                events,
+            )
+        }
+    }
+
     @Test fun aStoredUnnamedLabelWinsInTheHeaderAndKeepsItsNamingTarget() {
         val base = BoardFixtures.readAndListen
         val unnamed = base.turns.last()

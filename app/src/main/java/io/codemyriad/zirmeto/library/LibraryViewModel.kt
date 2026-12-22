@@ -462,9 +462,13 @@ class LibraryViewModel(
         ports.refreshNotices()
     }
 
-    /** Opens note [id], with the search query when searching (the in-note search starts with it). */
+    /** Opens note [id], or returns to the active recording when [id] is being recorded now. */
     private fun openNote(id: String) {
-        emit(LibraryEffect.OpenNote(NoteKey(id, query.value.trim().ifEmpty { null })))
+        if (id == activeNoteId(ports.recording.value)) {
+            emit(LibraryEffect.OpenRecording)
+        } else {
+            emit(LibraryEffect.OpenNote(NoteKey(id, query.value.trim().ifEmpty { null })))
+        }
     }
 
     private fun openProgress() = launch {

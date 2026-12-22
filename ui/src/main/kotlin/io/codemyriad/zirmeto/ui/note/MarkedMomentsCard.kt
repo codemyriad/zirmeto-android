@@ -51,6 +51,7 @@ internal fun MarkedMomentsCard(
     moments: ImmutableList<MarkedMomentUi>,
     onEvent: (NoteEvent) -> Unit,
     modifier: Modifier = Modifier,
+    canSeek: Boolean = true,
 ) {
     if (moments.isEmpty()) return
     val c = ZirmetoTheme.colors
@@ -97,19 +98,33 @@ internal fun MarkedMomentsCard(
         if (expanded) {
             moments.forEach { moment ->
                 HorizontalDivider(color = c.line)
-                MarkedMomentRow(moment = moment, onEvent = onEvent)
+                MarkedMomentRow(moment = moment, canSeek = canSeek, onEvent = onEvent)
             }
         }
     }
 }
 
 @Composable
-private fun MarkedMomentRow(moment: MarkedMomentUi, onEvent: (NoteEvent) -> Unit) {
+private fun MarkedMomentRow(moment: MarkedMomentUi, canSeek: Boolean, onEvent: (NoteEvent) -> Unit) {
     val c = ZirmetoTheme.colors
     val t = ZirmetoTheme.type
     val clock = Durations.clock(moment.atMs)
     val seekDescription = stringResource(R.string.ui_moments_seek_a11y, clock)
     val preview = momentPreviewText(moment)
+    val rowModifier = if (canSeek) {
+        Modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = seekDescription) {
+                onEvent(NoteEvent.SeekToMoment(moment.atMs))
+            }
+            .semantics(mergeDescendants = true) { contentDescription = seekDescription }
+            .padding(vertical = 10.dp)
+    } else {
+        Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {}
+            .padding(vertical = 10.dp)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -119,14 +134,7 @@ private fun MarkedMomentRow(moment: MarkedMomentUi, onEvent: (NoteEvent) -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = seekDescription) {
-                    onEvent(NoteEvent.SeekToMoment(moment.atMs))
-                }
-                .semantics(mergeDescendants = true) { contentDescription = seekDescription }
-                .padding(vertical = 10.dp),
+            modifier = Modifier.weight(1f).then(rowModifier),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

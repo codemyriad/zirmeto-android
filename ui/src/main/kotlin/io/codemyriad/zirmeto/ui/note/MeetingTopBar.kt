@@ -13,6 +13,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.codemyriad.zirmeto.ui.R
+import io.codemyriad.zirmeto.ui.components.DISABLED_ALPHA
 import io.codemyriad.zirmeto.ui.theme.Glyph
 import io.codemyriad.zirmeto.ui.theme.ZirmetoIcon
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
@@ -32,8 +34,14 @@ import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MeetingTopBar(state: NoteUiState, scrolled: Boolean, onEvent: (NoteEvent) -> Unit) {
+internal fun MeetingTopBar(
+    state: NoteUiState,
+    scrolled: Boolean,
+    onEvent: (NoteEvent) -> Unit,
+    showDivider: Boolean = true,
+) {
     val c = ZirmetoTheme.colors
+    val canSearch = state.turns.isNotEmpty() || state.mode == NoteMode.Reading
     Column {
         TopAppBar(
             modifier = Modifier.testTag("meeting-app-bar"),
@@ -52,7 +60,13 @@ internal fun MeetingTopBar(state: NoteUiState, scrolled: Boolean, onEvent: (Note
                 MeetingIcon(Glyph.Back, stringResource(R.string.ui_back_to_library)) { onEvent(NoteEvent.Back) }
             },
             actions = {
-                MeetingIcon(Glyph.Search, stringResource(R.string.ui_note_search)) { onEvent(NoteEvent.OpenSearch) }
+                MeetingIcon(
+                    Glyph.Search,
+                    stringResource(R.string.ui_note_search),
+                    enabled = canSearch,
+                ) {
+                    onEvent(NoteEvent.OpenSearch)
+                }
                 MeetingIcon(
                     Glyph.Share,
                     stringResource(R.string.ui_actions_share, stringResource(R.string.ui_export_zirmeto_file)),
@@ -64,13 +78,19 @@ internal fun MeetingTopBar(state: NoteUiState, scrolled: Boolean, onEvent: (Note
             colors = TopAppBarDefaults.topAppBarColors(containerColor = if (scrolled) c.meetingSurface else c.bg),
             windowInsets = WindowInsets(0, 0, 0, 0),
         )
-        if (scrolled) HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-scrolled-edge"))
+        if (scrolled && showDivider) {
+            HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-scrolled-edge"))
+        }
     }
 }
 
 @Composable
-private fun MeetingIcon(glyph: Glyph, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+private fun MeetingIcon(glyph: Glyph, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp).alpha(if (enabled) 1f else DISABLED_ALPHA),
+    ) {
         ZirmetoIcon(
             glyph,
             21.dp,

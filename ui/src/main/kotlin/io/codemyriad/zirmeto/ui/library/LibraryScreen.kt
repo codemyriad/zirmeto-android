@@ -56,6 +56,7 @@ import io.codemyriad.zirmeto.ui.components.LibraryBottomBar
 import io.codemyriad.zirmeto.ui.components.NoteRow
 import io.codemyriad.zirmeto.ui.components.NoteRowAction
 import io.codemyriad.zirmeto.ui.components.NoteRowUi
+import io.codemyriad.zirmeto.ui.components.NoteStatusUi
 import io.codemyriad.zirmeto.ui.components.ProgressBannerCard
 import io.codemyriad.zirmeto.ui.components.RecordingBannerCard
 import io.codemyriad.zirmeto.ui.components.ZirmetoSnackbarHost
@@ -284,7 +285,8 @@ private fun LazyListScope.rows(rows: List<NoteRowUi>, day: DayLabel?, onEvent: (
 }
 
 private fun NoteRowUi.event(action: NoteRowAction): LibraryEvent = when (action) {
-    NoteRowAction.OPEN -> LibraryEvent.OpenNote(id)
+    NoteRowAction.OPEN ->
+        if (status == NoteStatusUi.Recording) LibraryEvent.ReturnToRecording else LibraryEvent.OpenNote(id)
     NoteRowAction.LONG_PRESS -> LibraryEvent.LongPress(id)
     NoteRowAction.RESUME -> LibraryEvent.Resume(id)
     NoteRowAction.TRY_AGAIN -> LibraryEvent.TryAgain(id)
