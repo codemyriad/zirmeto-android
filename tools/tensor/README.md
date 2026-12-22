@@ -116,11 +116,12 @@ and `ZIRMETO_PIXEL_ENCODER` to the private precompiled graph directory before
 starting inference. Leave the encoder variable unset for CPU. The plugin
 accepts only the 384-frame compact pack, with no runtime compilation.
 
-The normal C session and JNI entry points are unchanged. Eligible windows
+The normal C session and JNI entry points are unchanged. Windows of at least nine seconds that fit the graph
 use the TPU encoder and boundary graph. The decoder and compact word
 alignment run on CPU. Other windows use the regular CPU encoder. If the
 plugin cannot load or reports failure, the app discards its output and
 uses the original mel features on CPU for this window and the remaining
-session and process. Cancellation is checked either side of TPU execution.
+process. A truncated compact transcript is decoded again on CPU before
+publication. Cancellation is checked either side of TPU execution.
 The CLI still fails on a requested TPU error so fallback cannot count as
 a successful benchmark.
