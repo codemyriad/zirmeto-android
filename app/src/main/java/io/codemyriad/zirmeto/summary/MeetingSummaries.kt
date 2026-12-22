@@ -317,11 +317,19 @@ internal suspend fun AppGraph.retryPendingSummaries() = withContext(dispatchers.
         visibility.visible,
         processing.blocksSummaries,
         summaries.status,
-        summaries.cooling,
-    ) { requested, visible, blocked, states, cooling ->
-        requested.takeIf { visible && !blocked && !cooling && SummaryStatus.RUNNING !in states.values }
+    ) { requested, visible, blocked, states ->
+        requested.takeIf { visible && !blocked && SummaryStatus.RUNNING !in states.values }
     }.distinctUntilChanged().collectLatest { waiting ->
-        if (waiting.isNullOrEmpty()) return@collectLatest
+        if (!waiting.isNullOrEmpty()) probePendingSummaries()
+    }
+}
+
+// A stopped job can clear RUNNING before combine has seen the pressure signal.
+// Read the current cooldown on each new wait so a stale snapshot cannot spend
+// the immediate retry while resumePending still has to decline it.
+private suspend fun AppGraph.probePendingSummaries() {
+    summaries.cooling.collectLatest { cooling ->
+        if (cooling) return@collectLatest
         summaries.resumePending()
         for (interval in RETRY_DELAYS_MS) {
             config.summaryDelay(interval)
