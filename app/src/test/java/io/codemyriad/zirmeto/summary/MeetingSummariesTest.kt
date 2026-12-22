@@ -372,17 +372,18 @@ class MeetingSummariesTest {
 
     private suspend fun pressureAfterReload(current: BlockingSession, cooldown: Long? = null) {
         // The foreground probe and the first pressure cooldown both wait five seconds.
-        // Hold verification until the probe starts. It must leave the retry channel
-        // before we release the cooldown, even if cancellation arrives after pressure.
+        // Enter the model only after the probe starts. Keep RUNNING stable until the
+        // observer has cancelled the probe and left the shared retry channel.
         val probe = awaitDelay(5_000L)
+        current.verifying.await()
         requireNotNull(current.verificationGate).complete(Unit)
         current.entered.await()
+        probe.join()
+        assertTrue(probe.isCancelled)
         summaries.pressure()
         summaries.status.first { it.isEmpty() }
         assertTrue(current.closed)
         if (cooldown != null) awaitDelay(cooldown)
-        probe.join()
-        assertTrue(probe.isCancelled)
     }
 
     private suspend fun awaitDelay(expected: Long): Job {
