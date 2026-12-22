@@ -94,7 +94,7 @@ jobs:
       - name: actionlint
         run: '"$RUNNER_TEMP/actionlint" -color'
       - name: shellcheck
-        run: shellcheck -x scripts/*.sh tools/*.sh
+        run: shellcheck -x scripts/*.sh tools/*.sh tools/galaxy/*.sh
       - name: ruff
         run: pipx run --spec ruff==0.14.0 ruff check --config config/ruff.toml scripts tools
       - name: CI download failure tests

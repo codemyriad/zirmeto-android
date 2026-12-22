@@ -12,6 +12,8 @@ plugins {
 // Bundle invocations use the same native inputs with ABI delivery controlled by the bundle itself.
 val abiApks = !providers.gradleProperty("zirmetoBundle").map { it.toBooleanStrict() }.getOrElse(false)
 
+val galaxyApp = providers.gradleProperty("galaxyApp").map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
+
 android {
     namespace = "io.codemyriad.zirmeto"
     compileSdk {
@@ -30,6 +32,7 @@ android {
         buildConfigField("boolean", "CLOUD_BACKUP_ENABLED", "true")
         buildConfigField("boolean", "SUMMARY_PREVIEW", "false")
         buildConfigField("boolean", "PIXEL_APP", "false")
+        buildConfigField("boolean", "GALAXY_APP", "false")
         versionCode = 60
         versionName = "0.4.2"
         if (!abiApks) ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -66,7 +69,10 @@ android {
             // Distinct from the Play package so device checks install beside a user's app without touching its data.
             val preview = providers.gradleProperty("summaryPreview").map { it.toBooleanStrict() }.getOrElse(false)
             buildConfigField("boolean", "SUMMARY_PREVIEW", preview.toString())
-            buildConfigField("boolean", "PIXEL_APP", providers.gradleProperty("pixelApp").isPresent.toString())
+            val pixelApp = providers.gradleProperty("pixelApp").isPresent
+            buildConfigField("boolean", "PIXEL_APP", pixelApp.toString())
+            check(!galaxyApp || !pixelApp) { "Select one experimental speech encoder" }
+            buildConfigField("boolean", "GALAXY_APP", galaxyApp.toString())
             applicationIdSuffix = ".debug"
         }
         getByName("release") {
@@ -153,6 +159,13 @@ android {
         abi { enableSplit = true }
         language { enableSplit = false }
     }
+    if (galaxyApp) {
+        val jni = rootDir.resolve(".tools/galaxy-app/jni")
+        check(jni.resolve("arm64-v8a/libzirmeto_opencl.so").isFile) { "Run tools/galaxy/prepare-app.sh first" }
+        sourceSets.getByName("debug").jniLibs.directories.add(jni.path)
+        // The device supplies its own driver. The linker input must stay out of the APK.
+        packaging.jniLibs.excludes += "**/libOpenCL.so"
+    }
     if (providers.gradleProperty("pixelApp").isPresent) {
         sourceSets.getByName("debug").jniLibs.srcDir(rootDir.resolve(".tools/pixel-app/jni"))
     }
@@ -160,6 +173,7 @@ android {
         packaging.jniLibs.useLegacyPackaging = true
     }
     sourceSets {
+        getByName("releaseTest").java.directories.add("src/release/java")
         // Device tests read the committed CC-BY-4.0 FLEURS clip from fixtures/audio. The local-only YouTube clips
         // (tools/fetch-youtube-audio.sh output in src/androidTest/assets) are packaged when present and never
         // committed. The private meeting clips (tools/private-fixtures) go into the :bench APK only.
@@ -188,6 +202,12 @@ android {
                 java.directories.add("src/instrumented/java")
             }
         }
+    }
+}
+
+if (galaxyApp) {
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) {
+        it.sources.manifests.addStaticManifestFile("src/galaxy/AndroidManifest.xml")
     }
 }
 

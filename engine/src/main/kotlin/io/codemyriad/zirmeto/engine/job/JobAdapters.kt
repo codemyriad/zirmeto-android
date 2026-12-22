@@ -83,6 +83,7 @@ class CohereRecognizers(
     private val scratchDir: File? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     private val accelerated: (() -> Boolean)? = null,
+    private val finalRuntime: TranscribeRuntime? = null,
 ) : RecognizerFactory {
     override fun open(restored: RecognitionState?, callbacks: Recognizer.Callbacks): Recognizer {
         val detectorModel = detector()
@@ -97,7 +98,7 @@ class CohereRecognizers(
             openDecoder = {
                 CohereDecoder(
                     model(),
-                    runtime,
+                    if (callbacks.recordingJob == null) finalRuntime ?: runtime else runtime,
                     warn = warn,
                     expectedSha256 = expectedModelSha256,
                     style = style,

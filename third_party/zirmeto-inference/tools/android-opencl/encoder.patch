@@ -1,0 +1,132 @@
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -99,6 +99,11 @@
+ };
+
+ struct CohereV2Session final : public transcribe_session {
++#if !defined(ZI_OPENCL_ENCODER) || !defined(ZI_COMPACT_CTC) || defined(ZI_PIXEL_APP) || defined(ZI_PORTABLE_REFERENCE)
++#    error "This patch is for the isolated compact OpenCL encoder build only"
++#endif
++    // Borrowed from the paired adapter. Both use the same verified Nano file.
++    CohereV2Session * opencl_encoder = nullptr;
+     std::vector<float>                    mel_buf;
+     // Decoder caches, reused across runs / chunks (index = batch stream).
+     std::vector<std::unique_ptr<KvCache>> caches;
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -31,6 +31,7 @@
+ #include "weights.h"
+
+ #include <algorithm>
++#include <cstring>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -50,6 +51,29 @@
+
+ static_assert(std::is_base_of_v<transcribe_model, CohereV2Model>);
+ static_assert(std::is_base_of_v<transcribe_session, CohereV2Session>);
++
++// Only the paired Nano adapter calls this, before publishing a handle. The
++// scheduler, weight buffers and caches of the two devices stay independent.
++extern "C" int zi_pair_opencl(transcribe_session * cpu, transcribe_session * gpu) {
++    if (!cpu || !gpu || !cpu->model || !gpu->model || cpu->model->arch != &arch || gpu->model->arch != &arch) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    auto * host = static_cast<CohereV2Model *>(cpu->model);
++    auto * device = static_cast<CohereV2Model *>(gpu->model);
++    if (host->plan.primary_kind != BackendKind::Cpu || device->plan.primary_kind != BackendKind::OtherGpu ||
++        host->hparams.enc_d_model != 768 || device->hparams.enc_d_model != 768 ||
++        host->hparams.ctc_n_classes != 14965 || device->hparams.ctc_n_classes != 14965) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    const auto dev = device->plan.primary ? ggml_backend_get_device(device->plan.primary) : nullptr;
++    const auto reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++    const char * name = reg ? ggml_backend_reg_name(reg) : nullptr;
++    if (!name || std::strcmp(name, "OpenCL") != 0) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    static_cast<CohereV2Session *>(cpu)->opencl_encoder = static_cast<CohereV2Session *>(gpu);
++    return TRANSCRIBE_OK;
++}
+
+ CohereV2Model::~CohereV2Model() {
+     if (f32_ctx != nullptr) {
+@@ -299,6 +323,11 @@
+ // copying load paths keep it). A group laid out otherwise stays unpacked.
+ // Bit-identical: a matmul's rows do not depend on the other rows.
+ transcribe_status pack_weights(CohereV2Model & m) {
++    // A device upload may have repacked each quantized tensor independently.
++    // Only host tensors still have the layout required for aliasing.
++    if (m.plan.primary_kind == BackendKind::OtherGpu) {
++        return TRANSCRIBE_OK;
++    }
+     ggml_init_params ip{};
+     ip.mem_size   = (5 * m.weights.blocks.size() + 2 * m.weights.dec_blocks.size() + 1) * ggml_tensor_overhead();
+     ip.mem_buffer = nullptr;
+@@ -706,6 +735,8 @@
+ };
+
+ struct EncodeOptions {
++    // The host decoder also owns the projection for compact word timing.
++    const CohereV2Model * aligner = nullptr;
+     bool         heads         = false;
+     DumpLevel    dump          = DumpLevel::None;
+     bool         long_form     = false;
+@@ -807,7 +838,7 @@
+ #if defined(ZI_COMPACT_CTC) && !defined(ZI_PORTABLE_REFERENCE)
+     // Only the pinned Nano CPU layout has been qualified. Preserve the
+     // full timing head for other models, batch, long-form and diagnostics.
+-    cfg.compact_ctc = opt.can_compact(*m);
++    cfg.compact_ctc = opt.can_compact(opt.aligner ? *opt.aligner : *m);
+ #endif
+     cfg.dw_direct   = cfg.gpu || m->quantized_weights;
+     EncoderGraph eg = build_encoder_graph(s->compute_ctx, m->weights, hp, cfg);
+@@ -1384,6 +1415,10 @@
+     }
+     const DumpLevel dump = allow_dumps ? rc.dump : DumpLevel::None;
+
++    // A caller can retry an unsupported input on the independent CPU path.
++    if (s->opencl_encoder && (long_form || dump != DumpLevel::None)) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
+     std::vector<PieceResult> pieces;
+     bool                     aborted = false;
+     transcribe_status        err     = TRANSCRIBE_OK;
+@@ -1406,7 +1441,25 @@
+         eo.dump              = dump;
+         eo.long_form         = long_form;
+         eo.parity_suffix     = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+-        transcribe_status st = encode_piece(s, m, pcm + sp.start, sp.end - sp.start, eo, enc);
++        auto * encoder = s;
++        if (s->opencl_encoder) {
++            encoder = s->opencl_encoder;
++            encoder->was_aborted = false;
++            eo.aligner = m;
++        }
++        auto * weights = static_cast<CohereV2Model *>(encoder->model);
++        transcribe_status st = encode_piece(encoder, weights, pcm + sp.start, sp.end - sp.start, eo, enc);
++        if (st == TRANSCRIBE_OK && s->opencl_encoder) {
++            // Validate host copies before they can enter decoding or word alignment.
++            auto finite = [](const std::vector<float> & values) {
++                return std::all_of(values.begin(), values.end(), [](float x) { return std::isfinite(x); });
++            };
++            if (enc.enc_dec.empty() || !finite(enc.enc_dec) ||
++                (eo.heads && (!enc.compact_ctc || enc.ctc.empty() || enc.wbh.empty() ||
++                              !finite(enc.ctc) || !finite(enc.wbh)))) {
++                return TRANSCRIBE_ERR_BACKEND;
++            }
++        }
+         if (st == TRANSCRIBE_ERR_INVALID_ARG && long_form && pieces.size() > 0) {
+             // A trailing sliver shorter than two mel frames: nothing to
+             // transcribe (the reference would feed NaN features).
+@@ -1525,6 +1578,9 @@
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+     auto * s = static_cast<CohereV2Session *>(session);
++    if (s->opencl_encoder) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
+     auto * m = static_cast<CohereV2Model *>(s->model);
+     if (m == nullptr || m->plan.scheduler_list.empty() || !m->mel.has_value()) {
+         return TRANSCRIBE_ERR_INVALID_ARG;

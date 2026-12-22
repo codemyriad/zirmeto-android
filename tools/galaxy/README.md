@@ -1,0 +1,65 @@
+# Test offline transcription on a Galaxy GPU
+
+On a long recording, the CPU spends much of its time converting audio to
+features before it can produce words. This debug build lets the GPU do that
+part for Cohere Transcribe 2 Nano. The CPU still generates text and word
+times. It can identify speakers while the GPU starts the next segment.
+
+The first use can take several seconds to compile the GPU programs. The
+worker also needs extra memory for a second copy of the model. A different
+rounding decision can change a word or its timing. Check a public recording
+both ways before drawing conclusions about speed or accuracy.
+
+## Build a local debug APK
+
+Follow [the Android setup instructions](../../docs/development.md) on Linux
+with JDK 17. Set `ANDROID_NDK_HOME` to the NDK root (tested with r28c).
+Have CMake, Ninja, GNU patch, Python 3 and curl on the path. From the
+repository root, run the following on a build host.
+
+```sh
+set -eu
+mkdir -p .tools/galaxy-app
+for name in OpenCL-Headers OpenCL-ICD-Loader; do
+    curl -fL "https://codeload.github.com/KhronosGroup/$name/tar.gz/refs/tags/v2025.07.22" \
+        -o ".tools/galaxy-app/$name.tgz"
+done
+scripts/fetch-transcribe-source.sh
+scripts/heavy-lock.sh bash tools/galaxy/prepare-app.sh \
+    .tools/galaxy-app/OpenCL-Headers.tgz .tools/galaxy-app/OpenCL-ICD-Loader.tgz
+scripts/heavy-lock.sh ./gradlew -PgalaxyApp :app:assembleDebug
+```
+
+The script verifies the archives, applies the CPU and GPU patches in a fresh
+directory and checks the exported entry points. Run it again after changing
+the native code. Only `libzirmeto_opencl.so` goes into the APK from this
+build. The Khronos loader is for linking. The phone must supply its own
+`libOpenCL.so`. Do not distribute this test APK. Leave out `-PpixelApp`.
+The ordinary debug and release builds have no OpenCL service or driver
+dependency.
+
+## Check the recording
+
+Use a Galaxy S25 Ultra (SM-S938U1, Android 15) or S26 Ultra (SM-S948U1,
+Android 16). Other device and OS combinations use the CPU. Install the
+debug APK, download Nano and the speaker model, switch on airplane mode,
+then import a long public recording and transcribe it with speakers.
+Repeat with a second recording to check warm startup. Compare with a debug
+build without `-PgalaxyApp` under the same power and temperature conditions.
+Live recording always uses the ordinary engine.
+
+The worker runs in a private `:opencl` process bound to the app for one
+final transcript. Audio crosses the process boundary in read-only shared
+memory. Only compiled GPU programs and an empty marker for an active
+attempt use the app's code cache. The test path skips the final segment
+cache so a previous CPU result cannot conceal a GPU failure.
+
+Battery saver, moderate or greater thermal pressure and low memory select
+the CPU. If the driver crashes, stops answering or returns incomplete word
+times, the app transcribes the affected segment again on CPU and stays
+there for the recording. It also checks empty results on CPU for spans
+longer than four seconds. A stale marker after an interrupted attempt
+clears the compiled programs and skips the next GPU launch.
+Cancelling stops the job without a CPU retry.
+Check that cancellation leaves no worker running and the original audio
+can be transcribed again.
