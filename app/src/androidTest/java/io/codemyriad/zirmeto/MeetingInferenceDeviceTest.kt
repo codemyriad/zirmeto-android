@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.engine.job.NativeBudget
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.speakers.SortformerStream
 import io.codemyriad.zirmeto.test.Manual
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import java.io.File
@@ -78,8 +79,10 @@ class MeetingInferenceDeviceTest {
                 SortformerStream(speakers.path, threads = threads).use { stream ->
                     var windows = 0
                     var snapshotNs = 0L
+                    val comparison = windowComparison()
                     val callbacks = Recognizer.Callbacks(
                         onChunk = { chunk, offset, transcript ->
+                            comparison?.record(chunk.samples.size)
                             val found = stream.process(chunk, offset)
                             val assigned = Diarization.assign(transcript.words, found, stableIds = true)
                             val before = System.nanoTime()
@@ -93,11 +96,8 @@ class MeetingInferenceDeviceTest {
                         onProgress = {},
                     )
                     factory.open(null, callbacks).use { rec ->
-                        while (pcm.hasRemaining()) {
-                            val count = minOf(pcm.remaining(), block.size)
-                            for (i in 0 until count) block[i] = pcm.get() / 32768f
-                            rec.accept(block, count)
-                        }
+                        comparison?.recognizer = rec
+                        feedMeeting(rec, pcm, block)
                         val output = rec.finish(300_000L)
                         val elapsed = SystemClock.elapsedRealtime() - start
                         check(output.words.isNotEmpty() && stream.turns.isNotEmpty())
@@ -111,10 +111,39 @@ class MeetingInferenceDeviceTest {
                             val power = test.targetContext.getSystemService(PowerManager::class.java)
                             result.put("thermal", power.currentThermalStatus)
                         }
+                        comparison?.save(root, id, output.json())
                         test.sendStatus(0, Bundle().apply { putString("meeting", result.toString()) })
                     }
                 }
             }
+        }
+    }
+
+    private fun feedMeeting(rec: Recognizer, pcm: java.nio.ShortBuffer, block: FloatArray) {
+        while (pcm.hasRemaining()) {
+            val count = minOf(pcm.remaining(), block.size)
+            for (i in 0 until count) block[i] = pcm.get() / 32768f
+            rec.accept(block, count)
+        }
+    }
+
+    private fun windowComparison(): WindowComparison? =
+        if (InstrumentationRegistry.getArguments().getString("compareWindows") == "true") WindowComparison() else null
+
+    private class WindowComparison {
+        lateinit var recognizer: Recognizer
+        private val timings = JSONArray()
+        private var previousMs = 0L
+
+        fun record(samples: Int) {
+            val currentMs = recognizer.inferenceMs
+            timings.put(JSONArray().put(samples).put(currentMs - previousMs))
+            previousMs = currentMs
+        }
+
+        fun save(root: File, id: String, words: String) {
+            File(root, "$id.windows.json").writeText(timings.toString())
+            File(root, "$id.words.json").writeText(words)
         }
     }
 }

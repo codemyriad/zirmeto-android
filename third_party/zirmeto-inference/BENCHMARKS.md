@@ -1,183 +1,243 @@
-# CPU measurements
+# Zirmeto transcription speed
 
-All times below include word alignment with **Cohere Transcribe 2 Nano
-Q4_K_M**. Comparisons use the same machine and audio on each side.
-Model and session creation are outside the timed interval.
-The CPU timings below predate the final Q8_K activation
-conversion change. That change passed kernel and output checks. Its
-additional effect on transcription time has not been measured separately.
+## GPU and TPU performance
 
-## Intel Mac
+In an experimental Linux Vulkan build, the **NVIDIA GeForce RTX 5060 GPU**
+reached **277.9× real time** on repeated 22-second clips, **5.7×** the
+throughput of the Ryzen 5 7600 in the same machine. For the first Clean
+transcript, the CPU finished sooner at **495 ms** versus **7.10 s** on GPU.
 
-The reference is the [Zirmeto Mac runtime at `0322ce3`](https://github.com/codemyriad/zirmeto-mac/blob/0322ce354d939479e78cae61c63fe6e2ae7dd907/scripts/fetch-cohere-runtime.py).
-Its generic Intel slice disables AVX. The candidate adds the
-[optimized Intel slice](README.md#intel-macs) to the same universal library.
-Both use the app's alignment patch, its original C bridge, automatic language
-selection, verbatim output and two CPU threads.
+![Warm speed relative to each device’s CPU. RTX 5060 GPU 5.7×, Pixel 10 Pro TPU 3.7×, M4 GPU 2.1×, iPhone 16 GPU 1.8× and Adreno 732 GPU 0.26×.](docs/accelerator-speed.svg)
 
-| Public clip | Generic Intel | Optimized Intel | Speedup |
+| Device | Accelerator | CPU speed | Accelerator speed |
+|---|---|---:|---:|
+| [GeForce RTX 5060 + Ryzen 5 7600](#linux--nvidia-geforce-rtx-5060) | GPU · Vulkan | 48.8× | **277.9×** |
+| Apple M4 | GPU · Metal | 43.0× | **90.6×** |
+| [Pixel 10 Pro · Tensor G5](#pixel-10-pro--tensor-g5-tpu) | TPU + CPU | 9.6× | **35–36×** |
+| iPhone 16 | GPU · Metal | 15.9× | **28.3×** |
+| [iPlay 70 mini Ultra · Adreno 732](#android--adreno-732-gpu) | GPU · Vulkan | **16.3×** | 4.3× |
+
+The table shows **multiples of real time** for Cohere Transcribe 2 Nano
+Q4_K_M with word timestamps and no speaker labels. Compare within rows
+because the recordings and runtimes differ. Linux uses a 22-second Clean
+clip, Android uses four 30-second AMI excerpts and Apple uses six clips
+totaling 56.52 seconds. The iPlay speeds use total audio divided by total
+warm processing time. Pixel speeds use the median time per clip.
+
+Vulkan and Tensor G5 results come from experimental builds. The Android
+app uses CPU for meetings. Apple results come from optimized test libraries
+and may differ from released apps.
+
+### Linux · NVIDIA GeForce RTX 5060
+
+| Clip | Style | First CPU | First GPU | Warm CPU | Warm GPU |
+|---|---|---:|---:|---:|---:|
+| 3 s | Clean | 99 ms | 7.65 s | 69.8 ms | **19.0 ms** |
+| 3 s | Verbatim | 104 ms | 280 ms | 72.1 ms | **18.8 ms** |
+| 22 s | Clean | 495 ms | 7.10 s | 430.7 ms | **78.2 ms** |
+| 22 s | Verbatim | 531 ms | 369 ms | 465.1 ms | **79.1 ms** |
+
+The [Linux Vulkan benchmark](https://github.com/codemyriad/zirmeto-inference/blob/40a321744fd6f3a46e4858be4ac7cbcfc88e5540/BENCHMARKS.md#experimental-linux-vulkan-on-a-physical-rtx-5060)
+used four CPU threads and a public JFK sample, doubled for the 22-second
+test. First times include model opening. Clean ran first for each length,
+and Verbatim could reuse the driver cache. Warm times are medians of ten
+more runs. Sustained speed uses the total audio and elapsed time across
+those ten runs. Vulkan matched CPU text and word times on the tested clips.
+
+### Android · Adreno 732 GPU
+
+On the iPlay 70 mini Ultra, **CPU was about 3.8× faster** than the
+[experimental Vulkan path](tools/android-vulkan/) across the four 30-second
+clips. The GPU decoder requires 105 MiB of extra FP16 weights.
+
+| AMI excerpts | CPU per clip | Vulkan per clip | Word agreement | Largest timestamp shift |
+|---|---:|---:|---:|---:|
+| 20 s · 2 clips | **1.16–1.25 s** | 4.50–4.95 s | 68/68 | 10 ms |
+| 30 s · 4 clips | **1.75–1.94 s** | 6.64–7.40 s | 198/198 | 20 ms |
+
+### GPU support
+
+| GPU or runtime | Status |
+|---|---|
+| Apple GPUs | [Metal](patches/transcribe-metal.patch) measured on M4 and iPhone 16 |
+| NVIDIA GeForce | Vulkan measured on RTX 5060. [Zirmeto NC’s separate CUDA runtime](https://github.com/codemyriad/gocassini/blob/2bcce7b43c35d07c6913df05dc70c125503f7e88/docs/exapp-install.md#L208) has no published timing here. |
+| Qualcomm Adreno | Vulkan measured on Adreno 732 |
+| Pixel 10 Pro · PowerVR DXT | Vulkan hit the output limit. The Pixel acceleration figures above use its TPU. |
+| AMD Radeon | No verified Vulkan or HIP measurement |
+| Intel Arc and integrated GPUs | No verified GPU measurement |
+
+The default [shared runtime](inference.c#L78-L89) selects CPU and its
+[build settings](cmake/Backend.cmake#L16-L18) disable Vulkan, HIP and CUDA.
+The EPYC and Intel figures below measure CPU performance.
+
+## Android meetings with speaker labels
+
+**Ten minutes of meeting audio** took **1 min 11 s on the iPlay** and
+**1 min 47 s on the Pixel**. These are measured times across two continuous
+five-minute excerpts. The accelerator tests above cover transcription alone.
+
+| Device · Android | EN2001a | ES2002a | Total | Speed |
+|---|---:|---:|---:|---:|
+| iPlay 70 mini Ultra · 14 | 35.4 s | 35.7 s | **71.1 s** | **8.4×** |
+| Pixel 10 Pro · 17 | 51.8 s | 55.7 s | **107.5 s** | **5.6×** |
+
+| Elapsed time by stage | Cohere | Speaker separation | Other work |
 |---|---:|---:|---:|
-| FLEURS English, 10.56 s | 15,704 ms | 1,329 ms | 11.8× |
-| JFK, 11 s | 16,335 ms | 1,320 ms | 12.4× |
+| iPlay · Snapdragon 7+ Gen 3 | 35.2 s | 30.5 s | 5.4 s |
+| Pixel · Tensor G5 | 52.6 s | 30.4 s | 24.5 s |
 
-These are medians of six warm decodes per clip and build. Status, transcript,
-words and millisecond timestamps matched in every pass on these two clips.
-The host was a 2014 Mac mini with a dual-core Intel Core i5-4308U on
-macOS 12.7.6. Apple Clang 13 and SDK 12.1 built the libraries with a macOS
-15.0 deployment target. The test exercised the native library on this older
-host. It did not run the full app on macOS 15 or execute the Arm64 slice.
+The [Android debug benchmark](https://github.com/codemyriad/zirmeto-android/blob/193707712327d38f62202f429625007d0a239168/docs/cohere-performance.md#continuous-meeting-speech-and-speakers)
+uses minutes 3–8 of each [AMI meeting](https://groups.inf.ed.ac.uk/ami/corpus/).
+It includes model opening, Silero speech detection, Cohere Clean with word
+times, streaming Sortformer, speaker assignment and in-memory speaker
+checkpoints. It excludes recording, voice matching, checkpoint disk writes
+and export. Each device ran the pair once in the order shown. Stage times
+are approximate. The app selected two speaker threads on the iPlay and four
+on the Pixel. Both devices reported no thermal throttling at completion.
 
-To isolate the kernel improvements, a second comparison used the same
-upstream source and alignment patch compiled for `x86_64h` without the
-Zirmeto optimizations. Over nine warm decodes per clip, FLEURS English
-went from 1,839 to 1,306 ms and JFK from 1,861 to 1,326 ms. Both took
-about 29% less time. The signed universal library loaded the optimized
-Intel slice automatically.
+## Time for 10 minutes of audio
 
-### Recognition checks on Intel Mac
+![Transcription speed in multiples of real time for phones, Macs and Linux servers. The table gives the figures for each device.](docs/device-throughput.svg)
 
-The test used one [FLEURS recording per supported language](https://huggingface.co/datasets/FluidInference/fleurs-full/tree/1cca811bb8ea4d370345f108f00518167040282c)
-with index `0000`. These 14 recordings cover Arabic, Chinese, Dutch,
-English, French, German, Greek, Italian, Japanese, Korean, Polish,
-Portuguese, Spanish and Vietnamese. Compared with the generic Intel
-build, all 320 words and all transcripts matched. Timestamp differences
-reached 10 ms in Chinese and 20 ms in German.
+At **10× real time**, one minute of processing covers ten minutes of audio.
+Ranges show separate runs on the Pixel 8 and two hosts for EPYC Rome.
 
-Six additional fixtures from transcribe.cpp covered German, Spanish,
-Indonesian, Russian, JFK and silence. The Spanish fixture had a timestamp
-shift of 40 ms. Text differed on the Indonesian and Russian samples,
-which are outside the Mac app's supported language list. Across all
-20 clips, status, text, words and timestamps matched the stock AVX2
-build exactly. This small sample checks for regressions. It cannot establish accuracy.
+| Device | Processing | Speed | Estimated time |
+|---|---|---:|---:|
+| iPhone 16 | GPU · Metal | 28.3× | **21 s** |
+| Galaxy S25 Ultra | CPU | 18.4× | **33 s** |
+| Galaxy S24 Ultra | CPU | 16.3× | **37 s** |
+| iPhone 16 | CPU fallback | 15.9× | **38 s** |
+| Pixel 8 | CPU | 8.2–10.7× | **56 s–1 min 13 s** |
+| Galaxy A15 5G | CPU | 5.0× | **2 min 01 s** |
+| Galaxy S9+ | CPU | 2.7× | **3 min 43 s** |
+| Apple M4 | GPU · Metal | 90.6× | **7 s** |
+| Apple M4 | CPU | 43.0× | **14 s** |
+| Mac mini · Intel i5-4308U | CPU · AVX2 | 8.1× | **1 min 14 s** |
+| AMD EPYC Genoa | CPU · 4 threads | 29.0× | **21 s** |
+| AMD EPYC Rome | CPU · 4 threads | 18.7–24.4× | **25–32 s** |
+| Arm Neoverse N1 | CPU · 4 threads | 12.6× | **48 s** |
+| Intel Xeon Skylake | CPU · 2 threads | 8.2× | **1 min 13 s** |
 
-### Compare Mac builds
+## Pixel 10 Pro · Tensor G5 TPU
 
-Use an Intel Mac with AVX2, Xcode command line tools and Python 3.9 or later.
-Set `MAC` to a Zirmeto Mac checkout and `SRC` to the pinned transcribe.cpp
-tree. Build the reference before applying the Mac build patch, then build
-the candidate with the [Intel instructions](README.md#intel-macs).
+The [experimental Android CLI](tools/tensor/) transcribes **30 seconds of
+meeting audio in 0.83–0.85 seconds** with word timestamps. The TPU
+runs the encoder and word-boundary head. A single prime CPU core decodes
+the text and aligns the words. The Android app uses CPU for meetings.
 
-```sh
-python3 tools/benchmark_mac.py --mac "$MAC" --model weights.gguf \
-  --reference build/mac-reference/libtranscribe.dylib \
-  --candidate build/mac/libtranscribe.dylib --threads 2 --pairs 2 --passes 3 \
-  "$SRC/samples/fleurs-en.wav" "$SRC/samples/jfk.wav"
-```
-
-The tool compiles the app's bridge in a temporary directory. Each build runs
-in a fresh process. The order alternates A B, B A. Iteration zero is warm-up.
-The tool checks the loaded Mach-O subtype, reports wall times and exits
-nonzero on any output difference. When the words agree, it reports how
-many shifted and the largest shift in milliseconds. It never writes
-transcripts. To check a thin generic fallback, pass `--candidate-slice x86_64`. For a single
-comparison per clip, use `--pairs 1 --passes 0`.
-
-## Intel Linux
-
-The Linux comparison uses a two-vCPU Hetzner CX23 guest reporting an Intel
-Xeon Skylake with AVX-512BW and no VNNI. Both builds selected the Haswell
-module. The candidate batches the float32 products and uses AVX-512BW
-inside the quantized matrix kernel. This keeps the original AVX2 reduction
-order. Enabling AVX-512 across the whole backend slowed both English clips
-in a separate trial.
-
-| Public clip | `cef11aa` | Optimized | Less time |
-|---|---:|---:|---:|
-| FLEURS English, 10.56 s | 1,520.5 ms | 1,291.3 ms | 15.1% |
-| JFK, 11 s | 1,527.0 ms | 1,342.5 ms | 12.1% |
-| German, 29.34 s | 4,168.7 ms | 3,463.3 ms | 16.9% |
-
-Use the [Linux benchmark procedure](#reproduce-the-comparison) with two
-threads, two measured passes, `verbatim` and the three files
-`fleurs-en.wav`, `jfk.wav` and `german.wav`. These medians each cover eight
-warm decodes. CPU steal was 0.00%. Text, detected language, words and
-timestamps matched in clean and verbatim modes on the three clips and on
-`ar-long.wav`, `ko-short.wav` and `fleurs-zh.wav`. The staged CPU bundle
-also passed the Zirmeto NC loader checks.
-
-### Float32 matrix change on Linux Arm64 and AMD
-
-These separate four-vCPU runs isolate the change to the CTC projection and
-word-boundary head. Each pair shows median milliseconds before and after
-reusing weights across three frames. The baseline uses the CPU code from
-`cef11aa`. The runs used the order below with four threads, three measured
-passes and verbatim output. Both clips matched on language, text and timed
-words in both styles.
-
-| CPU and plan | FLEURS English | JFK |
+| Pixel 10 Pro · Android 17 | 5 s clips · Verbatim | 30 s clips · Clean |
 |---|---:|---:|
-| Neoverse N1, CAX21 | 868.7 → 839.1 | 906.8 → 876.1 |
-| EPYC Rome, CX33 in Falkenstein | 444.6 → 430.5 | 456.6 → 454.5 |
-| EPYC Rome, CX33 in Nuremberg | 609.2 → 561.0 | 600.0 → 590.2 |
-| EPYC Genoa, CPX32 | 375.6 → 367.0 | 378.4 → 375.5 |
+| CPU · 4 threads | 637–643 ms | 3.11–3.13 s |
+| TPU encoder, CPU timing heads · 4 threads | 596–597 ms | 1.40–1.41 s |
+| TPU encoder and boundary head, compact alignment · 4 threads | 494–538 ms | 1.53–1.62 s |
+| TPU encoder and boundary head, compact alignment · 1 prime core | **294–296 ms** | **0.83–0.85 s** |
 
-Arm64 used about 3.4% less time on each clip. The AMD measurements varied
-between hosts and several changes were small relative to run-to-run noise.
+Ranges show warm median transcription times from two passes with reversed
+mode order. Both tests used automatic language selection. They exclude
+graph compilation and speaker labels. All TPU configurations agreed on
+the text and timestamps in both tests.
 
-## Earlier Linux CPU measurements
+- **30 seconds** · Four continuous AMI excerpts. All 198 words matched
+  CPU after ignoring punctuation and case. Three words shifted by over
+  80 ms, with a maximum shift of 410 ms.
+- **5 seconds** · Eight 5-second AMI cuts and eight 5.11-second FLEURS
+  clips. Twelve of 16 transcripts matched CPU exactly. Two differed in
+  punctuation or capitalization. Wording differed on Indonesian and
+  Russian, both outside Nano's supported language list.
 
-These are median transcription times in milliseconds, including word
-alignment. Each row compares two builds on the same four-vCPU Hetzner
-server. The arrows show the reference time followed by the time at
-`8587691`. The reference differs by architecture.
+**Startup** · The meeting graphs take about a minute to compile on the
+Pixel. [Loading compiled graphs](tools/tensor/#startup-and-compiled-graphs)
+takes **0.91–0.94 s** to initialize the TPU and transcribe the first
+5.11-second clip after model loading. These graphs require 762 MiB of
+storage in addition to the Nano model.
 
-| CPU and plan | FLEURS English (10.56 s) | JFK (11 s) | CPU steal |
-|---|---:|---:|---:|
-| Neoverse N1, CAX21 (shared) | 2176.1 → 871.8 | 2248.0 → 906.8 | 0.00% |
-| EPYC Milan, CCX23 (dedicated) | 489.4 → 479.3 | 493.8 → 483.9 | 0.00% |
-| EPYC Genoa, CPX32 (shared) | 709.9 → 695.9 | 726.3 → 707.8 | 0.00% |
+The Android debug app measures encoder replay separately at **110 ms**
+per fixed 5.11-second input after warm-up.
 
-The guest reported no CPU steal time during the measured runs. Shared
-hosts can still vary. Compare each build with its own reference on the
-same machine. These two English clips give a limited picture of performance.
+<details>
+<summary>What the numbers cover</summary>
 
-Across the six builds, the transcript, language, words and millisecond
-timestamps matched for each clip in both clean and verbatim modes.
+Speed is audio duration divided by median processing time. The ten-minute
+estimates assume that rate holds throughout a recording. Phone temperature
+and server load can change sustained performance.
 
-On Arm64, the reference is the same revision with
-`-DZI_PORTABLE_REFERENCE=ON`. That comparison includes worker reuse, the
-fused first convolution, the depthwise kernels and dot-product dispatch.
-The Neoverse N1 used ASIMDDP. It does not measure I8MM performance.
+| Test | Audio | Runtime |
+|---|---|---|
+| Android phones in the ten-minute estimates | 15.84 s of Italian speech, Clean | Four CPU threads on physical phones, including JNI copies |
+| iPhone 16 | Six clips totaling 56.52 s, Verbatim | iOS 18.6.2 on a physical phone, Metal by default or four CPU threads |
+| Apple M4 | Six clips totaling 56.52 s | Metal or four CPU threads, engine call only |
+| Intel Mac and Linux | FLEURS English and JFK, 21.56 s combined, Verbatim | Sum of the two clip medians, two threads on Intel and four on Arm and AMD |
 
-On x86-64, the reference is `ba63cc1`, which already includes the fused
-first convolution on AVX-512. The change measured here is the depthwise
-optimization. Milan selected the Haswell module and Genoa selected the
-Cascade Lake module.
+The Intel Mac requires the [AVX2 runtime](README.md#intel-macs).
 
-## Reproduce the comparison
+</details>
 
-Use the [pinned build](README.md#build-the-optimized-backend) with
-`-DZI_BUILD_BENCHMARK=ON`, the Q4_K_M model, four threads and
-the `clean` style. Convert each public fixture from the archive once.
+## Experimental Linux Vulkan on a physical RTX 5060
+
+These are adapter measurements, separate from shipping CPU and Apple paths.
+Linux x86-64, AMD Ryzen 5 7600, four decoding threads, ggml cascadelake CPU
+module, GeForce RTX 5060 (8,151 MiB), NVIDIA 580.126.09, Vulkan 1.4.312.
+The adapter reported `vulkan`, NVIDIA GeForce RTX 5060 and zero fallback.
+Cohere placed 318 MiB of weights and scheduler buffers on Vulkan0. During
+the benchmark `nvidia-smi dmon -s um` sampled up to 64% SM activity and
+775 MiB total framebuffer use (226 MiB idle). Quantized pre-encoder
+depthwise convolution still ran on CPU.
+
+Each row starts a fresh process with automatic language and word times.
+First transcript includes open plus first decode, excluding PCM file I/O.
+Warm is the median of ten further calls. Speed divides total audio duration
+by the sum of those ten decode times. Clean ran before Verbatim for each
+length. Driver caches were left intact. The first Vulkan decode at each
+shape was particularly expensive, so warm speed alone overstates the
+benefit for short jobs.
+
+| Actual backend | Audio | Style | Open ms | First transcript ms | Warm ms | Sustained speed |
+|---|---:|---|---:|---:|---:|---:|
+| CPU | 3 s | Clean | 22.9 | 98.8 | 69.8 | 43.0× |
+| Vulkan | 3 s | Clean | 358.5 | 7654.6 | 19.0 | 112.2× |
+| CPU | 3 s | Verbatim | 25.1 | 104.1 | 72.1 | 41.9× |
+| Vulkan | 3 s | Verbatim | 239.3 | 279.9 | 18.8 | 149.7× |
+| CPU | 22 s | Clean | 24.4 | 495.0 | 430.7 | 48.8× |
+| Vulkan | 22 s | Clean | 242.9 | 7096.2 | 78.2 | 277.9× |
+| CPU | 22 s | Verbatim | 26.1 | 531.4 | 465.1 | 47.5× |
+| Vulkan | 22 s | Verbatim | 251.5 | 368.9 | 79.1 | 274.3× |
+
+The [offline selector](README.md#experimental-linux-gpu-backends) subsequently
+picked CPU for a phrase and Vulkan for ten windows with warm driver caches.
+Direct CPU comparisons passed on 3, 11 and 22 seconds for both styles,
+language, text, every word and millisecond boundary, cancellation and reuse.
+With `VK_DRIVER_FILES=/nonexistent` a Vulkan request completed on CPU
+with status 8 recorded as the fallback reason. Device loss and OOM were
+simulated. These short public fixtures cannot establish general accuracy
+or thermal stability on multi-hour recordings.
+
+### Reproduce the comparison
+
+Use the Vulkan build in the README and the pinned source's public JFK clip.
+The [Nano Q4_K_M weights](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q4_K_M.gguf)
+used here have SHA-256 `96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81`.
 
 ```sh
-for clip in fleurs-en jfk; do
-  ffmpeg -i "build/src/samples/$clip.wav" -ac 1 -ar 16000 -f f32le "build/$clip.f32"
+set -e
+ffmpeg -i build/src/samples/jfk.wav -f f32le build/jfk
+head -c 192000 build/jfk >build/short
+cat build/jfk build/jfk >build/long
+for backend in vulkan cpu; do
+  for clip in short long; do
+    for style in clean verbatim; do
+      ZI_BENCH_BACKEND=$backend build/vk/zi-benchmark 4 10 "$style" build/model "build/$clip" \
+        >"build/$backend-$clip-$style.jsonl"
+    done
+  done
 done
-build/linux/zi-benchmark 4 3 clean weights.gguf build/fleurs-en.f32 build/jfk.f32
+for clip in short jfk long; do
+  build/vk/zi-parity build/model "build/$clip" vulkan 4
+done
 ```
 
-With A as the reference and B as the optimized build, run A B B A B A A B.
-Exclude pass zero for each clip in each process. Take the median of the
-12 remaining `wallMs` samples per clip and build. Use a release build with
-kernel counters disabled. The model SHA-256 was
-`96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81`.
-
-## Follow-up measurement of convolution input preparation
-
-This separate run compares the optimized backend at `8587691` with the
-same build after assigning complete output rows to each worker. The
-servers were newly provisioned. Use the paired times within this table
-when assessing this change.
-
-| CPU | FLEURS English (ms) | JFK (ms) |
-|---|---:|---:|
-| Neoverse N1, CAX21 | 858.9 → 849.2 | 889.2 → 883.4 |
-| EPYC Milan, CCX23 | 404.7 → 398.9 | 407.8 → 402.6 |
-
-Both guests reported 0.00% CPU steal time. The median reductions of
-0.6–1.4% are small relative to run-to-run variation. The timing tool measured
-the shared inference API. A separate harness used the
-[Go recorder binding](https://github.com/codemyriad/gocassini/blob/2bcce7b43c35d07c6913df05dc70c125503f7e88/cassini-go-recorder/internal/transcribe/cohere_cgo.go)
-to load the CPU bundles. For both clips and styles, text, language and
-timed words matched the preceding build and agreed across architectures.
+Intel Arc and integrated GPUs, AMD Radeon Vulkan and HIP/ROCm, and
+NVIDIA CUDA remain unqualified here. This host had no Intel or AMD GPU,
+ROCm SDK or CUDA compiler. Keep these paths opt-in. The consumer work
+in D-1673 through D-1677 and final comparison in D-1678 cover additional
+devices, packaging and app-level validation.

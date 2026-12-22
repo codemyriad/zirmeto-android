@@ -29,6 +29,7 @@ android {
         // D98 (D-980): encrypted cloud backup is offered and on by default; the agent enforces the choices.
         buildConfigField("boolean", "CLOUD_BACKUP_ENABLED", "true")
         buildConfigField("boolean", "SUMMARY_PREVIEW", "false")
+        buildConfigField("boolean", "PIXEL_APP", "false")
         versionCode = 60
         versionName = "0.4.2"
         if (!abiApks) ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -65,6 +66,7 @@ android {
             // Distinct from the Play package so device checks install beside a user's app without touching its data.
             val preview = providers.gradleProperty("summaryPreview").map { it.toBooleanStrict() }.getOrElse(false)
             buildConfigField("boolean", "SUMMARY_PREVIEW", preview.toString())
+            buildConfigField("boolean", "PIXEL_APP", providers.gradleProperty("pixelApp").isPresent.toString())
             applicationIdSuffix = ".debug"
         }
         getByName("release") {
@@ -151,7 +153,10 @@ android {
         abi { enableSplit = true }
         language { enableSplit = false }
     }
-    if (providers.gradleProperty("pixelEncoderProbe").isPresent) {
+    if (providers.gradleProperty("pixelApp").isPresent) {
+        sourceSets.getByName("debug").jniLibs.srcDir(rootDir.resolve(".tools/pixel-app/jni"))
+    }
+    if (providers.gradleProperty("pixelEncoderProbe").isPresent || providers.gradleProperty("pixelApp").isPresent) {
         packaging.jniLibs.useLegacyPackaging = true
     }
     sourceSets {
