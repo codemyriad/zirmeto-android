@@ -56,7 +56,7 @@ recognition results. Check the compiler and driver again after OS updates.
    adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
    ```
 
-2. Use the [shared Tensor tools](../../third_party/zirmeto-inference/tools/tensor/README.md)
+2. Use the [graph preparation steps](#prepare-the-meeting-graphs)
    to generate the masked 192-frame graphs for the pinned GGUF (`MEETING_WINDOWS`). With the
    extracted SDK, `mobile/bin/transcribe-cli`, CLI `libpixel.so` and
    `graphs/` in a scratch directory, compile once on the same device.
@@ -100,3 +100,31 @@ Pass `-e compareWindows true` to the same instrumentation test to save
 per-window sample counts and decode milliseconds, plus the test transcripts
 in the debug app's private `cache/speech-bench` directory. Only use this
 diagnostic on public fixtures.
+
+## Prepare the meeting graphs
+
+Use an empty Linux x86-64 scratch directory, Python 3.11 in a virtual
+environment, CMake, Ninja, ffmpeg, adb and the NDK above. Extract
+`android_arm64` and `litert_cc_sdk` from the
+[LiteRT 2.5.0 archive](https://storage.googleapis.com/litert/binaries/2.5.0/litert_prebuilts.zip)
+there. Use a disposable transcribe.cpp source tree at
+`fcdf11ce393741db1bf7a84c9d3b6d74c6684866` for `TC`. The patch below
+changes that copy. Set `GGUF` to the pinned Nano file, `ANDROID_REPO`
+to this checkout and `MEETING_WINDOWS` to the public AMI fixture
+directory described above. Keep the model files and all output outside
+the checkout. Logs include transcripts.
+
+```bash
+TOOLS="$ANDROID_REPO/third_party/zirmeto-inference/tools/tensor"
+python -m pip install ai-edge-litert==2.5.0 gguf==0.19.0 numpy==2.4.6 flatbuffers==26.12.11
+patch --fuzz=0 -p1 -d "$TC" < "$TOOLS/pixel.patch"
+python "$TOOLS/test_masks.py" "$GGUF"
+python "$TOOLS/test_boundary.py" "$GGUF"
+MEETING_WINDOWS="$MEETING_WINDOWS" bash "$TOOLS/benchmark.sh" "$SERIAL" "$TC" "$GGUF"
+```
+
+The script uses at least one minute of each meeting, starting at minute
+three. Supply `EN2001a.pcm` and `ES2002a.pcm` as 16 kHz mono signed
+little-endian PCM16. It builds the CLI and the plugin and generates
+`graphs/`. It removes its temporary device directory. Continue with
+staging on the same handset.
