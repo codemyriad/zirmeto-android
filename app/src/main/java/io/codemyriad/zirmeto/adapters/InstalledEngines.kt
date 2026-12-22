@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Process
 import android.util.Log
 import io.codemyriad.zirmeto.BuildConfig
+import io.codemyriad.zirmeto.PixelEncoderPack
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.asr.CohereRawCache
@@ -208,7 +209,7 @@ internal fun cohereSegmentCache(
     style: TranscriptStyle,
     recording: Boolean,
 ): CohereRawCache = scratchDir?.resolve(
-    if (BuildConfig.PIXEL_APP && System.getenv("ZIRMETO_PIXEL_ENCODER") != null) "cohere-segments-g5" else "cohere-segments",
+    if (BuildConfig.PIXEL_APP) PixelEncoderPack.segmentDirectory(System.getenv("ZIRMETO_PIXEL_ENCODER")) else "cohere-segments",
 )
     ?.takeIf { recording || it.isDirectory }
     ?.let { FileCohereRawCache(it, recording, style) }

@@ -1,7 +1,28 @@
-# Adreno Vulkan benchmark
+# Android Vulkan acceleration
 
 This standalone executable compares Vulkan and CPU on the same Android device.
-It patches a disposable copy of the runtime. The Android app keeps its CPU backend.
+It builds the shared C adapter with `ZI_VULKAN=ON` and patches a disposable
+copy of ggml for Adreno. Stock Android builds keep CPU inference.
+
+## Pixel 10 Pro · PowerVR DXT
+
+Use the original Nano GGUF for both backends. The [device runner](run-vulkan.sh)
+selects a conservative profile on Pixel 10 Pro. It serializes submissions,
+disables asynchronous transfers, cooperative matrices, FP16 arithmetic and
+fusion. Other devices keep their own defaults.
+
+In the default configuration, intermediate encoder activations diverged and
+became nonfinite. The decoder reached its 512-token limit. Serialization
+alone produced the expected word count on three seconds but two words were
+wrong. Always compare actual words and boundaries before qualifying a driver.
+
+On four 30-second AMI excerpts the conservative profile matched 198 CPU words.
+The maximum boundary difference was 10 ms. Four warm decodes took 42.42 s on
+GPU and 7.94 s on CPU, with one warm-up per clip. Keep CPU as the default.
+Expanding the decoder weights gave no material improvement on the two
+30-second excerpts tested.
+
+## iPlay 70 mini Ultra · Adreno 732
 
 On the iPlay 70 mini Ultra (Android 14, Adreno 732, driver 0762.24), the driver
 reported a shader link failure at compute pipeline creation. The captured
@@ -34,17 +55,19 @@ dir=$(adb shell mktemp -d /data/local/tmp/zirmeto.XXXXXX)
 trap 'adb shell rm -rf "$dir"' EXIT
 # Python 3.11 with gguf==0.19.0 and numpy==2.4.6 in a scratch environment.
 python tools/android-vulkan/expand_decoder.py nano.gguf /tmp/zi-vulkan/decoder.gguf
-adb push /tmp/zi-vulkan/zi-benchmark /tmp/zi-vulkan/decoder.gguf nano.gguf EN2001a.f32 ES2002a.f32 "$dir/"
+adb push tools/android-vulkan/run-vulkan.sh /tmp/zi-vulkan/zi-benchmark /tmp/zi-vulkan/decoder.gguf nano.gguf EN2001a.f32 ES2002a.f32 "$dir/"
 clips='EN2001a.f32 ES2002a.f32'
-cmd='./zi-benchmark 4 2 clean'
-adb shell "cd $dir && chmod +x zi-benchmark && ZI_CONTROL_CPU=1 $cmd nano.gguf $clips"
-adb shell "cd $dir && $cmd decoder.gguf $clips"
+adb shell "cd $dir && chmod +x zi-benchmark && ./zi-benchmark 4 2 clean nano.gguf $clips"
+# Pixel and other GPUs use the original GGUF.
+adb shell "cd $dir && sh run-vulkan.sh 4 2 clean nano.gguf $clips"
+# Optional Adreno comparison with expanded decoder weights.
+adb shell "cd $dir && sh run-vulkan.sh 4 2 clean decoder.gguf $clips"
 ```
 
-Check for `backend CPU` and `backend Vulkan0`. Keep the expanded model
+Check every JSON row for the requested `backend`, zero `fallback` and nonempty words. Keep the expanded model
 local. The original model remains the CPU control.
 
-| AMI excerpt, 20 s each | CPU, four threads | Vulkan, FP16 decoder |
+| Adreno AMI excerpt, 20 s each | CPU, four threads | Vulkan, FP16 decoder |
 |---|---:|---:|
 | EN2001a | 1.23–1.25 s | 4.94–4.95 s |
 | ES2002a | 1.16 s | 4.50–4.53 s |

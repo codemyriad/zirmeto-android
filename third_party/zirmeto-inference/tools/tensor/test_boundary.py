@@ -39,8 +39,7 @@ if __name__ == "__main__":
     w = {t.name.removeprefix("ts.boundary."): t.data
          for t in gguf.GGUFReader(sys.argv[1]).tensors if t.name.startswith("ts.boundary.")}
     rng = np.random.default_rng(42)
-    for length in (7, 249, 511, 3000):
-        window = 384 if length > 511 else 64
+    for window, length in ((64, 7), (64, 249), (64, 511), (192, 299), (192, 1501), (192, 1536), (384, 3000)):
         model = boundary(w, window)
         enc = rng.standard_normal((window, 768), dtype=np.float32)
         mel = rng.standard_normal((8 * window, 128), dtype=np.float32)
