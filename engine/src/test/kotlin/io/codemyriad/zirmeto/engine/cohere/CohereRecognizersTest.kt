@@ -179,6 +179,35 @@ class CohereRecognizersTest {
         }
     }
 
+    @Test fun finalEncoderOpensOnlyAfterLiveCaptureAndOnlyWhenThereIsSpeech() {
+        val standard = FakeTranscribe()
+        val final = FakeTranscribe()
+        val model = folder.newFile("cohere.gguf").absolutePath
+        val factory = CohereRecognizers(
+            model = { model },
+            detector = { "fake-vad" },
+            runtime = standard,
+            finalRuntime = final,
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+        )
+        val audio = voiced(20)
+        factory.open(null, preview(Job())).use { it.accept(audio, audio.size) }
+        assertEquals(model, standard.opened?.first)
+        assertEquals(1, standard.closes)
+        assertNull(final.opened)
+
+        factory.open(null, callbacks).use { it.finish(0L) }
+        assertNull(final.opened)
+        factory.open(null, callbacks).use {
+            it.accept(audio, audio.size)
+            it.finish(20_000)
+        }
+        assertEquals(model, final.opened?.first)
+        assertEquals(1, final.closes)
+        assertEquals(1, standard.closes)
+    }
+
     @Test fun liveProgressKeepsEarlierSnapshotsStableAcrossSeveralClosedSpans() {
         val owner = Thread.currentThread()
         val snapshots = mutableListOf<List<Word>>()

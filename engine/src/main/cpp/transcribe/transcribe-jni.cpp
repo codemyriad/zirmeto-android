@@ -11,6 +11,13 @@
 
 #include "inference.h"
 
+// The debug worker is linked separately. Never let its handles cross into the CPU library.
+#ifdef ZI_GALAXY_APP
+#    define TRANSCRIBE_JNI(name) Java_io_codemyriad_zirmeto_galaxy_GalaxyNative_##name
+#else
+#    define TRANSCRIBE_JNI(name) Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_##name
+#endif
+
 namespace {
 
 // Keep one active job even when two handles coexist.
@@ -30,19 +37,23 @@ void put_status(JNIEnv * env, jintArray status, int value) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeLoad(
+TRANSCRIBE_JNI(nativeLoad)(
         JNIEnv * env, jobject, jstring path, jint threads, jintArray status) {
     const char * c_path = env->GetStringUTFChars(path, nullptr);
     if (c_path == nullptr) return 0;
     zi_session * handle = nullptr;
+#ifdef ZI_GALAXY_APP
+    const int st = zi_open_backend(c_path, threads, "opencl-encoder", &handle);
+#else
     const int st = zi_open_cohere(c_path, threads, &handle);
+#endif
     env->ReleaseStringUTFChars(path, c_path);
     put_status(env, status, st);
     return static_cast<jlong>(reinterpret_cast<intptr_t>(handle));
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeRun(
+TRANSCRIBE_JNI(nativeRun)(
         JNIEnv * env, jobject, jlong ptr, jfloatArray pcm, jint count, jstring language, jboolean verbatim) {
     zi_session * handle = from(ptr);
     std::lock_guard<std::mutex> lock(g_run);
@@ -66,7 +77,7 @@ Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeRun(
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeFullText(JNIEnv * env, jobject, jlong ptr) {
+TRANSCRIBE_JNI(nativeFullText)(JNIEnv * env, jobject, jlong ptr) {
     const char * text = zi_full_text(from(ptr));
     if (text == nullptr) return nullptr;
     auto len = static_cast<jsize>(std::strlen(text));
@@ -77,7 +88,7 @@ Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeFullText(JNIEnv 
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeWordTexts(JNIEnv * env, jobject, jlong ptr) {
+TRANSCRIBE_JNI(nativeWordTexts)(JNIEnv * env, jobject, jlong ptr) {
     zi_session * handle = from(ptr);
     jclass bytes = env->FindClass("[B");
     if (bytes == nullptr) return nullptr;
@@ -101,7 +112,7 @@ Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeWordTexts(JNIEnv
 
 // Two values per word, t0_ms then t1_ms, from the start of the PCM given to the last run.
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeWordTimes(JNIEnv * env, jobject, jlong ptr) {
+TRANSCRIBE_JNI(nativeWordTimes)(JNIEnv * env, jobject, jlong ptr) {
     zi_session * handle = from(ptr);
     const int n = zi_word_count(handle);
     jlongArray out = env->NewLongArray(2 * n);
@@ -120,23 +131,23 @@ Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeWordTimes(JNIEnv
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeAbort(JNIEnv *, jobject, jlong ptr) {
+TRANSCRIBE_JNI(nativeAbort)(JNIEnv *, jobject, jlong ptr) {
     zi_cancel(from(ptr));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeFree(JNIEnv *, jobject, jlong ptr) {
+TRANSCRIBE_JNI(nativeFree)(JNIEnv *, jobject, jlong ptr) {
     zi_close(from(ptr));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeStatusString(JNIEnv * env, jobject, jint status) {
+TRANSCRIBE_JNI(nativeStatusString)(JNIEnv * env, jobject, jint status) {
     const char * text = zi_message(status);
     return env->NewStringUTF(text == nullptr ? "" : text);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_nativeVersion(JNIEnv * env, jobject) {
+TRANSCRIBE_JNI(nativeVersion)(JNIEnv * env, jobject) {
     const char * text = zi_backend_version();
     return env->NewStringUTF(text == nullptr ? "" : text);
 }

@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.core.models.ModelDescriptor
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
+import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.job.AudioSource
 import io.codemyriad.zirmeto.engine.job.CohereRecognizers
@@ -30,6 +31,7 @@ import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import io.codemyriad.zirmeto.engine.job.RecordingPrintCache
 import io.codemyriad.zirmeto.engine.job.SortformerDiarizers
 import io.codemyriad.zirmeto.engine.job.VoiceprintPrints
+import io.codemyriad.zirmeto.galaxy.galaxyEncoder
 import io.codemyriad.zirmeto.inAppLanguage
 import java.io.File
 import io.codemyriad.zirmeto.ui.R as UiR
@@ -76,22 +78,36 @@ object InstalledEngines {
         scratchDir: File? = null,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
         context: Context? = null,
-    ): CohereRecognizers = CohereRecognizers(
-        accelerated = if (BuildConfig.PIXEL_APP && context != null) pixelProbe(context) else null,
-        style = style,
-        model = {
-            check(ModelCatalog.COHERE_NANO)
-            requireUser(ModelCatalog.COHERE_NANO.ready(modelRoot), Failure.MODEL)
-            only(ModelCatalog.COHERE_NANO, modelRoot)
-        },
-        // Only this catalog path has the installer's hash check and a fresh readiness check before native open.
-        expectedModelSha256 = null,
-        detector = { detector(modelRoot, check) },
-        warn = { message -> Log.w(TAG, message) },
-        cache = { recording -> cohereSegmentCache(scratchDir, style, recording) },
-        replay = replay,
-        scratchDir = scratchDir,
-    )
+    ): CohereRecognizers {
+        val encoder = if (BuildConfig.GALAXY_APP && context != null) galaxyEncoder(context) else null
+        return CohereRecognizers(
+            finalRuntime = encoder,
+            accelerated = when {
+                encoder != null -> encoder::readyForOverlap
+                BuildConfig.PIXEL_APP && context != null -> pixelProbe(context)
+                else -> null
+            },
+            style = style,
+            model = {
+                check(ModelCatalog.COHERE_NANO)
+                requireUser(ModelCatalog.COHERE_NANO.ready(modelRoot), Failure.MODEL)
+                only(ModelCatalog.COHERE_NANO, modelRoot)
+            },
+            // Only this catalog path has the installer's hash check and a fresh readiness check before native open.
+            expectedModelSha256 = null,
+            detector = { detector(modelRoot, check) },
+            warn = { message -> Log.w(TAG, message) },
+            cache = { recording ->
+                if (encoder != null && !recording) {
+                    CohereRawCache.Empty
+                } else {
+                    cohereSegmentCache(scratchDir, style, recording)
+                }
+            },
+            replay = replay,
+            scratchDir = scratchDir,
+        )
+    }
 
     /**
      * [engines] with Cohere Transcribe 2 Nano recognizing the words (D-1341 / D-1352) over [audio], which should be the
@@ -208,6 +224,11 @@ object InstalledEngines {
     }
 
     private const val TAG = "ZirmetoJob"
+}
+
+/** A final pass may overlap the next decode only after a successful hardware result. */
+internal interface FinalEncoder : TranscribeRuntime {
+    fun readyForOverlap(): Boolean
 }
 
 private fun pixelProbe(context: Context): (() -> Boolean)? {

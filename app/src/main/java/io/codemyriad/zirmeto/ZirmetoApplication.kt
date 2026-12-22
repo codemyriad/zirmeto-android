@@ -54,6 +54,10 @@ class ZirmetoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Never start the graph, database, job queue or reporters in the disposable driver process.
+        if (BuildConfig.GALAXY_APP && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            if (getProcessName() == "$packageName:opencl") return
+        }
         // Set before graph/sherpa initialization can load ORT.
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
         backupDirectory = noBackupFilesDir
