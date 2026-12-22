@@ -56,7 +56,17 @@
      std::vector<float> ctc;      // [T_full, n_classes] (heads)
      std::vector<float> wbh;      // [L, 2] (heads)
      int64_t            mel_us = 0;
-@@ -744,6 +749,76 @@
+@@ -660,6 +665,9 @@
+ };
+
+ struct EncodeOptions {
++#ifdef ZI_PIXEL_APP
++    bool         cpu_retry     = false;
++#endif
+     bool         heads         = false;
+     DumpLevel    dump          = DumpLevel::None;
+     bool         long_form     = false;
+@@ -744,6 +752,79 @@
                    k == BackendKind::Sycl || k == BackendKind::OtherGpu;
      }
      cfg.dw_direct   = cfg.gpu || m->quantized_weights;
@@ -65,7 +75,10 @@
 +    // A failed attempt falls through to the regular graph with the original mel.
 +#ifdef ZI_PIXEL_APP
 +    static std::atomic<bool> disabled{false};
-+    const char * root = disabled.load() ? nullptr : std::getenv("ZIRMETO_PIXEL_ENCODER");
++    // The full fixed graph costs more than CPU for brief speech. Require
++    // nine seconds of real input, independent of mel padding.
++    const bool eligible = !opt.cpu_retry && n_samples >= 9u * hp.fe_sample_rate;
++    const char * root = eligible && !disabled.load() ? std::getenv("ZIRMETO_PIXEL_ENCODER") : nullptr;
 +    constexpr int window = 384;
 +    constexpr bool compact = true;
 +    if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
@@ -133,7 +146,7 @@
      EncoderGraph eg = build_encoder_graph(s->compute_ctx, m->weights, hp, cfg);
      out.T_full      = eg.T_full;
      out.T_valid     = eg.T_valid;
-@@ -767,6 +842,13 @@
+@@ -767,6 +848,13 @@
              s, eg.graph,
              [&]() {
                  ggml_backend_tensor_set(eg.mel_in, s->mel_buf.data(), 0, s->mel_buf.size() * sizeof(float));
@@ -147,7 +160,7 @@
                  fill_encoder_inputs(eg, hp, dump_rope ? &cos_tab : nullptr, dump_rope ? &sin_tab : nullptr);
              },
              "encoder");
-@@ -774,10 +856,13 @@
+@@ -774,10 +862,13 @@
          return st;
      }
      out.enc_us = ggml_time_us() - t_enc0;
@@ -162,7 +175,7 @@
      if (opt.heads) {
          out.ctc.resize(static_cast<size_t>(hp.ctc_n_classes) * out.T_full);
          ggml_backend_tensor_get(eg.ctc_logits, out.ctc.data(), 0, out.ctc.size() * sizeof(float));
-@@ -1118,8 +1203,43 @@
+@@ -1118,8 +1209,43 @@
      ap.window_frames       = hp.ts_window_frames;
      ap.penalty             = hp.ts_penalty;
      ap.min_duration_frames = hp.ts_min_duration;
@@ -208,6 +221,25 @@
      pr.words               = std::move(ao.words);
      pr.align_error         = ao.error;
      if (dump && !ao.frame_labels.empty()) {
+@@ -1300,6 +1426,18 @@
+         dr.dump      = dump;
+         dr.long_form = long_form;
+         st           = decode_streams(s, m, { &enc }, dr, outs);
++#ifdef ZI_PIXEL_APP
++        // Never publish an incomplete accelerated result without trying
++        // the original encoder. The CPU retry owns fresh output buffers.
++        if (st == TRANSCRIBE_OK && !enc.pixel_states.empty() && !outs.empty() && outs[0].truncated) {
++            if (s->poll_abort()) return TRANSCRIBE_ERR_ABORTED;
++            eo.cpu_retry = true;
++            enc = Encoded{};
++            outs.clear();
++            st = encode_piece(s, m, pcm + sp.start, sp.end - sp.start, eo, enc);
++            if (st == TRANSCRIBE_OK) st = decode_streams(s, m, { &enc }, dr, outs);
++        }
++#endif
+         if (!outs.empty()) {
+             pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated = outs[0].truncated;
 --- a/examples/cli/asr.cpp
 +++ b/examples/cli/asr.cpp
 @@ -619,6 +619,16 @@
