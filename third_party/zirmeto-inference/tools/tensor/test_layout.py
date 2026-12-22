@@ -23,6 +23,13 @@ def check(plugin, frames, compact):
     reset()
     if succeeded():
         raise AssertionError("A reset must clear the execution signal")
+    release = library.pixel_release_encoder
+    release.argtypes = []
+    release.restype = None
+    release()
+    release()
+    if succeeded():
+        raise AssertionError("Releasing an idle encoder must not enable overlap")
     run = library.pixel_encode_timed_v2
     ptr, integer = ctypes.c_void_p, ctypes.c_int
     run.argtypes = [ctypes.c_char_p, ptr, integer, ptr, integer, ptr, integer, ptr, integer, ctypes.c_bool]

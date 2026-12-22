@@ -6,8 +6,8 @@
 #include "litert/c/litert_tensor_buffer.h"
 #ifdef ZI_PIXEL_APP
 #include <android/log.h>
-#include <atomic>
 #endif
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -18,7 +18,10 @@
 
 namespace {
 // A worker can overlap other work only after it has seen a successful offload.
-thread_local bool last_encode_succeeded = false;
+// Only encodes from the current set of compiled graphs count. Another
+// thread can close the session before a worker consumes its result.
+std::atomic<unsigned long long> generation{1};
+thread_local unsigned long long last_success = 0;
 #ifdef ZI_PIXEL_APP
 // The app shares one encoder. A permanent fallback invalidates every worker's last result.
 std::atomic<bool> encoder_disabled{false};
@@ -223,19 +226,47 @@ struct Encoder : Runtime {
         return true;
     }
 };
+
+struct Cache {
+    std::mutex lock;
+    std::unique_ptr<Encoder> encoder;
+    bool ready = false;
+};
+
+Cache& cache() {
+#ifdef ZI_PIXEL_APP
+    // A session can close during process teardown. Keep the lock alive
+    // independently of static destructor order. Session close frees all graphs.
+    static Cache& shared = *new Cache;
+#else
+    static Cache shared;
+#endif
+    return shared;
+}
 }  // namespace
+
+// Called once the session has drained all its workers. The shared lock
+// also protects another session if its first encode has already begun.
+// Do not clear the app's permanent fallback on a runtime or layout error.
+extern "C" void pixel_release_encoder() {
+    auto& shared = cache();
+    std::lock_guard<std::mutex> guard(shared.lock);
+    generation.fetch_add(1);
+    shared.encoder.reset();
+    shared.ready = false;
+}
 
 // Short CPU-only passages bypass this plugin. Reset before each unit of work
 // whose execution the caller wants to observe, even on a reused worker.
 extern "C" void pixel_reset_last_encode_succeeded() {
-    last_encode_succeeded = false;
+    last_success = 0;
 }
 
 extern "C" bool pixel_last_encode_succeeded() {
 #ifdef ZI_PIXEL_APP
     if (encoder_disabled.load()) return false;
 #endif
-    return last_encode_succeeded;
+    return last_success == generation.load();
 }
 
 // The host allocates all three outputs. Reject a stale host or a different
@@ -244,33 +275,37 @@ extern "C" bool pixel_encode_timed_v2(const char* root, const float* input, int 
                                       int ctc_layer, float* ctc, int wbh_layer, float* boundary,
                                       int host_window, bool host_compact) {
     pixel_reset_last_encode_succeeded();
-    static std::mutex lock;
-    std::lock_guard<std::mutex> guard(lock);
+    auto& shared = cache();
+    std::lock_guard<std::mutex> guard(shared.lock);
 #ifdef ZI_PIXEL_APP
     if (encoder_disabled.load()) return false;
 #endif
     if (host_window != window || host_compact != compact) {
 #ifdef ZI_PIXEL_APP
         encoder_disabled.store(true);
+        shared.encoder.reset();
+        __android_log_write(ANDROID_LOG_INFO, "ZirmetoPixel", "Tensor G5 layout mismatch, using CPU");
 #endif
         return false;
     }
-    static auto encoder = std::make_unique<Encoder>();
-    static const bool ready = encoder->setup(root);
-    const bool success = ready && encoder && encoder->run(input, out, frames, ctc_layer, ctc, wbh_layer, boundary);
+    const bool opening = !shared.encoder;
+    if (opening) {
+        shared.encoder = std::make_unique<Encoder>();
+        shared.ready = shared.encoder->setup(root);
+    }
+    const bool success = shared.ready &&
+        shared.encoder->run(input, out, frames, ctc_layer, ctc, wbh_layer, boundary);
 #ifdef ZI_PIXEL_APP
     // A partial setup can hold hundreds of MiB. Release it before CPU recovery.
     if (!success) {
         encoder_disabled.store(true);
-        encoder.reset();
+        shared.encoder.reset();
     }
-    static bool reported = false;
-    if (!reported) {
+    if (opening || !success) {
         __android_log_write(ANDROID_LOG_INFO, "ZirmetoPixel",
                             success ? "Tensor G5 encoder completed" : "Tensor G5 unavailable, using CPU");
-        reported = true;
     }
 #endif
-    last_encode_succeeded = success;
+    if (success) last_success = generation.load();
     return success;
 }
