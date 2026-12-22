@@ -23,13 +23,14 @@ class VoiceClipCache(private val audio: PcmFile, restored: org.json.JSONObject? 
         json.put(id, org.json.JSONArray(list.map { org.json.JSONArray(listOf(it.startSample, it.endSample)) }))
     } }
     val windows: Map<String, List<PrintWindow>> get() = selected.mapValues { it.value.toList() }
-    fun accept(chunk: PcmAudio, turns: List<SpeakerTurn>, words: List<Word>, startMs: Long) {
+    fun accept(chunk: PcmAudio, turns: List<SpeakerTurn>, words: List<Word>, startMs: Long, overlapping: Boolean) {
+        val skip = (SpeakerBudget.sharedPrefixMs(startMs, overlapping) * chunk.sampleRate / 1000).toInt()
         val candidates = Voiceprints.select(turns, words, chunk.sampleRate, chunk.samples.size)
         for ((speaker, windows) in candidates) {
             if (speaker !in selected && selected.size >= SpeakerBudget.MAX_SPEAKERS) continue
             var remaining = (Voiceprints.MAX_SECONDS_PER_SPEAKER * chunk.sampleRate).toInt() - (used[speaker] ?: 0)
             for (window in windows) {
-                val start = maxOf(window.startSample, if (startMs > 0) chunk.sampleRate else 0)
+                val start = maxOf(window.startSample, skip)
                 val end = minOf(window.endSample, start + remaining)
                 if (end - start < Voiceprints.MIN_SEGMENT_MS * chunk.sampleRate / 1000) continue
                 val offset = audio.sampleCount

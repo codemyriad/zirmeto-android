@@ -41,7 +41,7 @@ class SpeechPipelineDeviceTest {
                         check(asr.run(audio.samples, audio.samples.size, null, false) == 0)
                         val words = asr.words()
                         val split = System.nanoTime()
-                        stream.process(audio, pass * audio.durationMs)
+                        stream.process(audio, pass * audio.durationMs, overlapping = false)
                         val end = System.nanoTime()
                         val state = stream.checkpoint()
                         val snapshot = System.nanoTime()
@@ -61,9 +61,9 @@ class SpeechPipelineDeviceTest {
                         test.sendStatus(0, Bundle().apply { putString("speech", row.toString()) })
                         if (pass == 5) {
                             val next = 6 * audio.durationMs
-                            val continued = stream.process(audio, next)
+                            val continued = stream.process(audio, next, overlapping = false)
                             SortformerStream(speakers.path, restored).use { resumed ->
-                                assertEquals(continued, resumed.process(audio, next))
+                                assertEquals(continued, resumed.process(audio, next, overlapping = false))
                                 assertEquals(stream.turns, resumed.turns)
                             }
                         }

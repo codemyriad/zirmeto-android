@@ -281,15 +281,17 @@ class DeviceSmokeTest {
         NativeBudget.acquire()
         try {
             SortformerStream(models.path(ModelCatalog.DIARIZATION)).use { diarizer ->
-                val initial = diarizer.process(PcmAudio(combined.copyOfRange(0, 28 * 16000), 16000), 0)
+                val initialChunk = PcmAudio(combined.copyOfRange(0, 28 * 16000), 16000)
+                val initial = diarizer.process(initialChunk, 0, overlapping = true)
                 fun dominant(turns: List<SpeakerTurn>, start: Long, end: Long) = turns.groupBy { it.speaker }
                     .maxByOrNull { (_, runs) -> runs.sumOf { maxOf(0, minOf(end, it.endMs) - maxOf(start, it.startMs)) } }!!.key
                 val firstSlot = dominant(initial, 1000, first.durationMs - 1000)
                 val secondSlot = dominant(initial, first.durationMs + 2000, 27000)
                 assertNotEquals(firstSlot, secondSlot)
-                val continued = diarizer.process(PcmAudio(combined.copyOfRange(26 * 16000, combined.size), 16000), 26000)
+                val continuedChunk = PcmAudio(combined.copyOfRange(26 * 16000, combined.size), 16000)
+                val continued = diarizer.process(continuedChunk, 26000, overlapping = true)
                 assertEquals("The sole speaker in a later chunk must keep its slot", secondSlot, dominant(continued, 1000, 18000))
-                val returned = diarizer.process(first, 52000)
+                val returned = diarizer.process(first, 52000, overlapping = true)
                 assertEquals("A returning voice must keep its original slot", firstSlot, dominant(returned, 1000, first.durationMs - 1000))
             }
         } finally { NativeBudget.release() }
@@ -448,14 +450,15 @@ class DeviceSmokeTest {
             lateinit var saved: JSONObject
             lateinit var expected: List<SpeakerTurn>
             lateinit var history: List<SpeakerTurn>
+            val nextChunk = PcmAudio(all.copyOfRange(26 * 16000, all.size), 16000)
             SortformerStream(models.path(ModelCatalog.DIARIZATION)).use {
-                it.process(PcmAudio(all.copyOfRange(0, 28 * 16000), 16000), 0)
+                it.process(PcmAudio(all.copyOfRange(0, 28 * 16000), 16000), 0, overlapping = true)
                 saved = JSONObject(CheckpointState.json(it.checkpoint()).toString())
-                expected = it.process(PcmAudio(all.copyOfRange(26 * 16000, all.size), 16000), 26000)
+                expected = it.process(nextChunk, 26000, overlapping = true)
                 history = it.turns
             }
             SortformerStream(models.path(ModelCatalog.DIARIZATION), CheckpointState.diarizer(saved)).use {
-                assertEquals(expected, it.process(PcmAudio(all.copyOfRange(26 * 16000, all.size), 16000), 26000))
+                assertEquals(expected, it.process(nextChunk, 26000, overlapping = true))
                 assertEquals(history, it.turns)
             }
         } finally { NativeBudget.release() }

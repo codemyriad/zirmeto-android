@@ -532,13 +532,14 @@ class RecorderLivePrecomputer(
         if (session.speakerFailure) return oneVoice(session, words)
         return try {
             val diarizer = session.diarizer ?: parts.engines.diarizers.open(null).also { session.diarizer = it }
-            val found = diarizer.process(chunk, startMs)
+            val overlapping = parts.speechModel.overlappingWindows
+            val found = diarizer.process(chunk, startMs, overlapping)
             val assigned = if (found.isEmpty()) {
                 oneVoice(session, words).words
             } else {
                 Diarization.assign(words.words, found, session.speakerPrefix, stableIds = true)
             }
-            if (session.printsReady) session.clipCache.accept(chunk, found, assigned, startMs)
+            if (session.printsReady) session.clipCache.accept(chunk, found, assigned, startMs, overlapping)
             if (session.printsReady && parts.autoName && level == RecordingInference.NAMING) {
                 session.labels = voiceMatcher.labels(session.clips, session.clipCache.windows) { checkActive() }
             }

@@ -48,7 +48,7 @@ object JobProvenance {
         SpeakerAttribution.record(words, turns, recognition, null, diarizationMs)
             .put(
                 "x-incrementalDiarization",
-                if (speechModel == SpeechModel.INCLUDED) WHISTLE_DIARIZATION else INCREMENTAL_DIARIZATION,
+                if (speechModel.overlappingWindows) INCREMENTAL_DIARIZATION else SPEECH_GATE_DIARIZATION,
             )
 
     /**
@@ -107,7 +107,7 @@ object JobProvenance {
         .put("source", "recording")
         .put("version", "sherpa-onnx 1.13.7; model revision ${ModelCatalog.PARAKEET_REVISION}")
 
-    private const val WHISTLE_DIARIZATION = "desktop Silero SpeechGate segments, persistent Sortformer speaker cache"
+    private const val SPEECH_GATE_DIARIZATION = "desktop Silero SpeechGate segments, persistent Sortformer speaker cache"
     private const val PRINT_MODEL_NAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k"
     private const val INCREMENTAL_DIARIZATION = "28 s windows with 2 s overlap, persistent Sortformer speaker cache"
 }

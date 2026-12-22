@@ -447,13 +447,19 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(JobOutcome.Done, runBatchJob(batch, model, engines, preference))
         assertEquals(listOf(false, false), cold.verbatimRuns)
         assertEquals(2, cold.runs.size)
+        assertEquals(listOf(false, false), batch.script.diarizers.single().overlaps)
         assertTrue(live.runs.single().contentEquals(cold.runs.first()))
         assertTrue(warm.runs.single().contentEquals(cold.runs.last()))
         assertEquivalentSealedOutputs(batch, pre)
         for (lane in listOf(pre, batch)) {
             val doc = ZirmetoDocument.read(lane.storage.sealTarget(lane.noteId))
             val speech = doc.manifest!!.getJSONObject("provenance").getJSONObject("speechToText")
-            assertEquals("cohere-vad-final-v1", speech.getJSONObject(doc.defaultId!!).getString("x-recognitionProfile"))
+            val record = speech.getJSONObject(doc.defaultId!!)
+            assertEquals("cohere-vad-final-v1", record.getString("x-recognitionProfile"))
+            assertEquals(
+                "desktop Silero SpeechGate segments, persistent Sortformer speaker cache",
+                record.getString("x-incrementalDiarization"),
+            )
         }
     }
 
@@ -559,6 +565,7 @@ class RecordingPrecomputerEquivalenceTest {
         val stopReason = runSinglePassPrecompute(pre, audioFile, SpeechModel.PARAKEET, preEngines, track)
         assertEquals(PrecomputeStopReason.YIELDED, stopReason)
         assertEquals(listOf(0L, 26_000L), pre.script.windows)
+        assertEquals(listOf(true), pre.script.diarizers.single().overlaps.distinct())
         assertEquals(CheckpointOrigin.PRECOMPUTE, pre.storage.saved.last().origin)
         assertNotNull(pre.storage.saved.last().committedPrefix)
 
@@ -611,6 +618,7 @@ class RecordingPrecomputerEquivalenceTest {
         val batchEngines = whistleEngines(batch.storage.whistleCacheFile, batch.script, track, totalSeconds, batchCalls)
         assertEquals(JobOutcome.Done, runBatchJob(batch, SpeechModel.INCLUDED, batchEngines))
         assertEquals(3, batchCalls.get())
+        assertEquals(listOf(false), batch.script.diarizers.single().overlaps.distinct())
 
         assertEquivalentSealedOutputs(batch, pre)
     }

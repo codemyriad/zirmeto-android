@@ -772,7 +772,7 @@ class RecorderLivePrecomputerTest {
         override var elapsedMs = restored?.elapsedMs ?: 0L
             private set
 
-        override fun process(audio: PcmAudio, startMs: Long): List<SpeakerTurn> {
+        override fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
             val endMs = startMs + audio.durationMs
             return (startMs / 10_000L..(endMs - 1) / 10_000L).map { k ->
                 val s = maxOf(k * 10_000L, startMs)

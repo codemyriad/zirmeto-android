@@ -28,6 +28,13 @@ enum class SpeechModel(val setting: String, val identity: String) {
     /** Whether a job on this model needs the downloaded Parakeet (the SPEECH part and its consent). */
     val needsParakeet: Boolean get() = this == PARAKEET
 
+    /** Parakeet revisits two seconds of audio. The SpeechGate recognizers emit disjoint segments. */
+    val overlappingWindows: Boolean
+        get() = when (this) {
+            PARAKEET -> true
+            COHERE_NANO, INCLUDED -> false
+        }
+
     /** The speech [ModelPart] this model downloads and requires, or null for the retired Included engine. */
     val speechPart: ModelPart?
         get() = when (this) {

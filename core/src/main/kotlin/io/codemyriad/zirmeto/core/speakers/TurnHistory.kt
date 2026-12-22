@@ -1,8 +1,8 @@
 package io.codemyriad.zirmeto.core.speakers
 
 /**
- * The speaker turns of a streaming diarization on the recording clock, window after window. Windows overlap, so the
- * turns of a later window replace those of the earlier one from [SpeakerBudget.TURN_OVERLAP_MS] into it.
+ * The speaker turns of a streaming diarization on the recording clock, window after window. Only overlapping
+ * windows share a seam. A speech segment after a pause needs its first second, even far into the recording.
  */
 class TurnHistory(restored: List<SpeakerTurn> = emptyList()) {
     private val history = restored.toMutableList()
@@ -10,8 +10,8 @@ class TurnHistory(restored: List<SpeakerTurn> = emptyList()) {
     val turns: List<SpeakerTurn> get() = history.toList()
 
     /** Adds the turns [found] in the window that starts at [startMs], each relative to that start. */
-    fun add(found: List<SpeakerTurn>, startMs: Long) {
-        val cut = if (startMs == 0L) 0 else startMs + SpeakerBudget.TURN_OVERLAP_MS
+    fun add(found: List<SpeakerTurn>, startMs: Long, overlapping: Boolean) {
+        val cut = startMs + SpeakerBudget.sharedPrefixMs(startMs, overlapping)
         for (index in history.indices.reversed()) {
             val old = history[index]
             if (old.startMs >= cut) {

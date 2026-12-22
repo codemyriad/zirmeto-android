@@ -128,6 +128,7 @@ class FakeRecognizer(
 }
 
 class FakeDiarizer(restored: DiarizerState?, private val script: Script) : StreamingDiarizer {
+    val overlaps = mutableListOf<Boolean>()
     private val found = restored?.turns.orEmpty().toMutableList()
     override val turns: List<SpeakerTurn> get() = found.toList()
     override var elapsedMs = restored?.elapsedMs ?: 0L
@@ -135,7 +136,8 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
 
     @Volatile var closed = false
 
-    override fun process(audio: PcmAudio, startMs: Long): List<SpeakerTurn> {
+    override fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
+        overlaps += overlapping
         script.diarizerFailsFrom?.let { check(startMs < it) { "Sortformer failed" } }
         elapsedMs += 100
         val endMs = startMs + audio.durationMs
