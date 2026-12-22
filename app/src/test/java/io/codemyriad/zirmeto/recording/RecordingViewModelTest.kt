@@ -3,8 +3,11 @@ package io.codemyriad.zirmeto.recording
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import io.codemyriad.zirmeto.core.audio.RecordingSpace
+import io.codemyriad.zirmeto.nav.DeepLinks
+import io.codemyriad.zirmeto.nav.LibraryKey
 import io.codemyriad.zirmeto.nav.ModelDownloadKey
 import io.codemyriad.zirmeto.nav.NoteKey
+import io.codemyriad.zirmeto.nav.RecordingKey
 import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.components.WaveformLevels
@@ -318,6 +321,22 @@ class RecordingViewModelTest {
         viewModel.effects.test {
             viewModel.onEnter(micGranted = true, notificationsGranted = true)
             assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("n1"))), awaitItem())
+        }
+        assertEquals(listOf("dismissEnded"), ports.actions)
+    }
+
+    @Test
+    fun returningFromFinishingToEndedBeforeEntryOpensNoteWithoutStartingCapture() = runTest(dispatcher) {
+        val stack = DeepLinks.recording(listOf(LibraryKey), returnOnly = true)
+        val key = stack.last() as RecordingKey
+        assertTrue(key.returnOnly)
+        ports.state.value = RecordingState.Finishing(noteId = "rec", title = "Standup", elapsedMs = 45_000)
+        // Recording finishes between the Library tap and RecordingViewModel.onEnter.
+        ports.state.value = RecordingState.Ended("rec", RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        val viewModel = viewModel(returnOnly = key.returnOnly)
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = true, notificationsGranted = true)
+            assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("rec"))), awaitItem())
         }
         assertEquals(listOf("dismissEnded"), ports.actions)
     }

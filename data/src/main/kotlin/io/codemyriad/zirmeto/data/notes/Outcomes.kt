@@ -76,6 +76,9 @@ sealed interface ExportOutcome {
     /** There is nothing to export: no transcript, or a document that cannot be read. */
     data object NotAvailable : ExportOutcome
 
+    /** The note's audio kind or file changed before the copy ran (for example, transcription completed). */
+    data object VersionChanged : ExportOutcome
+
     data object NoNote : ExportOutcome
 
     data class Failed(val failure: Failure, val detail: String?) : ExportOutcome

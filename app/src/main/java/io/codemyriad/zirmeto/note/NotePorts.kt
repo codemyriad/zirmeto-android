@@ -15,6 +15,7 @@ import io.codemyriad.zirmeto.adapters.InstalledEngines
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.export.MarkdownOptions
 import io.codemyriad.zirmeto.core.format.DocumentState
+import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
@@ -231,7 +232,12 @@ interface NotePorts {
     fun draft(id: String): DraftNaming
 
     // Exports. [dest] is the content Uri that the system picker returned.
-    suspend fun exportCopy(id: String, dest: String): ExportOutcome
+    suspend fun exportCopy(
+        id: String,
+        dest: String,
+        expectedAudioKind: AudioKind? = null,
+        expectedAudioFile: String? = null,
+    ): ExportOutcome
 
     suspend fun exportTranscript(id: String, request: TranscriptExport, dest: String): ExportOutcome
 
@@ -476,8 +482,17 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
 
     // Exports. -----------------------------------------------------------------------------------------------------
 
-    override suspend fun exportCopy(id: String, dest: String): ExportOutcome =
-        graph.awaitCatalogue().documents.exportCopy(id, dest.toUri())
+    override suspend fun exportCopy(
+        id: String,
+        dest: String,
+        expectedAudioKind: AudioKind?,
+        expectedAudioFile: String?,
+    ): ExportOutcome = graph.awaitCatalogue().documents.exportCopy(
+        id,
+        dest.toUri(),
+        expectedAudioKind,
+        expectedAudioFile,
+    )
 
     override suspend fun exportTranscript(id: String, request: TranscriptExport, dest: String): ExportOutcome =
         graph.awaitCatalogue().documents.exportTranscript(id, request, dest.toUri())

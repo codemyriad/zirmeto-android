@@ -163,7 +163,6 @@
 
     <!-- Schermata della nota. -->
     <string name="ui_note_search">Cerca nella trascrizione</string>
-    <string name="ui_note_share_more">Condividi e altro</string>
     <string name="ui_note_more_actions">Altre azioni</string>
     <string name="ui_note_wait_for_transcription">Attendi la fine della trascrizione</string>
     <string name="ui_note_naming_closed">Salvataggio — potrai rinominare alla fine</string>
@@ -226,6 +225,7 @@
     <string name="ui_turn_auto">auto</string>
     <string name="ui_turn_play_from_start">Riproduci dall’inizio del turno</string>
     <string name="ui_follow_playback">Segui la riproduzione</string>
+    <string name="ui_follow_live">Segui in diretta</string>
     <string name="ui_player_group">Riproduzione</string>
     <string name="ui_player_position">Posizione</string>
     <string name="ui_player_position_state">%1$s di %2$s</string>

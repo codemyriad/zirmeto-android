@@ -24,14 +24,16 @@ class MomentPreviewIndex private constructor(
     private val labels: Map<String, String>,
 ) {
     /**
-     * Resolves the 1-line speaker/words preview at [atMs], or null when the transcript has no words.
+     * Resolves the 1-line speaker/words preview at [atMs], or null when the transcript has no words (or when
+     * [fallbackToLast] is false and [atMs] is at or past the latest transcribed word).
      *
      * Uses the earliest start-sorted audible word with `endMs > atMs` (falling back to the last word when [atMs]
-     * is past the end of speech). Any inline reply chip cut by the character budget closes its `)`.
+     * is past the end of speech and [fallbackToLast] is true). Any inline reply chip cut by the character budget
+     * closes its `)`.
      */
-    fun at(atMs: Long): MomentPreview? {
-        if (atoms.isEmpty()) return null
-        val first = startAtom(atMs)
+    fun at(atMs: Long, fallbackToLast: Boolean = true): MomentPreview? {
+        val first = if (atoms.isEmpty()) null else startAtom(atMs, fallbackToLast)
+        if (first == null) return null
         val firstWord = atoms[first].word
         val speakerId = firstWord.speaker
         val speakerLabel = labels[speakerId] ?: speakerId
@@ -55,7 +57,7 @@ class MomentPreviewIndex private constructor(
         )
     }
 
-    private fun startAtom(atMs: Long): Int {
+    private fun startAtom(atMs: Long, fallbackToLast: Boolean): Int? {
         if (atMs <= 0L || sortedIndices.isEmpty()) return 0
         var low = 0
         var high = maxEndUpTo.size
@@ -63,8 +65,12 @@ class MomentPreviewIndex private constructor(
             val mid = (low + high) ushr 1
             if (maxEndUpTo[mid] <= atMs) low = mid + 1 else high = mid
         }
-        val canonical = if (low < sortedIndices.size) sortedIndices[low] else sortedIndices.last()
-        return atomByCanonical[canonical].takeIf { it >= 0 } ?: 0
+        val canonical = when {
+            low < sortedIndices.size -> sortedIndices[low]
+            fallbackToLast -> sortedIndices.last()
+            else -> null
+        }
+        return canonical?.let { atomByCanonical[it].takeIf { idx -> idx >= 0 } ?: 0 }
     }
 
     private data class Atom(

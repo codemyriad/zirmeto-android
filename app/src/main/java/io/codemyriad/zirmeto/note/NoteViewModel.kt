@@ -52,6 +52,7 @@ import io.codemyriad.zirmeto.ui.components.SnackbarSpec
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.SuggestionUi
 import io.codemyriad.zirmeto.ui.components.WordRef
+import io.codemyriad.zirmeto.ui.note.DocumentKindUi
 import io.codemyriad.zirmeto.ui.note.ExportKind
 import io.codemyriad.zirmeto.ui.note.InfoUi
 import io.codemyriad.zirmeto.ui.note.MarkedMomentUi
@@ -183,6 +184,8 @@ class NoteViewModel(
     private var pendingUndo: SpeakerUndo? = null
     private var closing = false
 
+    @Volatile private var lastLoadedWords: LoadedWords? = null
+
     // Sources. -------------------------------------------------------------------------------------------------------
 
     /** null until the first row arrives; then the row ([Loaded.details] null when the note is gone). */
@@ -204,7 +207,7 @@ class NoteViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SavedVoices(emptyList(), null))
 
     /** The sealed transcript of the selected variant, from the word cache: the first page first, then all. */
-    private val sealedWords: Flow<List<Word>?> = details
+    private val sealedWords: Flow<LoadedWords?> = details
         .map { loaded -> loaded?.details?.let(::wordsKey) }
         .distinctUntilChanged()
         .flatMapLatest { key ->
@@ -214,32 +217,51 @@ class NoteViewModel(
                 flow {
                     val recent = RecentWords.Key(noteId, key.variantId, key.signature, key.words)
                     val known = recentWords.get(recent)
-                    val first = known?.take(FIRST_PAGE) ?: ports.words(noteId, key.variantId, 0, FIRST_PAGE).map(::word)
-                    emit(first)
-                    if (first.size == FIRST_PAGE) {
-                        // The first screen of turns is built from the first page only, so its time does not grow
-                        // with the length of the note; the rest follows once it is on the screen.
-                        awaitFirstTurns()
+                    val keepFull = lastLoadedWords?.let {
+                        it.key.variantId == key.variantId && it.key.words == key.words && it.words.size > FIRST_PAGE
+                    } == true
+                    if (keepFull) {
                         val all = known ?: ports.words(noteId, key.variantId).map(::word)
-                        emit(all)
+                        LoadedWords(key, all).also {
+                            lastLoadedWords = it
+                            emit(it)
+                        }
                         recentWords.put(recent, all)
                     } else {
-                        recentWords.put(recent, first)
+                        val first = known?.take(FIRST_PAGE)
+                            ?: ports.words(noteId, key.variantId, 0, FIRST_PAGE).map(::word)
+                        LoadedWords(key, first).also {
+                            lastLoadedWords = it
+                            emit(it)
+                        }
+                        if (first.size == FIRST_PAGE) {
+                            // The first screen of turns is built from the first page only, so its time does not grow
+                            // with the length of the note; the rest follows once it is on the screen.
+                            awaitFirstTurns()
+                            val all = known ?: ports.words(noteId, key.variantId).map(::word)
+                            LoadedWords(key, all).also {
+                                lastLoadedWords = it
+                                emit(it)
+                            }
+                            recentWords.put(recent, all)
+                        } else {
+                            recentWords.put(recent, first)
+                        }
                     }
                 }.catch { error ->
                     Log.w(TAG, "The transcript cannot be read", error)
-                    emit(emptyList())
+                    emit(LoadedWords(key, emptyList()))
                 }
             }
         }
 
     /** The voiceprints and matches of the selected variant; again after every voice edit. */
-    private val prints: Flow<Map<String, SpeakerPrint>> = combine(
+    private val prints: Flow<LoadedPrints> = combine(
         details.map { loaded -> loaded?.details?.let { NoteMapping.selected(it)?.variantId } }.distinctUntilChanged(),
         printsVersion,
     ) { variant, _ -> variant }
-        .mapLatest(::readPrints)
-        .onStart { emit(emptyMap()) }
+        .mapLatest { variant -> LoadedPrints(variant, readPrints(variant)) }
+        .onStart { emit(LoadedPrints(null, emptyMap())) }
 
     private suspend fun readPrints(variant: String?): Map<String, SpeakerPrint> = try {
         if (variant == null) emptyMap() else ports.prints(noteId, variant)
@@ -258,20 +280,20 @@ class NoteViewModel(
         }.distinctUntilChanged(),
         prints,
         people,
-    ) { words, speakersAndTiming, prints, people ->
+    ) { words, speakersAndTiming, loadedPrints, people ->
         val (speakers, bounded) = speakersAndTiming
-        words?.let { list ->
-            val variant = details.value?.details?.let(NoteMapping::selected)?.variantId
-            val shown = speakers.filter { it.variantId == variant }
+        words?.let { loaded ->
+            val shown = speakers.filter { it.variantId == loaded.key.variantId }
+            val matchingPrints = if (loadedPrints.variantId == loaded.key.variantId) loadedPrints.prints else emptyMap()
             val transcript = NoteTranscripts.sealed(
-                list,
+                loaded.words,
                 shown,
-                prints,
+                matchingPrints,
                 people.voices.map { it.voice },
                 ports::placeholderLabel,
                 bounded,
             )
-            SealedShown(transcript, prints)
+            SealedShown(loaded.key, transcript, matchingPrints)
         }
     }.flowOn(compute)
 
@@ -365,7 +387,19 @@ class NoteViewModel(
 
     private data class Loaded(val details: NoteDetails?)
 
-    private data class WordsKey(val variantId: String, val signature: String?, val words: Int)
+    private data class WordsKey(val variantId: String, val signature: String?, val words: Int) {
+        companion object {
+            fun of(details: NoteDetails): WordsKey? {
+                if (details.note.audioKind != AudioKind.DOCUMENT) return null
+                val variant = NoteMapping.selected(details) ?: return null
+                return WordsKey(variant.variantId, details.note.documentSignature, variant.wordCount)
+            }
+        }
+    }
+
+    private data class LoadedWords(val key: WordsKey, val words: List<Word>)
+
+    private data class LoadedPrints(val variantId: String?, val prints: Map<String, SpeakerPrint>)
 
     private data class InfoKey(val signature: String?, val variantId: String?) {
         constructor(details: NoteDetails) : this(
@@ -376,7 +410,7 @@ class NoteViewModel(
 
     private data class LoadedInfo(val key: InfoKey, val facts: DocumentFacts)
 
-    private class SealedShown(val transcript: NoteTranscript, val prints: Map<String, SpeakerPrint>)
+    private class SealedShown(val key: WordsKey, val transcript: NoteTranscript, val prints: Map<String, SpeakerPrint>)
 
     /**
      * A draft on screen: its [transcript], its [words] (merges applied, for the speaker numbers of the Name sheet),
@@ -416,19 +450,26 @@ class NoteViewModel(
         val people: SavedVoices,
     ) {
         val details: NoteDetails? get() = loaded?.details
+        val currentSealed: SealedShown?
+            get() {
+                val expected = details?.let(WordsKey::of) ?: return null
+                return sealed?.takeIf {
+                    it.key == expected || (it.key.variantId == expected.variantId && it.key.words == expected.words)
+                }
+            }
         val card get() = NoteMapping.card(job?.phase)
         val mode: NoteMode get() = details?.let { NoteMapping.mode(it, job, card) } ?: NoteMode.Loading
         val namingOpen: Boolean get() = job?.phase !is JobPhase.Stopping && (draft?.namingOpen ?: true)
 
         /** A transcript (sealed or draft) has loaded. */
-        val shownLoaded: Boolean get() = sealed != null || draft != null
+        val shownLoaded: Boolean get() = currentSealed != null || draft != null
 
         fun shown(): NoteTranscript {
             val mode = mode
             return if (NoteMapping.showsDraft(mode)) {
                 draft?.transcript ?: NoteTranscript.EMPTY
             } else {
-                sealed?.transcript ?: NoteTranscript.EMPTY
+                currentSealed?.transcript ?: NoteTranscript.EMPTY
             }
         }
     }
@@ -466,7 +507,7 @@ class NoteViewModel(
             banners = banners(details, core, live.facts, ui, freeBytes),
             turns = transcript.turns,
             meetingSpeakers = transcript.meetingSpeakers,
-            moments = momentsUi(details, transcript),
+            moments = momentsUi(details, transcript, draft),
             activeWord = active,
             playback = playback,
             search = ui.search?.let { query ->
@@ -478,8 +519,13 @@ class NoteViewModel(
             snackbar = ui.snackbar,
             // Only a loaded sealed version with 0 words says "No speech"; not a draft, a transcript that is still
             // loading, or a transcript that cannot be read.
-            noWords = !draft && core.sealed != null && transcript.turns.isEmpty() &&
+            noWords = !draft && core.currentSealed != null && transcript.turns.isEmpty() &&
                 wordsKey(details)?.words == 0 && NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER,
+            documentKind = if (note.audioKind == AudioKind.DOCUMENT) {
+                DocumentKindUi.Document
+            } else {
+                DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
+            },
         )
     }
 
@@ -793,11 +839,15 @@ class NoteViewModel(
         seekAndPlay(start)
     }
 
-    private fun momentsUi(details: NoteDetails, transcript: NoteTranscript): ImmutableList<MarkedMomentUi> {
+    private fun momentsUi(
+        details: NoteDetails,
+        transcript: NoteTranscript,
+        draft: Boolean,
+    ): ImmutableList<MarkedMomentUi> {
         if (details.moments.isEmpty()) return persistentListOf()
         val previews = transcript.momentPreviews
         return details.moments.sortedBy { it.atMs }.map { moment ->
-            val preview = previews?.at(moment.atMs)
+            val preview = previews?.at(moment.atMs, fallbackToLast = !draft)
             MarkedMomentUi(
                 id = moment.id,
                 atMs = moment.atMs,
@@ -820,6 +870,7 @@ class NoteViewModel(
     }
 
     private fun seekAndPlay(positionMs: Long) {
+        if (core.value?.mode?.let(NoteMapping::hasPlayer) != true) return
         local.update { it.copy(following = true) }
         if (playerFailed()) {
             launch { retryPlayer(positionMs) }
@@ -1272,30 +1323,69 @@ class NoteViewModel(
 
     /**
      * Share (coordination D53): writes the export of [kind] into a fresh share file (`ports.shareTarget`), the same
-     * bytes as "Save a copy", then hands it to the system chooser ([NoteEffect.Share]). A failed write shows "Couldn't
-     * share the file".
+     * bytes as "Save a copy", then hands it to the system chooser ([NoteEffect.Share]). Refreshes first and verifies
+     * the document version so filename, MIME type, and copied bytes always come from the same version (retrying once
+     * if transcription completes mid-share). A failed write shows "Couldn't share the file".
      */
     private suspend fun share(kind: ExportKind) {
-        val details = details.filterNotNull().first().details ?: return
-        val file = NoteExports.file(details, kind) ?: return
-        val target = ports.shareTarget(file.name)
-        val ok = target != null && write(details, kind, target.file)
+        val initial = details.filterNotNull().first().details ?: return
+        val first = tryShare(initial, kind)
+        if (first is ShareAttempt.Unavailable) return
+        val finalAttempt = if (first is ShareAttempt.Retry) tryShare(initial, kind) else first
         closeSheet()
-        if (ok) {
-            emit(NoteEffect.Share(target.shared, file.mime, file.name, details.note.title))
+        if (finalAttempt is ShareAttempt.Ready) {
+            emit(finalAttempt.effect)
         } else {
             snackbar(SnackbarKind.SHARE_FAILED, null)
         }
+    }
+
+    private suspend fun tryShare(fallback: NoteDetails, kind: ExportKind): ShareAttempt {
+        ports.refreshIfStale(noteId)
+        val current = ports.note(noteId).first() ?: fallback
+        val file = NoteExports.file(current, kind)
+        val target = file?.let { ports.shareTarget(it.name) }
+        return when {
+            file == null -> ShareAttempt.Unavailable
+            target == null -> ShareAttempt.Failed
+            else -> when (writeOutcome(current, kind, target.file, verifyDocumentVersion = true)) {
+                is ExportOutcome.Saved -> ShareAttempt.Ready(
+                    NoteEffect.Share(target.shared, file.mime, file.name, current.note.title),
+                )
+                is ExportOutcome.VersionChanged -> ShareAttempt.Retry
+                else -> ShareAttempt.Failed
+            }
+        }
+    }
+
+    private sealed interface ShareAttempt {
+        data class Ready(val effect: NoteEffect.Share) : ShareAttempt
+        data object Retry : ShareAttempt
+        data object Unavailable : ShareAttempt
+        data object Failed : ShareAttempt
     }
 
     /** Writes the export of [kind] to [uri] with the row showing its progress; true when it was written. */
     private suspend fun write(initial: NoteDetails, kind: ExportKind, uri: String): Boolean {
         ports.refreshIfStale(noteId)
         val details = ports.note(noteId).first() ?: initial
+        return writeOutcome(details, kind, uri, verifyDocumentVersion = false) is ExportOutcome.Saved
+    }
+
+    private suspend fun writeOutcome(
+        details: NoteDetails,
+        kind: ExportKind,
+        uri: String,
+        verifyDocumentVersion: Boolean,
+    ): ExportOutcome {
         local.update { it.copy(sheet = SheetKind.ACTIONS, busyRow = NoteExports.row(kind)) }
         val format = NoteExports.format(kind)
         val outcome = if (format == null) {
-            ports.exportCopy(noteId, uri)
+            if (verifyDocumentVersion) {
+                ports.exportCopy(noteId, uri, details.note.audioKind, details.note.audioFile)
+            } else {
+                ports.exportCopy(noteId, uri)
+            }
         } else {
             val selected = NoteMapping.selected(details)
             val speakers = selected?.speakerCount ?: 0
@@ -1314,7 +1404,7 @@ class NoteViewModel(
             ports.exportTranscript(noteId, request, uri)
         }
         if (outcome !is ExportOutcome.Saved) Log.w(TAG, "Export of $kind ended $outcome")
-        return outcome is ExportOutcome.Saved
+        return outcome
     }
 
     private fun snackbar(kind: SnackbarKind, text: String?) {
@@ -1849,7 +1939,7 @@ class NoteViewModel(
             return
         }
         val variant = NoteMapping.selected(details)?.variantId ?: return
-        val score = core.sealed?.prints?.get(speakerId)?.match?.score ?: 0f
+        val score = core.currentSealed?.prints?.get(speakerId)?.match?.score ?: 0f
         ports.setMatch(noteId, variant, speakerId, Match(voiceId, score, Match.State.REJECTED))
         printsVersion.update { it + 1 }
     }
@@ -1935,11 +2025,7 @@ class NoteViewModel(
 
     // Helpers. -------------------------------------------------------------------------------------------------------
 
-    private fun wordsKey(details: NoteDetails): WordsKey? {
-        if (details.note.audioKind != AudioKind.DOCUMENT) return null
-        val variant = NoteMapping.selected(details) ?: return null
-        return WordsKey(variant.variantId, details.note.documentSignature, variant.wordCount)
-    }
+    private fun wordsKey(details: NoteDetails): WordsKey? = WordsKey.of(details)
 
     private fun word(entity: WordEntity) = Word(entity.speaker, entity.startMs, entity.endMs, entity.text)
 

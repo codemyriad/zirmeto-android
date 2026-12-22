@@ -15,19 +15,23 @@ object TextSearch {
     private const val ASCII_END = 0x80
 
     /** Every match of [query] in [turns], in text order. A blank query matches nothing. */
-    fun <T> matches(turns: List<T>, query: String, id: (T) -> String, text: (T) -> String): List<Match> {
+    fun <T> matches(turns: List<T>, query: String, id: (T) -> String, text: (T) -> String): List<Match> =
+        matches(turns, query, text) { turn, range -> Match(id(turn), range) }
+
+    /** Every match of [query] in [items], mapped by [result] with each item and its source range. */
+    fun <T, R> matches(items: List<T>, query: String, text: (T) -> String, result: (T, IntRange) -> R): List<R> {
         val needle = fold(query.trim()).text
         if (needle.isEmpty()) return emptyList()
-        val result = ArrayList<Match>()
-        for (turn in turns) {
-            val folded = fold(text(turn))
+        val out = ArrayList<R>()
+        for (item in items) {
+            val folded = fold(text(item))
             var at = folded.text.indexOf(needle)
             while (at >= 0) {
-                result += Match(id(turn), folded.start[at]..folded.end[at + needle.length - 1])
+                out += result(item, folded.start[at]..folded.end[at + needle.length - 1])
                 at = folded.text.indexOf(needle, at + needle.length)
             }
         }
-        return result
+        return out
     }
 
     /**

@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
+import io.codemyriad.zirmeto.core.library.Origin
 import io.codemyriad.zirmeto.core.library.VariantKind
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
@@ -19,6 +20,7 @@ import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.data.checkpoint.DraftTranscript
+import io.codemyriad.zirmeto.data.db.NoteMomentEntity
 import io.codemyriad.zirmeto.data.db.SpeakerEntity
 import io.codemyriad.zirmeto.data.db.WordEntity
 import io.codemyriad.zirmeto.data.models.ModelStatus
@@ -49,6 +51,7 @@ import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.WordRef
 import io.codemyriad.zirmeto.ui.format.DayLabel
 import io.codemyriad.zirmeto.ui.format.ProgressHeadline
+import io.codemyriad.zirmeto.ui.note.DocumentKindUi
 import io.codemyriad.zirmeto.ui.note.ExportKind
 import io.codemyriad.zirmeto.ui.note.MergeEvent
 import io.codemyriad.zirmeto.ui.note.NameSheetEvent
@@ -593,6 +596,38 @@ class NoteViewModelTest {
         assertNull(viewModel.now().search)
     }
 
+    @Test
+    fun inMeetingSearchMatchesPartialDraftTurnsWhileTranscribingAndUpdatesLive() = runTest(dispatcher) {
+        ports.details.value = documentNote(audioKind = AudioKind.PLAIN)
+        val initialWords = listOf(
+            Word("s1", 0, 400, "Before"),
+            Word("s1", 400, 800, "café"),
+            Word("s2", 1_000, 1_400, "draft"),
+        )
+        val draft = DraftState(initialWords, emptyMap(), emptySet(), emptyList(), 1_000, true)
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draft))
+        val viewModel = viewModel()
+        assertTrue(viewModel.now().mode is NoteMode.Processing)
+
+        send(viewModel, NoteEvent.OpenSearch, NoteEvent.SearchQuery("cafe"))
+        assertEquals(1, viewModel.now().search!!.total)
+
+        val moreWords = initialWords + Word("s2", 1_500, 1_900, "cafe")
+        ports.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draft.copy(words = moreWords)))
+        advanceUntilIdle()
+        assertEquals(2, viewModel.now().search!!.total)
+        send(viewModel, NoteEvent.NextMatch)
+        assertEquals(1, viewModel.now().search!!.current)
+        send(viewModel, NoteEvent.CloseSearch)
+        assertNull(viewModel.now().search)
+
+        // Tap-to-rename works during Processing, while playback moment seek is ignored without a player.
+        send(viewModel, NoteEvent.SheetAction(NoteAction.RENAME))
+        assertEquals(NoteDialog.Rename("Weekly sync"), viewModel.now().dialog)
+        send(viewModel, NoteEvent.DismissDialog, NoteEvent.SeekToMoment(1_000L))
+        assertTrue(ports.calls.none { it.startsWith("seek:") || it == "play" })
+    }
+
     // Exports. --------------------------------------------------------------------------------------------------
 
     @Test
@@ -694,6 +729,107 @@ class NoteViewModelTest {
         send(viewModel, NoteEvent.More, NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
         assertEquals("exportCopy:file:///share/3/Weekly sync.opus", ports.calls.last { it.startsWith("exportCopy") })
         assertEquals("audio/ogg", (effects.last() as NoteEffect.Share).mime)
+    }
+
+    @Test
+    fun shareDuringFirstTranscriptionRetriesWithDocumentWhenTranscriptionCompletes() = runTest(dispatcher) {
+        val plain = documentNote(audioKind = AudioKind.PLAIN).let { d ->
+            d.copy(
+                note = d.note.copy(audioFile = "interview.mp3", origin = Origin.IMPORTED_AUDIO),
+                job = job(JobState.RUNNING),
+            )
+        }
+        ports.details.value = plain
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(emptyList(), emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        val viewModel = viewModel()
+        assertEquals(DocumentKindUi.Plain("mp3", imported = true), viewModel.now().documentKind)
+
+        // Transcription completes between shareTarget("Weekly sync.mp3") and exportCopy:
+        // must retry with .opus + audio/ogg.
+        var completed = false
+        ports.beforeExportCopy = {
+            if (!completed) {
+                completed = true
+                ports.setJob(null, phase = null)
+                ports.details.value = documentNote(audioKind = AudioKind.DOCUMENT)
+            }
+        }
+        send(viewModel, NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
+        assertTrue(ports.calls.contains("exportCopy:changed:file:///share/0/Weekly sync.mp3"))
+        assertEquals("exportCopy:file:///share/1/Weekly sync.opus", ports.calls.last { it.startsWith("exportCopy") })
+        val shared = effects.last() as NoteEffect.Share
+        assertEquals("audio/ogg", shared.mime)
+        assertEquals("Weekly sync.opus", shared.name)
+        assertEquals("content://io.codemyriad.zirmeto.share/share/1/Weekly sync.opus", shared.uri)
+    }
+
+    @Test
+    fun draftMomentsSuppressGeneratedPreviewsBeyondFrontierUntilTranscriptionAdvances() = runTest(dispatcher) {
+        val moments = listOf(
+            NoteMomentEntity(NOTE, "m1", 1_500L),
+            NoteMomentEntity(NOTE, "m2", 8_000L, label = "Key decision"),
+            NoteMomentEntity(NOTE, "m3", 15_000L),
+        )
+        ports.details.value = documentNote(audioKind = AudioKind.PLAIN).copy(
+            job = job(JobState.RUNNING),
+            moments = moments,
+        )
+        val firstDraft = listOf(Word(speaker = "a", startMs = 500L, endMs = 3_000L, text = "Opening"))
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(firstDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        val viewModel = viewModel()
+        val initial = viewModel.now().moments
+        assertEquals(3, initial.size)
+        assertEquals("Speaker 1", initial[0].speakerLabel)
+        assertEquals("Opening", initial[0].previewText)
+        assertEquals("Key decision", initial[1].label)
+        assertNull("future moment must not borrow last transcribed speaker", initial[1].speakerLabel)
+        assertNull("future moment must not borrow last transcribed words", initial[1].previewText)
+        assertNull(initial[2].label)
+        assertNull(initial[2].speakerLabel)
+        assertNull(initial[2].previewText)
+
+        // Advance transcription past m2 (8_000ms) while m3 (15_000ms) stays beyond the frontier.
+        val secondDraft = firstDraft + Word(speaker = "b", startMs = 7_000L, endMs = 10_000L, text = "Ship it")
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(secondDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        advanceUntilIdle()
+        val mid = viewModel.now().moments
+        assertEquals("Key decision", mid[1].label)
+        assertEquals("Speaker 2", mid[1].speakerLabel)
+        assertEquals("Ship it", mid[1].previewText)
+        assertNull(mid[2].speakerLabel)
+        assertNull(mid[2].previewText)
+
+        // Advance transcription past m3 (15_000ms).
+        val thirdDraft = secondDraft + Word(speaker = "a", startMs = 14_000L, endMs = 18_000L, text = "Wrap up")
+        ports.setJob(
+            job(JobState.RUNNING),
+            phase = JobPhase.Transcribing(
+                progress(),
+                DraftState(thirdDraft, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true),
+            ),
+        )
+        advanceUntilIdle()
+        val finalDraft = viewModel.now().moments
+        assertEquals("Speaker 1", finalDraft[2].speakerLabel)
+        assertEquals("Wrap up", finalDraft[2].previewText)
     }
 
     @Test
@@ -2337,6 +2473,144 @@ class NoteViewModelTest {
         secondGate.complete(22L * 1024 * 1024)
         advanceUntilIdle()
         assertEquals(22L * 1024 * 1024, (restored.now().sheet as NoteSheet.Actions).ui.documentBytes)
+    }
+
+    @Test fun transcribeAgainHidesPreviousVariantTurnsUntilNewVariantLoads() = runTest(dispatcher) {
+        val v2FirstPageGate = CompletableDeferred<List<WordEntity>>()
+        val v2FullGate = CompletableDeferred<List<WordEntity>>()
+        val v2Words = List(450) { i ->
+            WordEntity(NOTE, "v2", i, i * 100L, i * 100L + 80L, "a", "new$i")
+        }
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> = when {
+                variantId == "v1" -> WORDS.drop(from).take(limit)
+                limit < Int.MAX_VALUE -> v2FirstPageGate.await()
+                else -> v2FullGate.await()
+            }
+        }
+        gatedPorts.details.value = documentNote(variants = 1)
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertEquals(NoteMode.Reading, vm.now().mode)
+        assertTrue("v1 turns loaded", vm.now().turns.isNotEmpty())
+
+        val draftWords = listOf(Word("a", 0, 400, "draft"))
+        val draftState = DraftState(draftWords, emptyMap(), emptySet(), emptyList(), Long.MAX_VALUE, true)
+        gatedPorts.setJob(job(JobState.RUNNING), phase = JobPhase.Transcribing(progress(), draftState))
+        advanceUntilIdle()
+        assertTrue(vm.now().mode is NoteMode.Processing)
+
+        val v2Speaker = SpeakerEntity(
+            NOTE,
+            "v2",
+            "a",
+            0,
+            "Giulia",
+            isPlaceholder = false,
+            speakingMs = 1_000,
+            wordCount = v2Words.size,
+        )
+        val v2Details = documentNote(variants = 2).let { d ->
+            d.copy(
+                note = d.note.copy(selectedVariant = "v2", documentSignature = "2:2:def"),
+                variants = d.variants.map { v -> if (v.variantId == "v2") v.copy(wordCount = v2Words.size) else v },
+                speakers = d.speakers + v2Speaker,
+            )
+        }
+        gatedPorts.setJob(null, phase = null)
+        gatedPorts.details.value = v2Details
+        runCurrent()
+        assertEquals(NoteMode.Reading, vm.now().mode)
+        assertTrue("stale v1 turns must not leak while v2 loads", vm.now().turns.isEmpty())
+
+        v2FirstPageGate.complete(v2Words.take(400))
+        runCurrent()
+        assertEquals(400, vm.now().turns.sumOf { it.words.size })
+
+        v2FullGate.complete(v2Words)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+    }
+
+    @Test fun sameVariantMetadataEditKeepsTurnsPopulatedWhileReloading() = runTest(dispatcher) {
+        val fullReloadGate = CompletableDeferred<List<WordEntity>>()
+        val words = List(450) { i -> WordEntity(NOTE, "v1", i, i * 100L, i * 100L + 80L, "a", "word$i") }
+        var fullLoads = 0
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> {
+                if (limit < Int.MAX_VALUE) return words.drop(from).take(limit)
+                fullLoads++
+                return if (fullLoads == 1) words else fullReloadGate.await()
+            }
+        }
+        val initial = documentNote(variants = 1).let { d ->
+            d.copy(variants = d.variants.map { it.copy(wordCount = words.size) })
+        }
+        gatedPorts.details.value = initial
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+
+        // A metadata edit rewrites documentSignature on the same variant and word count.
+        // Even if a first-page read would resolve immediately, the full 450-word transcript must stay visible
+        // (never shrinking to 400 words) until the full replacement arrives.
+        gatedPorts.details.value = initial.copy(note = initial.note.copy(documentSignature = "1:2:edited"))
+        runCurrent()
+        assertEquals("same-variant reload must keep full transcript", 450, vm.now().turns.sumOf { it.words.size })
+
+        fullReloadGate.complete(words)
+        advanceUntilIdle()
+        assertEquals(450, vm.now().turns.sumOf { it.words.size })
+    }
+
+    @Test fun delayedSecondVariantVoiceprintsDoNotAttachPreviousVariantSuggestions() = runTest(dispatcher) {
+        val v2PrintsGate = CompletableDeferred<Map<String, SpeakerPrint>>()
+        val alice = voice("voice-alice", "Alice")
+        val v1Print = SpeakerPrint(
+            embedding = FloatArray(ModelCatalog.VOICEPRINT_DIM).also { it[0] = 1f },
+            seconds = 5.0,
+            match = Match(alice.id, 0.9f, Match.State.SUGGESTED),
+        )
+        val v2Speaker = SpeakerEntity(NOTE, "v2", "a", 0, "Speaker 1", isPlaceholder = true, placeholderNumber = 1)
+        val v2Words = listOf(WordEntity(NOTE, "v2", 0, 0, 500, "a", "Fresh"))
+        val gatedPorts = object : FakeNotePorts() {
+            override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> =
+                (if (variantId == "v1") WORDS else v2Words).drop(from).take(limit)
+
+            override suspend fun prints(id: String, variantId: String): Map<String, SpeakerPrint> =
+                if (variantId == "v1") mapOf("a" to v1Print) else v2PrintsGate.await()
+        }
+        gatedPorts.saved.value = SavedVoices(listOf(SavedVoice(alice, 1, false)), null)
+        gatedPorts.details.value = documentNote(variants = 1).let { d ->
+            d.copy(
+                speakers = d.speakers.map { s ->
+                    if (s.speakerId == "a") {
+                        s.copy(label = "Speaker 1", isPlaceholder = true, placeholderNumber = 1)
+                    } else {
+                        s
+                    }
+                },
+            )
+        }
+        val vm = viewModel(notePorts = gatedPorts)
+        advanceUntilIdle()
+        assertNotNull("v1 suggestion shown", vm.now().turns.first().suggestion)
+
+        // Switch to v2 while v2's voiceprints are still loading -> v1's suggestion must NOT attach to v2's speaker "a".
+        gatedPorts.details.value = documentNote(variants = 2).let { d ->
+            d.copy(
+                note = d.note.copy(selectedVariant = "v2", documentSignature = "2:2:def"),
+                variants = d.variants.map { v -> if (v.variantId == "v2") v.copy(wordCount = v2Words.size) else v },
+                speakers = d.speakers + v2Speaker,
+            )
+        }
+        runCurrent()
+        assertEquals("Fresh", vm.now().turns.single().words.single().text)
+        assertNull("stale v1 voiceprint must not attach to v2", vm.now().turns.single().suggestion)
+
+        v2PrintsGate.complete(emptyMap())
+        advanceUntilIdle()
+        assertNull(vm.now().turns.single().suggestion)
     }
 
     private fun progress() = RunningProgress(

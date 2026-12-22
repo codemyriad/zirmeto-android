@@ -45,7 +45,8 @@ fun LibraryRoute(viewModel: LibraryViewModel, navigator: LibraryNavigator, modif
             viewModel.effects.collect { effect ->
                 when (effect) {
                     is LibraryEffect.OpenNote -> navigator.open(effect.key)
-                    LibraryEffect.OpenRecording -> navigator.openRecording()
+                    LibraryEffect.OpenRecording -> navigator.openRecording(returnOnly = false)
+                    LibraryEffect.ReturnToRecording -> navigator.openRecording(returnOnly = true)
                     LibraryEffect.OpenTrash -> navigator.open(TrashKey)
                     LibraryEffect.OpenSettings -> navigator.open(SettingsKey)
                     LibraryEffect.OpenRecorder -> navigator.open(RecorderKey)

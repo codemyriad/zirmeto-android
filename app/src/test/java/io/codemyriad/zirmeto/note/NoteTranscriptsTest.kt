@@ -405,6 +405,33 @@ class NoteTranscriptsTest {
         }
     }
 
+    @Test fun searchExcludesSyntheticInlineSpeakerLabelsAndMapsRenderedOffsets() {
+        val vector = fixture("acknowledgment")
+        val sealed = NoteTranscripts.sealed(vector, vectorSpeakers, emptyMap(), emptyList())
+        val draft = NoteTranscripts.draft(
+            vector,
+            mapOf("ada" to "Ada", "ben" to "Ben"),
+            emptySet(),
+            emptyMap(),
+            tentativeFromMs = 3_400L,
+        )
+        for (transcript in listOf(draft, sealed)) {
+            val row = transcript.turns.single()
+            val rendered = turnText(row.words)
+            assertTrue(rendered.contains("(Ben: Sounds good.)"))
+            assertTrue(
+                "synthetic speaker label must not match",
+                TranscriptSearch.matches(transcript.turns, "Ben").isEmpty(),
+            )
+            assertTrue(TranscriptSearch.matches(transcript.turns, "(").isEmpty())
+            assertTrue(TranscriptSearch.matches(transcript.turns, ")").isEmpty())
+            val reply = TranscriptSearch.matches(transcript.turns, "Sounds good.").single()
+            assertEquals("Sounds good.", rendered.substring(reply.range))
+            val after = TranscriptSearch.matches(transcript.turns, "download link").single()
+            assertEquals("download link", rendered.substring(after.range))
+        }
+    }
+
     @Test fun backgroundVoicesFlagTheirTurnsAndLeaveTheHeaderNamesAndTheSearch() {
         val words = listOf(
             Word("a", 0, 900, "Allora partiamo."),

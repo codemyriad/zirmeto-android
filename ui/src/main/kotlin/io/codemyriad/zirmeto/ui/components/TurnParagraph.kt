@@ -1,5 +1,5 @@
 // Composables are nouns in PascalCase; the numbers are the board values of docs/design/ui.md section 6.
-@file:Suppress("FunctionNaming", "MagicNumber")
+@file:Suppress("FunctionNaming", "MagicNumber", "TooManyFunctions")
 
 package io.codemyriad.zirmeto.ui.components
 
@@ -77,7 +77,7 @@ internal val LocalTurnParagraphProbe = staticCompositionLocalOf<(() -> Unit)?> {
  * rectangle (radius 4, 3 dp wider on each side, the height of the font's content area as on board 03) is drawn
  * behind them from the text layout, one rectangle per line when the word wraps, so the text never reflows.
  *
- * [TurnMode.Draft] (`draft`, ink; unsettled words use text4): plain text, taps do nothing.
+ * [TurnMode.Draft] (`transcript`, ink; unsettled words use text4): plain text, taps do nothing.
  *
  * The paragraph that holds the active word has [ActiveWordStart] in its semantics: that word's start (ms), for tests.
  * It is not given to accessibility services.
@@ -112,11 +112,12 @@ fun TurnParagraph(
     onMarkMoment: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     onActiveLine: ((top: Float) -> Unit)? = null,
+    onMatchLine: ((top: Float) -> Unit)? = null,
 ) {
     val probe = LocalTurnParagraphProbe.current
     if (probe != null) SideEffect { probe() }
     val c = ZirmetoTheme.colors
-    val style = if (mode == TurnMode.Read) ZirmetoTheme.type.transcript else ZirmetoTheme.type.draft
+    val style = ZirmetoTheme.type.transcript
     val color = c.ink
     val tap by rememberUpdatedState(onWordTap)
     val longPress by rememberUpdatedState(onLongPress)
@@ -130,12 +131,11 @@ fun TurnParagraph(
     val measurer = rememberTextMeasurer()
     val line by rememberUpdatedState(onActiveLine)
     val currentActive by rememberUpdatedState(active)
-    if (active != null && onActiveLine != null) {
-        // A new active word does not lay out the text again, so this effect reports its line too.
-        LaunchedEffect(active) {
-            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, active, line) }
-        }
-    }
+    val currentMatch = matches.current?.let(matches.ranges::getOrNull)
+    val matchLine by rememberUpdatedState(onMatchLine)
+    val currentMatchRange by rememberUpdatedState(currentMatch)
+    ReportLineOnLayout(active, highlights, onActiveLine)
+    ReportLineOnLayout(currentMatch, highlights, onMatchLine)
     // The same callback and tap modifier in each composition, so a new active word does not update the text node
     // or the tap detection.
     val onLayout = remember(highlights, measurer, words, starts, c, mode) {
@@ -144,6 +144,7 @@ fun TurnParagraph(
             highlights.glyphLayout = if (mode == TurnMode.Read) measurer.highlightLayout(result) else result
             highlights.chips = chipBackgrounds(words, starts, result, c)
             reportActiveLine(result, currentActive, line)
+            reportActiveLine(result, currentMatchRange, matchLine)
         }
     }
     val taps = remember(words, starts, mode, highlights) {
@@ -178,6 +179,16 @@ fun TurnParagraph(
         color = color,
         onTextLayout = onLayout,
     )
+}
+
+@Composable
+private fun ReportLineOnLayout(range: IntRange?, highlights: Highlights, onLine: ((Float) -> Unit)?) {
+    val latest by rememberUpdatedState(onLine)
+    if (range != null && onLine != null) {
+        LaunchedEffect(range) {
+            snapshotFlow { highlights.layout }.collect { if (it != null) reportActiveLine(it, range, latest) }
+        }
+    }
 }
 
 /**

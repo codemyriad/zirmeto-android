@@ -290,10 +290,10 @@ class AcceptanceWalkTest {
     private fun transcribing() {
         openRow(WEEKLY)
         see(rule.text(UiR.string.ui_tx_stop_keep))
-        val header = hasText(rule.text(UiR.string.ui_tx_transcript))
+        val header = hasText(WEEKLY)
         val toHeader = { rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(header) }
-        rule.waitForUi("Not shown: the draft header", SEE_MS) { runCatching { toHeader() }.isSuccess }
-        see(rule.text(UiR.string.ui_tx_transcript))
+        rule.waitForUi("Not shown: the meeting header", SEE_MS) { runCatching { toHeader() }.isSuccess }
+        see(WEEKLY)
         shot("02-transcribing")
         library()
     }

@@ -72,8 +72,8 @@ private val ChipSlack = 8.dp
 private const val FOLLOW_AT = 0.3f
 private const val FOLLOW_BAND = 0.7f
 
-/** The extra space between a turn header and its paragraph in Read mode (see [Turn]). */
-private val ParagraphGap = 1.5.dp
+/** The extra space between a turn header and its paragraph in Read and Draft modes (see [Turn]). */
+internal val ParagraphGap = 1.5.dp
 
 /** Auto-follow resumes after 4 s without scrolling (ui.md section 6, TurnParagraph). */
 private const val FOLLOW_RESUME_MS = 4_000L
@@ -163,7 +163,7 @@ internal fun Modifier.trimVertical(top: Dp, bottom: Dp): Modifier = layout { mea
  * the list's height (px).
  * Plain fields, not state: only the follow effect reads them, after a frame.
  */
-private class ActiveLine {
+internal class ActiveLine {
     var list: LayoutCoordinates? = null
     var paragraph: LayoutCoordinates? = null
     var top: Float? = null
@@ -217,14 +217,17 @@ internal fun TranscriptPane(
     val playingWord = frameWord(turns, anchor, activeWord)
     val matches = remember(search) { search?.byTurn() ?: emptyMap() }
     val active = remember { ActiveLine() }
+    val match = remember { ActiveLine() }
     val onLine = remember { { top: Float -> active.top = top } }
     val onPlaced = remember { { coordinates: LayoutCoordinates -> active.paragraph = coordinates } }
+    val onMatchLine = remember { { top: Float -> match.top = top } }
+    val onMatchPlaced = remember { { coordinates: LayoutCoordinates -> match.paragraph = coordinates } }
     val headerItems = if (header == null) 0 else 1
     val runs = remember(turns) { backgroundRuns(turns) }
     var open by rememberSaveable { mutableStateOf(listOf<String>()) }
     val followed = followed(playingWord, runs, open)
     FollowEffects(turns, followed, following, followPaused, listState, active, onEvent, headerItems)
-    SearchScroll(turns, search, listState, headerItems)
+    SearchScroll(turns, search, listState, headerItems, match)
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -234,6 +237,8 @@ internal fun TranscriptPane(
             .onGloballyPositioned {
                 active.list = it
                 active.height = it.size.height
+                match.list = it
+                match.height = it.size.height
             },
         state = listState,
         contentPadding = PaddingValues(top = if (header == null) 0.5.dp else 0.dp, bottom = 16.dp),
@@ -244,6 +249,8 @@ internal fun TranscriptPane(
         }
         items(turns, key = { it.id }) { turn ->
             val activeIndex = playingWord?.takeIf { it.turnId == turn.id }?.index
+            val turnMatches = matches[turn.id] ?: TurnMatches.None
+            val hasCurrentMatch = turnMatches.current != null
             val run = runs[turn.id]
             TranscriptItem(
                 turn = turn,
@@ -251,13 +258,29 @@ internal fun TranscriptPane(
                 open = run == null || run.key in open,
                 onToggle = { key -> open = if (key in open) open - key else open + key },
                 activeIndex = activeIndex,
-                matches = matches[turn.id] ?: TurnMatches.None,
+                matches = turnMatches,
                 onEvent = onEvent,
                 onActiveLine = if (activeIndex != null) onLine else null,
-                onParagraphPlaced = if (activeIndex != null) onPlaced else null,
+                onMatchLine = if (hasCurrentMatch) onMatchLine else null,
+                onParagraphPlaced = paragraphPlacement(activeIndex != null, hasCurrentMatch, onPlaced, onMatchPlaced),
             )
         }
     }
+}
+
+private fun paragraphPlacement(
+    trackActive: Boolean,
+    trackMatch: Boolean,
+    onPlaced: (LayoutCoordinates) -> Unit,
+    onMatchPlaced: (LayoutCoordinates) -> Unit,
+): ((LayoutCoordinates) -> Unit)? = when {
+    trackActive && trackMatch -> { coords ->
+        onPlaced(coords)
+        onMatchPlaced(coords)
+    }
+    trackActive -> onPlaced
+    trackMatch -> onMatchPlaced
+    else -> null
 }
 
 /**
@@ -275,6 +298,7 @@ private fun TranscriptItem(
     matches: TurnMatches,
     onEvent: (NoteEvent) -> Unit,
     onActiveLine: ((Float) -> Unit)?,
+    onMatchLine: ((Float) -> Unit)?,
     onParagraphPlaced: ((LayoutCoordinates) -> Unit)?,
 ) {
     Column(Modifier.padding(horizontal = 20.dp)) {
@@ -285,7 +309,7 @@ private fun TranscriptItem(
                     .testTag("transcript-turn-${turn.id}")
                     .then(if (run != null) Modifier.alpha(BACKGROUND_TURN_ALPHA) else Modifier),
             ) {
-                Turn(turn, activeIndex, matches, onEvent, onActiveLine, onParagraphPlaced)
+                Turn(turn, activeIndex, matches, onEvent, onActiveLine, onMatchLine, onParagraphPlaced)
             }
         }
     }
@@ -354,24 +378,34 @@ private fun FollowEffects(
     }
 }
 
-/** Scrolls the turn of the current search match into view when it is off screen. */
+/** Scrolls the current search match line into view using its text-layout coordinates. */
 @Composable
-private fun SearchScroll(
+internal fun SearchScroll(
     turns: ImmutableList<TurnUi>,
     search: TranscriptSearchUi?,
     listState: LazyListState,
     headerItems: Int,
+    match: ActiveLine,
 ) {
     val current = search?.matches?.getOrNull(search.current) ?: return
     LaunchedEffect(current, headerItems) {
         val turnIndex = turns.indexOfFirst { it.id == current.turnId }
+        if (turnIndex < 0) return@LaunchedEffect
         val index = turnIndex + headerItems
         val headerVisible = listState.firstVisibleItemIndex < headerItems
         val targetVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == index }
         val targetClipped = listState.firstVisibleItemIndex == index && listState.firstVisibleItemScrollOffset > 0
-        val needsScroll = headerVisible || !targetVisible || targetClipped
-        if (turnIndex >= 0 && needsScroll) {
-            listState.animateScrollToItem(index)
+        if (headerVisible || !targetVisible || targetClipped) {
+            listState.scrollToItem(index)
+        }
+        withFrameNanos {}
+        val y = match.y() ?: run {
+            withFrameNanos {}
+            match.y()
+        } ?: return@LaunchedEffect
+        val pane = match.height
+        if (pane > 0 && (y < 0f || y > pane * FOLLOW_BAND)) {
+            listState.animateScrollBy(y - pane * FOLLOW_AT)
         }
     }
 }
@@ -390,6 +424,7 @@ private fun Turn(
     matches: TurnMatches,
     onEvent: (NoteEvent) -> Unit,
     onActiveLine: ((Float) -> Unit)?,
+    onMatchLine: ((Float) -> Unit)?,
     onParagraphPlaced: ((LayoutCoordinates) -> Unit)?,
 ) {
     val name = turn.name.display()
@@ -440,6 +475,7 @@ private fun Turn(
             hasSuggestion = suggestion != null,
             onEvent = onEvent,
             onActiveLine = onActiveLine,
+            onMatchLine = onMatchLine,
             onParagraphPlaced = onParagraphPlaced,
         )
     }
@@ -454,6 +490,7 @@ private fun TurnParagraphWithMenu(
     hasSuggestion: Boolean,
     onEvent: (NoteEvent) -> Unit,
     onActiveLine: ((Float) -> Unit)?,
+    onMatchLine: ((Float) -> Unit)?,
     onParagraphPlaced: ((LayoutCoordinates) -> Unit)?,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -471,6 +508,7 @@ private fun TurnParagraphWithMenu(
             onMarkMoment = { onEvent(NoteEvent.MarkTurnMoment(turn.id)) },
             onLongPress = { menuOpen = true },
             onActiveLine = onActiveLine,
+            onMatchLine = onMatchLine,
         )
         DropdownMenu(
             expanded = menuOpen,
@@ -492,7 +530,7 @@ private fun TurnParagraphWithMenu(
 }
 
 /** The search hits per turn id, with the current hit marked in its own turn. */
-private fun TranscriptSearchUi.byTurn(): Map<String, TurnMatches> {
+internal fun TranscriptSearchUi.byTurn(): Map<String, TurnMatches> {
     val current = matches.getOrNull(current)
     return matches.groupBy { it.turnId }.mapValues { (_, hits) ->
         TurnMatches(

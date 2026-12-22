@@ -44,6 +44,18 @@ class MomentPreviewTest {
         assertNull(index.at(5000))
     }
 
+    @Test fun suppressesFallbackPastFrontierWhenDisabled() {
+        val words = listOf(
+            Word(startMs = 0, endMs = 1000, speaker = "spk-1", text = "hello"),
+            Word(startMs = 1000, endMs = 2000, speaker = "spk-2", text = "world"),
+        )
+        val index = MomentPreviewIndex.build(words, mapOf("spk-1" to "Alice", "spk-2" to "Bob"))
+        assertEquals("world", index.at(1500, fallbackToLast = false)?.text)
+        assertNull("exact frontier end should not fall back", index.at(2000, fallbackToLast = false))
+        assertNull("future timestamp should not fall back", index.at(5000, fallbackToLast = false))
+        assertEquals("fallback remains enabled by default", "world", index.at(5000)?.text)
+    }
+
     @Test fun scalesNearLinearlyOnLongTranscriptAndManyMoments() {
         val bean = ManagementFactory.getThreadMXBean()
         fun measureCpuNs(wordCount: Int, momentCount: Int): Long {

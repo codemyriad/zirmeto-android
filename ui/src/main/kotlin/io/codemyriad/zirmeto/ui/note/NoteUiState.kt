@@ -51,6 +51,7 @@ data class NoteUiState(
     val notificationsOff: Boolean = false,
     val snackbar: SnackbarSpec? = null,
     val noWords: Boolean = false,
+    val documentKind: DocumentKindUi = DocumentKindUi.Document,
 )
 
 /**
@@ -230,3 +231,11 @@ data class MeetingSpeakerUi(
     val auto: Boolean = false,
     val startMs: Long = 0,
 )
+
+/** Modes that render the live or saved draft list rather than a sealed document. */
+internal fun NoteUiState.showsDraftList(): Boolean = mode is NoteMode.Processing || mode is NoteMode.Paused ||
+    (mode is NoteMode.Failed && !mode.overDocument) ||
+    (mode is NoteMode.Queued && !mode.overDocument && turns.isNotEmpty())
+
+/** Reading and draft modes share the unified Meeting top bar, header, and transcript canvas. */
+internal fun NoteUiState.usesMeetingLayout(): Boolean = mode == NoteMode.Reading || showsDraftList()

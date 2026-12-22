@@ -80,8 +80,11 @@ import java.time.ZoneId
 sealed interface LibraryEffect {
     data class OpenNote(val key: NoteKey) : LibraryEffect
 
-    /** The Recording screen: it starts a recording, or returns to the one in progress. */
+    /** The Recording screen: starts a new recording (or returns if one is already running). */
     data object OpenRecording : LibraryEffect
+
+    /** Returns to the active recording without starting a new capture if it ended in the meantime. */
+    data object ReturnToRecording : LibraryEffect
 
     data object OpenTrash : LibraryEffect
 
@@ -414,7 +417,8 @@ class LibraryViewModel(
             is LibraryEvent.SetStarred -> launch { ports.setStarred(event.id, event.starred) }
             is LibraryEvent.OpenNote -> openNote(event.id)
             is LibraryEvent.LongPress -> saved[KEY_SHEET] = event.id
-            LibraryEvent.Record, LibraryEvent.ReturnToRecording -> emit(LibraryEffect.OpenRecording)
+            LibraryEvent.Record -> emit(LibraryEffect.OpenRecording)
+            LibraryEvent.ReturnToRecording -> emit(LibraryEffect.ReturnToRecording)
             LibraryEvent.Import -> emit(LibraryEffect.PickAudio)
             LibraryEvent.OpenTrash -> emit(LibraryEffect.OpenTrash)
             LibraryEvent.OpenSettings -> emit(LibraryEffect.OpenSettings)
@@ -462,9 +466,13 @@ class LibraryViewModel(
         ports.refreshNotices()
     }
 
-    /** Opens note [id], with the search query when searching (the in-note search starts with it). */
+    /** Opens note [id], or returns to the active recording when [id] is being recorded now. */
     private fun openNote(id: String) {
-        emit(LibraryEffect.OpenNote(NoteKey(id, query.value.trim().ifEmpty { null })))
+        if (id == activeNoteId(ports.recording.value)) {
+            emit(LibraryEffect.ReturnToRecording)
+        } else {
+            emit(LibraryEffect.OpenNote(NoteKey(id, query.value.trim().ifEmpty { null })))
+        }
     }
 
     private fun openProgress() = launch {

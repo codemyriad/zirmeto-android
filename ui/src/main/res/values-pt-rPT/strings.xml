@@ -165,7 +165,6 @@
 
     <!-- Note screen header and modes (features.md section 3). -->
     <string name="ui_note_search">Pesquisar na transcrição</string>
-    <string name="ui_note_share_more">Partilhar e mais opções</string>
     <string name="ui_note_more_actions">Mais ações</string>
     <string name="ui_note_wait_for_transcription">Aguarde o fim da transcrição</string>
     <string name="ui_note_naming_closed">A guardar — poderá mudar o nome quando terminar</string>
@@ -228,6 +227,7 @@
     <string name="ui_turn_auto">auto</string>
     <string name="ui_turn_play_from_start">Reproduzir a partir do início da intervenção</string>
     <string name="ui_follow_playback">Seguir a reprodução</string>
+    <string name="ui_follow_live">Acompanhar em direto</string>
     <string name="ui_player_group">Reprodução</string>
     <string name="ui_player_position">Posição</string>
     <string name="ui_player_position_state">%1$s de %2$s</string>

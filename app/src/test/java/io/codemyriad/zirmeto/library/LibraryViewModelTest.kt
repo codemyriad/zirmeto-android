@@ -323,13 +323,43 @@ class LibraryViewModelTest {
             viewModel.onEvent(LibraryEvent.Record)
             assertEquals(LibraryEffect.OpenRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.ReturnToRecording)
-            assertEquals(LibraryEffect.OpenRecording, awaitItem())
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
             viewModel.onEvent(LibraryEvent.Import)
             assertEquals(LibraryEffect.PickAudio, awaitItem())
         }
         viewModel.onPicked(listOf("content://picked/1", "content://picked/2"))
         viewModel.onPicked(emptyList())
         assertEquals(listOf("import content://picked/1", "import content://picked/2"), ports.actions)
+    }
+
+    @Test
+    fun tappingTheActiveRecordingRowReturnsToRecordingInsteadOfOpeningAudioOnlyNote() = runTest(dispatcher) {
+        ports.add(libraryRow("rec", title = "Standup", audioKind = AudioKind.LIVE_CAPTURE))
+        ports.add(libraryRow("other", title = "Earlier call"))
+        ports.recording.value = RecordingState.Active(
+            noteId = "rec",
+            title = "Standup",
+            defaultTitle = "Voice note",
+            format = CaptureFormat.OPUS,
+            sampleRateHz = 48_000,
+            elapsedMs = 45_000,
+            pause = null,
+            space = RecordingSpace(1),
+            warning = null,
+        )
+        val viewModel = viewModel()
+        viewModel.effects.test {
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
+            viewModel.onEvent(LibraryEvent.Query("standup"))
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
+            viewModel.onEvent(LibraryEvent.OpenNote("other"))
+            assertEquals(LibraryEffect.OpenNote(NoteKey("other", "standup")), awaitItem())
+            ports.recording.value = RecordingState.Finishing(noteId = "rec", title = "Standup", elapsedMs = 45_000)
+            viewModel.onEvent(LibraryEvent.OpenNote("rec"))
+            assertEquals(LibraryEffect.ReturnToRecording, awaitItem())
+        }
     }
 
     @Test

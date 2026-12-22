@@ -101,6 +101,81 @@ class Phase1MeetingTest {
         }
     }
 
+    @Test fun tappingTheMeetingTitleAsksToRenameInBothReadingAndProcessing() {
+        var state by mutableStateOf(BoardFixtures.readAndListen.copy(playback = null))
+        val events = mutableListOf<NoteEvent>()
+        rule.setContent {
+            ZirmetoTheme {
+                ProvideFixedFormat(locale = Locale.ENGLISH) { NoteScreen(state, onEvent = { events += it }) }
+            }
+        }
+        val title = rule.onNodeWithTag("meeting-title")
+        title.assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val bounds = title.getBoundsInRoot()
+        val height = bounds.bottom - bounds.top
+        assertTrue("Title touch target height $height < 48 dp", height >= 48.dp)
+        title.performClick()
+        rule.runOnIdle { state = BoardFixtures.transcribing }
+        rule.onNodeWithTag("meeting-title").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.SheetAction(NoteAction.RENAME), NoteEvent.SheetAction(NoteAction.RENAME)),
+                events,
+            )
+        }
+    }
+
+    @Test fun tappingThePinnedTitleAfterScrollingAsksToRenameInBothReadingAndProcessing() {
+        var state by mutableStateOf(BoardFixtures.readAndListen.copy(turns = turns, playback = null))
+        val events = mutableListOf<NoteEvent>()
+        rule.setContent {
+            ZirmetoTheme {
+                ProvideFixedFormat(locale = Locale.ENGLISH) { NoteScreen(state, onEvent = { events += it }) }
+            }
+        }
+        rule.onNodeWithTag("transcript-list").performScrollToIndex(15)
+        val readingPinned = rule.onNodeWithTag("meeting-pinned-title")
+        readingPinned.assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val readingBounds = readingPinned.getBoundsInRoot()
+        assertTrue(
+            "Pinned title width ${readingBounds.right - readingBounds.left} < 48 dp",
+            readingBounds.right - readingBounds.left >= 48.dp,
+        )
+        assertTrue(
+            "Pinned title height ${readingBounds.bottom - readingBounds.top} < 48 dp",
+            readingBounds.bottom - readingBounds.top >= 48.dp,
+        )
+        readingPinned.performClick()
+
+        rule.runOnIdle { state = BoardFixtures.transcribing.copy(turns = turns) }
+        rule.onNodeWithTag("transcribing-draft").performScrollToIndex(15)
+        val processingPinned = rule.onNodeWithTag("meeting-pinned-title")
+        processingPinned.assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val processingBounds = processingPinned.getBoundsInRoot()
+        assertTrue(
+            "Pinned title width ${processingBounds.right - processingBounds.left} < 48 dp",
+            processingBounds.right - processingBounds.left >= 48.dp,
+        )
+        assertTrue(
+            "Pinned title height ${processingBounds.bottom - processingBounds.top} < 48 dp",
+            processingBounds.bottom - processingBounds.top >= 48.dp,
+        )
+        processingPinned.performClick()
+
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.SheetAction(NoteAction.RENAME), NoteEvent.SheetAction(NoteAction.RENAME)),
+                events,
+            )
+        }
+    }
+
     @Test fun aStoredUnnamedLabelWinsInTheHeaderAndKeepsItsNamingTarget() {
         val base = BoardFixtures.readAndListen
         val unnamed = base.turns.last()

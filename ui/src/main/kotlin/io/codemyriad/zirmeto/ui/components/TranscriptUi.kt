@@ -39,13 +39,47 @@ data class TurnMatches(val ranges: ImmutableList<IntRange>, val current: Int? = 
 
 /**
  * The text of a paragraph: the words joined by [wordSeparator], a single space except inside Chinese or Japanese
- * text. [TurnMatches] ranges index into this string, so transcript search must match against it.
+ * text. [TurnMatches] ranges index into this string, so transcript search maps spoken hits onto these offsets.
  */
 fun turnText(words: List<WordUi>): String = buildString {
     words.forEachIndexed { index, word ->
         if (index > 0) append(wordSeparator(words[index - 1], word))
         append(word.prefix).append(word.text).append(word.suffix)
     }
+}
+
+/** One contiguous spoken span inside [turnText], omitting synthetic inline speaker labels, with its rendered [offset]. */
+data class SpokenSegment(val text: String, val offset: Int)
+
+/**
+ * Splits [words] into contiguous spoken spans matching [turnText] offsets while excluding synthetic inline speaker
+ * labels ([WordUi.prefix] and [WordUi.suffix]) so search never matches unspoken labels (BUG-CLASSES #9).
+ */
+fun spokenSegments(words: List<WordUi>): List<SpokenSegment> {
+    if (words.isEmpty()) return emptyList()
+    val spans = ArrayList<SpokenSegment>()
+    val current = StringBuilder()
+    var spanOffset = 0
+    var renderedOffset = 0
+    words.forEachIndexed { index, word ->
+        val sep = if (index > 0) wordSeparator(words[index - 1], word) else ""
+        renderedOffset += sep.length
+        if (word.prefix.isNotEmpty() && current.isNotEmpty()) {
+            spans += SpokenSegment(current.toString(), spanOffset)
+            current.setLength(0)
+        }
+        renderedOffset += word.prefix.length
+        if (current.isEmpty()) spanOffset = renderedOffset else current.append(sep)
+        current.append(word.text)
+        renderedOffset += word.text.length
+        if (word.suffix.isNotEmpty()) {
+            spans += SpokenSegment(current.toString(), spanOffset)
+            current.setLength(0)
+            renderedOffset += word.suffix.length
+        }
+    }
+    if (current.isNotEmpty()) spans += SpokenSegment(current.toString(), spanOffset)
+    return spans
 }
 
 /** The start offset of each word in [turnText]. */
@@ -149,6 +183,7 @@ data class TurnUi(
     val name: SpeakerNameUi,
     val tone: SpeakerTone,
     val startMs: Long,
+    val endMs: Long? = null,
     val auto: Boolean = false,
     val renamable: Boolean = true,
     val words: ImmutableList<WordUi>,

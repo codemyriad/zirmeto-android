@@ -3,12 +3,15 @@
 package io.codemyriad.zirmeto.ui.note
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -26,10 +29,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.codemyriad.zirmeto.ui.R
@@ -50,7 +55,11 @@ import kotlin.math.min
  * names just under it; when the names wrap, their lines stay 8 dp apart so they read as one group.
  */
 @Composable
-internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
+internal fun MeetingHeader(
+    state: NoteUiState,
+    onEvent: (NoteEvent) -> Unit,
+    momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = null,
+) {
     val c = ZirmetoTheme.colors
     val speakers = remember(state.meetingSpeakers, state.turns) {
         state.meetingSpeakers.ifEmpty {
@@ -60,16 +69,12 @@ internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
         }
     }
     Column(Modifier.fillMaxWidth().background(c.bg).testTag("meeting-header")) {
-        if (state.mode == NoteMode.Reading) {
+        if (state.usesMeetingLayout()) {
             // The bottom padding holds the last line's 48 dp touch targets, which reach past the names: TalkBack and the
             // accessibility checks see a node only inside its parents' bounds.
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = TouchReach)) {
-                Text(
-                    state.title,
-                    style = ZirmetoTheme.type.screenTitle,
-                    color = c.ink,
-                    modifier = Modifier.padding(bottom = 4.dp).semantics { heading() }.testTag("meeting-title"),
-                )
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = TitleTopPadding, bottom = TouchReach)) {
+                MeetingTitle(state.title, onEvent)
+                Spacer(Modifier.height(4.dp))
                 state.subtitle?.let {
                     Text(
                         subtitleText(it),
@@ -78,22 +83,53 @@ internal fun MeetingHeader(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
                         modifier = Modifier.testTag("meeting-date"),
                     )
                 }
-                FlowRow(
-                    Modifier.padding(top = SpeakerLineGap),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(SpeakerLineGap),
-                ) {
-                    speakers.forEach { speaker -> InlineSpeaker(speaker) { onEvent(NoteEvent.SpeakerTap(speaker.id)) } }
+                if (speakers.isNotEmpty()) {
+                    FlowRow(
+                        Modifier.padding(top = if (state.subtitle != null) SpeakerLineGap else TouchReach),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(SpeakerLineGap),
+                    ) {
+                        speakers.forEach { speaker ->
+                            InlineSpeaker(speaker) { onEvent(NoteEvent.SpeakerTap(speaker.id)) }
+                        }
+                    }
                 }
             }
         }
         // Existing trust/version controls stay available and scroll with the rest of the metadata.
         state.chips?.let {
-            NoteChipsRow(it, onEvent, showSpeakerCount = state.mode != NoteMode.Reading || speakers.isEmpty())
+            NoteChipsRow(it, onEvent, showSpeakerCount = !state.usesMeetingLayout() || speakers.isEmpty())
         }
         MeetingBanners(state, onEvent)
-        MarkedMomentsCard(state.moments, onEvent)
+        MarkedMomentsCard(
+            moments = state.moments,
+            onEvent = onEvent,
+            canSeek = state.playback != null,
+            momentAction = momentAction,
+        )
         HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-header-divider"))
+    }
+}
+
+@Composable
+private fun MeetingTitle(title: String, onEvent: (NoteEvent) -> Unit) {
+    val renameLabel = stringResource(R.string.ui_action_rename)
+    TitleTouchTarget(
+        maxTopReach = TitleTopPadding,
+        modifier = Modifier
+            .testTag("meeting-title")
+            .clickable(
+                role = Role.Button,
+                onClickLabel = renameLabel,
+                onClick = { onEvent(NoteEvent.SheetAction(NoteAction.RENAME)) },
+            )
+            .semantics(mergeDescendants = true) { heading() },
+    ) {
+        Text(
+            title,
+            style = ZirmetoTheme.type.screenTitle,
+            color = ZirmetoTheme.colors.ink,
+        )
     }
 }
 
@@ -143,6 +179,9 @@ private fun InlineSpeaker(speaker: MeetingSpeakerUi, onClick: () -> Unit) {
     }
 }
 
+/** Top padding above the meeting title; bounds how far the title's 48 dp touch target may reach upward. */
+private val TitleTopPadding = 8.dp
+
 /** The space between the date and the names, and between wrapped lines of names (QA 25 Nov: about 8 dp, not 40). */
 private val SpeakerLineGap = 8.dp
 
@@ -151,6 +190,41 @@ private val TouchReach = 14.dp
 
 /** How far the 48 dp touch target reaches above (and below) the visual content of a [CompactTouchTarget]. */
 private val VisualInset = HorizontalAlignmentLine(::min)
+
+private val TitleTopReach = HorizontalAlignmentLine(::min)
+private val TitleBottomReach = HorizontalAlignmentLine(::min)
+
+/**
+ * Keeps the title's visual placement unchanged while expanding its touch target to at least 48 dp, reaching at most
+ * [maxTopReach] upward so the target stays inside [MeetingHeader]'s bounds.
+ */
+@Composable
+private fun TitleTouchTarget(maxTopReach: Dp, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(
+        content = content,
+        modifier = Modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                val top = placeable[TitleTopReach].takeIf { it != AlignmentLine.Unspecified } ?: 0
+                val bottom = placeable[TitleBottomReach].takeIf { it != AlignmentLine.Unspecified } ?: 0
+                layout(placeable.width, (placeable.height - top - bottom).coerceAtLeast(0)) {
+                    placeable.place(0, -top)
+                }
+            }
+            .then(modifier),
+    ) { measurables, constraints ->
+        val minimum = ZirmetoSpacing.touchTarget.roundToPx()
+        val visual = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val width = max(visual.width, minimum).coerceAtMost(constraints.maxWidth)
+        val height = max(visual.height, minimum)
+        val extra = height - visual.height
+        val top = min(extra / 2, maxTopReach.roundToPx())
+        val bottom = extra - top
+        layout(width, height, mapOf(TitleTopReach to top, TitleBottomReach to bottom)) {
+            visual.place(0, top)
+        }
+    }
+}
 
 /**
  * A control whose touch target is at least 48 x 48 dp ([ZirmetoSpacing.touchTarget]) with its [content] centred
