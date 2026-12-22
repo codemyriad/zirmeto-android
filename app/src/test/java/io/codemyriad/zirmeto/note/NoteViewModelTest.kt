@@ -2429,13 +2429,14 @@ class NoteViewModelTest {
     }
 
     @Test fun sameVariantMetadataEditKeepsTurnsPopulatedWhileReloading() = runTest(dispatcher) {
-        val reloadGate = CompletableDeferred<List<WordEntity>>()
+        val fullReloadGate = CompletableDeferred<List<WordEntity>>()
         val words = List(450) { i -> WordEntity(NOTE, "v1", i, i * 100L, i * 100L + 80L, "a", "word$i") }
-        var loads = 0
+        var fullLoads = 0
         val gatedPorts = object : FakeNotePorts() {
             override suspend fun words(id: String, variantId: String, from: Int, limit: Int): List<WordEntity> {
-                loads++
-                return if (loads <= 2) words.drop(from).take(limit) else reloadGate.await().drop(from).take(limit)
+                if (limit < Int.MAX_VALUE) return words.drop(from).take(limit)
+                fullLoads++
+                return if (fullLoads == 1) words else fullReloadGate.await()
             }
         }
         val initial = documentNote(variants = 1).let { d ->
@@ -2447,11 +2448,13 @@ class NoteViewModelTest {
         assertEquals(450, vm.now().turns.sumOf { it.words.size })
 
         // A metadata edit rewrites documentSignature on the same variant and word count.
+        // Even if a first-page read would resolve immediately, the full 450-word transcript must stay visible
+        // (never shrinking to 400 words) until the full replacement arrives.
         gatedPorts.details.value = initial.copy(note = initial.note.copy(documentSignature = "1:2:edited"))
         runCurrent()
-        assertEquals("same-variant reload must not blank turns", 450, vm.now().turns.sumOf { it.words.size })
+        assertEquals("same-variant reload must keep full transcript", 450, vm.now().turns.sumOf { it.words.size })
 
-        reloadGate.complete(words)
+        fullReloadGate.complete(words)
         advanceUntilIdle()
         assertEquals(450, vm.now().turns.sumOf { it.words.size })
     }

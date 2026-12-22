@@ -182,6 +182,7 @@ class NoteViewModel(
     /** What Undo on the speakers' snackbar puts back (D112 / L-86); null once that snackbar is gone. */
     private var pendingUndo: SpeakerUndo? = null
     private var closing = false
+    @Volatile private var lastLoadedWords: LoadedWords? = null
 
     // Sources. -------------------------------------------------------------------------------------------------------
 
@@ -214,17 +215,36 @@ class NoteViewModel(
                 flow {
                     val recent = RecentWords.Key(noteId, key.variantId, key.signature, key.words)
                     val known = recentWords.get(recent)
-                    val first = known?.take(FIRST_PAGE) ?: ports.words(noteId, key.variantId, 0, FIRST_PAGE).map(::word)
-                    emit(LoadedWords(key, first))
-                    if (first.size == FIRST_PAGE) {
-                        // The first screen of turns is built from the first page only, so its time does not grow
-                        // with the length of the note; the rest follows once it is on the screen.
-                        awaitFirstTurns()
+                    val keepFull = lastLoadedWords?.let {
+                        it.key.variantId == key.variantId && it.key.words == key.words && it.words.size > FIRST_PAGE
+                    } == true
+                    if (keepFull) {
                         val all = known ?: ports.words(noteId, key.variantId).map(::word)
-                        emit(LoadedWords(key, all))
+                        LoadedWords(key, all).also {
+                            lastLoadedWords = it
+                            emit(it)
+                        }
                         recentWords.put(recent, all)
                     } else {
-                        recentWords.put(recent, first)
+                        val first = known?.take(FIRST_PAGE)
+                            ?: ports.words(noteId, key.variantId, 0, FIRST_PAGE).map(::word)
+                        LoadedWords(key, first).also {
+                            lastLoadedWords = it
+                            emit(it)
+                        }
+                        if (first.size == FIRST_PAGE) {
+                            // The first screen of turns is built from the first page only, so its time does not grow
+                            // with the length of the note; the rest follows once it is on the screen.
+                            awaitFirstTurns()
+                            val all = known ?: ports.words(noteId, key.variantId).map(::word)
+                            LoadedWords(key, all).also {
+                                lastLoadedWords = it
+                                emit(it)
+                            }
+                            recentWords.put(recent, all)
+                        } else {
+                            recentWords.put(recent, first)
+                        }
                     }
                 }.catch { error ->
                     Log.w(TAG, "The transcript cannot be read", error)
