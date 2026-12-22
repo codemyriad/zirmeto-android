@@ -163,7 +163,6 @@
 
     <!-- Schermata della nota. -->
     <string name="ui_note_search">Cerca nella trascrizione</string>
-    <string name="ui_note_share_more">Condividi e altro</string>
     <string name="ui_note_more_actions">Altre azioni</string>
     <string name="ui_note_wait_for_transcription">Attendi la fine della trascrizione</string>
     <string name="ui_note_naming_closed">Salvataggio — potrai rinominare alla fine</string>

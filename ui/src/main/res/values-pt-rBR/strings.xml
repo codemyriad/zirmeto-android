@@ -165,7 +165,6 @@
 
     <!-- Note screen header and modes (features.md section 3). -->
     <string name="ui_note_search">Buscar na transcrição</string>
-    <string name="ui_note_share_more">Compartilhar e mais</string>
     <string name="ui_note_more_actions">Mais ações</string>
     <string name="ui_note_wait_for_transcription">Aguarde o fim da transcrição</string>
     <string name="ui_note_naming_closed">Salvando — você poderá renomear quando terminar</string>
