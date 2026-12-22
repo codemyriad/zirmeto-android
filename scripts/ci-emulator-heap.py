@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Configure and verify the API 29 guest ART heap, independently of host/Gradle memory."""
 import argparse
+import os
 import re
+import subprocess
+import time
 from pathlib import Path
 
 API29_HEAP_MIB = 512
@@ -31,14 +34,58 @@ def verify(api, value):
         raise SystemExit(f'API 29 guest ART heap is {value!r}; requires at least {API29_HEAP_MIB} MiB')
 
 
+def adb(*args, check=True):
+    return subprocess.run(['adb', *args], capture_output=True, check=check, text=True, timeout=15).stdout.strip()
+
+
+def restart_framework(api, avd):
+    """Start ART with the verified property on the disposable API 29 CI emulator."""
+    if api != 29 or avd != 'zirmeto-ci' or os.environ.get('GITHUB_ACTIONS') != 'true':
+        raise SystemExit('Framework restart is restricted to the API 29 CI emulator')
+    serial = adb('get-serialno')
+    if not re.fullmatch(r'emulator-[0-9]+', serial):
+        raise SystemExit('Expected the CI emulator serial')
+
+    def device(*args, check=True):
+        return adb('-s', serial, *args, check=check)
+
+    if (device('emu', 'avd', 'name').splitlines()[:1] != [avd]
+            or device('shell', 'getprop', 'ro.kernel.qemu') != '1'
+            or device('shell', 'getprop', 'ro.build.version.sdk') != '29'):
+        raise SystemExit('Unexpected CI emulator identity')
+
+    # Android 10 can start Zygote with ART's 16 MiB default, then publish
+    # the configured value. Reading the property cannot fix a running VM.
+    verify(api, device('shell', 'getprop', 'dalvik.vm.heapsize'))
+    old = device('shell', 'pidof', 'system_server')
+    if not old.isdigit():
+        raise SystemExit('No initial system server')
+    device('shell', 'am', 'restart')
+    # sys.boot_completed can remain set throughout a framework restart.
+    # Require the replacement process itself to report a completed boot.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        new = device('shell', 'pidof', 'system_server', check=False)
+        if new.isdigit() and new != old:
+            status = device('shell', 'dumpsys', 'activity', '-a', 'processes', check=False)
+            if 'mBooted=true' in status and 'mSystemReady=true' in status:
+                print(f'API 29: system server {old} replaced by {new} with heap property established')
+                device('shell', 'wm', 'dismiss-keyguard')
+                return
+        time.sleep(1)
+    raise SystemExit('API 29 framework did not finish restarting')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['configure', 'verify'])
+    parser.add_argument('mode', choices=['configure', 'verify', 'restart'])
     parser.add_argument('api', type=int)
-    parser.add_argument('value', help='AVD config.ini path for configure; booted dalvik.vm.heapsize for verify')
+    parser.add_argument('value', help='AVD config path, booted heap value or CI AVD name')
     args = parser.parse_args()
     if args.mode == 'configure':
         configure(args.api, Path(args.value))
+    elif args.mode == 'restart':
+        restart_framework(args.api, args.value)
     else:
         verify(args.api, args.value)
 
