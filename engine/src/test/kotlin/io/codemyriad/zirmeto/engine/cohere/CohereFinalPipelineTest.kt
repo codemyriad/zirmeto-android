@@ -410,7 +410,7 @@ class CohereFinalPipelineTest {
         val resumedDecodes = AtomicInteger(0)
         val resumed = CohereFinalRecognizer(
             accelerated = if (ahead) ({ true }) else null,
-            openDecoder = {
+            openDecoder = { remaining ->
                 object : NativeWordDecoder {
                     override fun decode(
                         audio: io.codemyriad.zirmeto.core.audio.PcmAudio,
@@ -419,6 +419,7 @@ class CohereFinalPipelineTest {
                         headPad: Int,
                         tailPad: Int,
                     ): List<TimedWord> {
+                        assertEquals(length.toLong(), remaining)
                         resumedDecodes.incrementAndGet()
                         return italianB.map { TimedWord(it, 0) }
                     }

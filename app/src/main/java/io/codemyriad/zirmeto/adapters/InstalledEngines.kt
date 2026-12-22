@@ -81,7 +81,7 @@ object InstalledEngines {
     ): CohereRecognizers {
         val encoder = if (BuildConfig.GALAXY_APP && context != null) galaxyEncoder(context) else null
         return CohereRecognizers(
-            finalRuntime = encoder,
+            finalRuntime = encoder?.let { it::forSpeech },
             accelerated = when {
                 encoder != null -> encoder::readyForOverlap
                 BuildConfig.PIXEL_APP && context != null -> pixelProbe(context)
@@ -97,13 +97,7 @@ object InstalledEngines {
             expectedModelSha256 = null,
             detector = { detector(modelRoot, check) },
             warn = { message -> Log.w(TAG, message) },
-            cache = { recording ->
-                if (encoder != null && !recording) {
-                    CohereRawCache.Empty
-                } else {
-                    cohereSegmentCache(scratchDir, style, recording)
-                }
-            },
+            cache = { recording -> cohereSegmentCache(scratchDir, style, recording) },
             replay = replay,
             scratchDir = scratchDir,
         )
@@ -228,6 +222,7 @@ object InstalledEngines {
 
 /** A final pass may overlap the next decode only after a successful hardware result. */
 internal interface FinalEncoder : TranscribeRuntime {
+    fun forSpeech(remainingSamples: Long): TranscribeRuntime?
     fun readyForOverlap(): Boolean
 }
 

@@ -7,6 +7,7 @@ import android.os.PowerManager
 import androidx.annotation.RequiresApi
 import io.codemyriad.zirmeto.BuildConfig
 import io.codemyriad.zirmeto.adapters.FinalEncoder
+import io.codemyriad.zirmeto.core.asr.CohereFinal
 import io.codemyriad.zirmeto.engine.cohere.TranscribeNative
 import io.codemyriad.zirmeto.engine.cohere.TranscribeSession
 
@@ -23,6 +24,12 @@ internal fun qualified(manufacturer: String, model: String, api: Int): Boolean =
         else -> false
     }
 
+// Even on the supported phones, compiling GPU programs can cost more than
+// decoding a short message. Count only speech that still needs transcription.
+private const val MIN_SPEECH_SAMPLES = 8L * 60 * CohereFinal.RATE
+
+internal fun enoughGalaxySpeech(samples: Long): Boolean = samples >= MIN_SPEECH_SAMPLES
+
 @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
 private class GalaxyEncoder(private val context: Context) : FinalEncoder {
     private val power = context.getSystemService(PowerManager::class.java)
@@ -30,6 +37,8 @@ private class GalaxyEncoder(private val context: Context) : FinalEncoder {
     private val accelerated = ThreadLocal<Boolean>()
 
     override val available get() = TranscribeNative.available
+
+    override fun forSpeech(remainingSamples: Long) = takeIf { enoughGalaxySpeech(remainingSamples) }
 
     override fun open(model: String, threads: Int): TranscribeSession {
         accelerated.remove()

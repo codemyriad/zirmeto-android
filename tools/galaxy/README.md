@@ -43,7 +43,8 @@ dependency.
 Use a Galaxy S25 Ultra (SM-S938U1, Android 15) or S26 Ultra (SM-S948U1,
 Android 16). Other device and OS combinations use the CPU. Install the
 debug APK, download Nano and the speaker model, switch on airplane mode,
-then import a long public recording and transcribe it with speakers.
+then import a public recording with at least eight minutes of speech and
+transcribe it with speakers.
 Repeat with a second recording to check warm startup. Compare with a debug
 build without `-PgalaxyApp` under the same power and temperature conditions.
 Live recording always uses the ordinary engine.
@@ -51,8 +52,13 @@ Live recording always uses the ordinary engine.
 The worker runs in a private `:opencl` process bound to the app for one
 final transcript. Audio crosses the process boundary in read-only shared
 memory. Only compiled GPU programs and an empty marker for an active
-attempt use the app's code cache. The test path skips the final segment
-cache so a previous CPU result cannot conceal a GPU failure.
+attempt use the app's code cache.
+
+The worker starts only when at least eight minutes of detected speech
+remain after any completed checkpoint. Silence and completed segments
+do not count. A recording with a CPU segment cache stays on CPU, so the
+app can reuse work done during capture. For a GPU test use a new import
+with no saved segments.
 
 Battery saver, moderate or greater thermal pressure and low memory select
 the CPU. If the driver crashes, stops answering or returns incomplete word

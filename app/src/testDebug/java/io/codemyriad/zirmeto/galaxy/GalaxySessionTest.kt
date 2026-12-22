@@ -29,6 +29,14 @@ class GalaxySessionTest {
     private fun run() = session.run(samples, 16_000, "it", true)
 
     @Test
+    fun shortSpeechDoesNotPayForGpuStartup() {
+        val eightMinutes = 480L * 16_000
+        assertFalse(enoughGalaxySpeech(0L))
+        assertFalse(enoughGalaxySpeech(eightMinutes - 1L))
+        assertTrue(enoughGalaxySpeech(eightMinutes))
+    }
+
+    @Test
     fun deathAfterSuccessReplaysExactlyOneActivePrefixAndPermanentlyRetiresTheWorker() {
         assertEquals(0, run())
         assertEquals("gpu", session.fullText())
