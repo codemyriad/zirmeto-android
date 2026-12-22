@@ -2,6 +2,8 @@ package io.codemyriad.zirmeto.adapters
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.util.Log
 import io.codemyriad.zirmeto.BuildConfig
@@ -66,13 +68,16 @@ object InstalledEngines {
      * installed. A missing model fails the job as MODEL. The user downloads it again
      * from Settings, never through a job's consent.
      */
+    @Suppress("LongParameterList")
     fun cohere(
         modelRoot: File,
         check: (ModelDescriptor) -> Unit,
         replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)? = null,
         scratchDir: File? = null,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
+        context: Context? = null,
     ): CohereRecognizers = CohereRecognizers(
+        accelerated = if (BuildConfig.PIXEL_APP && context != null) pixelProbe(context) else null,
         style = style,
         model = {
             check(ModelCatalog.COHERE_NANO)
@@ -95,6 +100,7 @@ object InstalledEngines {
      */
     @Suppress("LongParameterList")
     fun withCohere(
+        context: Context,
         engines: JobEngines,
         modelRoot: File,
         check: (ModelDescriptor) -> Unit,
@@ -104,6 +110,7 @@ object InstalledEngines {
         style: TranscriptStyle = TranscriptStyle.CLEAN,
     ): JobEngines = JobEngines(
         recognizers = cohere(
+            context = context,
             style = style,
             modelRoot = modelRoot,
             check = check,
@@ -190,7 +197,7 @@ object InstalledEngines {
 
     /**
      * `MemoryInfo.lowMemory`, a low-RAM device, or a known [durationMs] whose PCM does not fit the free heap
-     * (`Limits.memoryAllows`, architecture 5.7). It only adds a hint to the progress card.
+     * (`Limits.memoryAllows`, architecture 5.7). The Pixel experiment also checks system pressure before overlapping work.
      */
     fun lowMemory(context: Context, durationMs: Long?, availableBytes: Long = Limits.availableHeap()): Boolean {
         val manager = context.getSystemService(ActivityManager::class.java)
@@ -201,6 +208,17 @@ object InstalledEngines {
     }
 
     private const val TAG = "ZirmetoJob"
+}
+
+private fun pixelProbe(context: Context): (() -> Boolean)? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    val power = context.getSystemService(PowerManager::class.java)
+    return PixelEncoderPack.probe(System.getenv("ZIRMETO_PIXEL_ENCODER"))?.let { probe ->
+        {
+            probe() && power != null && !power.isPowerSaveMode &&
+                power.currentThermalStatus == PowerManager.THERMAL_STATUS_NONE && !InstalledEngines.lowMemory(context, null)
+        }
+    }
 }
 
 /** Check at recognizer open. Batch can read late entries in an existing directory. Only recording writes it. */

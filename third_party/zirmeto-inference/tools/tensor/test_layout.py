@@ -12,6 +12,17 @@ def check(plugin, frames, compact):
     # The old unversioned entry point cannot communicate the destination sizes.
     if hasattr(library, "pixel_encode_timed"):
         raise AssertionError("An old host can still call the plugin")
+    succeeded = library.pixel_last_encode_succeeded
+    succeeded.argtypes = []
+    succeeded.restype = ctypes.c_bool
+    if succeeded():
+        raise AssertionError("The encoder has not run yet")
+    reset = library.pixel_reset_last_encode_succeeded
+    reset.argtypes = []
+    reset.restype = None
+    reset()
+    if succeeded():
+        raise AssertionError("A reset must clear the execution signal")
     run = library.pixel_encode_timed_v2
     ptr, integer = ctypes.c_void_p, ctypes.c_int
     run.argtypes = [ctypes.c_char_p, ptr, integer, ptr, integer, ptr, integer, ptr, integer, ctypes.c_bool]
@@ -23,6 +34,8 @@ def check(plugin, frames, compact):
             # A mismatch must return before accessing any buffers or model files.
             if run(None, None, 298, None, 8, None, 18, None, host_frames, host_compact):
                 raise AssertionError("Incompatible host accepted")
+            if succeeded():
+                raise AssertionError("An incompatible layout counted as an offload")
 
 
 if __name__ == "__main__":

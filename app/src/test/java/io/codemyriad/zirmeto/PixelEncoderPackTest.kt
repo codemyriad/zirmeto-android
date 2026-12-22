@@ -12,6 +12,15 @@ class PixelEncoderPackTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun anUnselectedPackOrMissingPluginCannotEnableOverlap() {
+        for (invalid in listOf(null, "", "0", "1", "/old/tensor-g5", "f".repeat(63), "G".repeat(64))) {
+            assertNull(PixelEncoderPack.probe(invalid))
+        }
+        val selected = checkNotNull(PixelEncoderPack.probe("/tmp/" + "f".repeat(64)))
+        assertEquals(false, selected())
+    }
+
+    @Test
     fun onlyACompletePackOnAQualifiedPhoneCanActivate() {
         val root = folder.root
         val old = folder.newFolder("tensor-g5")

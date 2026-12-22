@@ -15,7 +15,9 @@ import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import kotlinx.collections.immutable.toPersistentList
 
 /** Partial words can be published, but only complete runs can replace later inference. */
-data class CohereDecode<T>(val words: List<T>, val complete: Boolean)
+data class CohereDecode<T>(val words: List<T>, val complete: Boolean, val elapsedMs: Long = 0L)
+
+private data class PreparedSpan(val pcm: FloatArray, val words: List<Word>, val decodeMs: Long?)
 
 /** Result of finalizing one track through [CohereFinalPipeline]. */
 data class CohereFinalResult(
@@ -56,7 +58,9 @@ object CohereFinalPipeline {
      *
      * [readSlice] reads `[startSample, endSample)` of the exact unmodified 16 kHz float32 PCM.
      * [decodeRaw] runs `transcribe.cpp` (frozen job style, word timestamps, `language = null`, zero padding = 0)
-     * and returns segment-relative words. [skipGroups] spans were already finalized into [initialWords] (resume).
+     * and returns segment-relative words. If supplied, [decodeAhead] owns the reads, cache lookups and
+     * native calls. [onDecoded] reports inference time on the caller only as each result is consumed.
+     * [skipGroups] spans were already finalized into [initialWords] (resume).
      */
     @Suppress("LongParameterList", "LongMethod")
     fun finalizeTrack(
@@ -73,6 +77,8 @@ object CohereFinalPipeline {
         skipGroups: Int = 0,
         initialWords: List<Word> = emptyList(),
         checkActive: () -> Unit = {},
+        decodeAhead: CohereDecodeAhead? = null,
+        onDecoded: (Long) -> Unit = {},
         onGroupComplete: (completedGroups: Int, allWords: List<Word>, language: String) -> Unit = { _, _, _ -> },
     ): CohereFinalResult {
         if (skipGroups !in 0..originalSpans.size) {
@@ -85,19 +91,14 @@ object CohereFinalPipeline {
         var cacheHits = 0
         var decodedSegments = 0
 
-        fun recognise(span: CohereSpan): Pair<FloatArray, List<Word>> {
+        fun recognise(index: Int): PreparedSpan {
+            val span = originalSpans[index]
             val pcm = readSlice(span.startSample, span.endSample)
             val pcmHash = if (cache === CohereRawCache.Empty) null else CohereSegmentKey.pcmSha256(pcm)
             val cached = pcmHash?.let { cache.get(modelIdentity, it, pcm.size) }
-            val rawWords = if (cached != null) {
-                cacheHits++
-                cached
-            } else {
-                decodedSegments++
-                val decoded = decodeRaw(pcm)
-                if (decoded.complete && pcmHash != null) cache.put(modelIdentity, pcmHash, pcm.size, decoded.words)
-                decoded.words
-            }
+            val decoded = if (cached == null) decodeRaw(pcm) else null
+            if (decoded?.complete == true && pcmHash != null) cache.put(modelIdentity, pcmHash, pcm.size, decoded.words)
+            val rawWords = cached ?: checkNotNull(decoded).words
             val placed = TrackPlacement.placeWords(
                 rawWords = rawWords,
                 span = span,
@@ -112,23 +113,27 @@ object CohereFinalPipeline {
                 trackContext.offsetMs,
                 trackContext.ownershipWindows,
             )
-            return pcm to present
+            return PreparedSpan(pcm, present, decoded?.elapsedMs)
         }
 
-        fun emit(span: CohereSpan, pcm: FloatArray, words: List<Word>) {
-            val published = onSegment(span, pcm, words)
+        processCohereWindows(
+            skipGroups until originalSpans.size,
+            decodeAhead,
+            checkActive,
+            ::recognise,
+        ) { index, result ->
+            if (result.decodeMs == null) {
+                cacheHits++
+            } else {
+                decodedSegments++
+                onDecoded(result.decodeMs)
+            }
+            val span = originalSpans[index]
+            val published = onSegment(span, result.pcm, result.words)
             emittedSegments += span
             allWords += published
             evidence.addWords(0, published)
-        }
-
-        for (index in skipGroups until originalSpans.size) {
-            checkActive()
-            val span = originalSpans[index]
-            val (pcm, words) = recognise(span)
-            emit(span, pcm, words)
             onGroupComplete(index + 1, allWords.build(), evidence.snapshot())
-            checkActive()
         }
 
         val finalLanguage = evidence.finish()

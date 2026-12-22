@@ -302,9 +302,14 @@ class CohereFinalPipelineTest {
         assertEquals("it", resumed.language)
     }
 
-    @Suppress("LongMethod") // Event-gated stop + resume across two Cohere finalization groups.
     @Test
-    fun midFinalizationStopCheckpointsAndResumesWithoutRedecodingCompletedGroups() {
+    fun midFinalizationStopCheckpointsAndResumesWithoutRedecodingCompletedGroups() = checkPause(ahead = false)
+
+    @Test
+    fun midFinalizationStopDiscardsTheUnpublishedResultBeforeResume() = checkPause(ahead = true)
+
+    @Suppress("LongMethod") // Event-gated stop + resume across two Cohere finalization groups.
+    private fun checkPause(ahead: Boolean) {
         // Two speech regions separated by 2.0 s silence -> 2 independent spans (groups).
         val totalSamples = 16_000 * 6
         val audio = FloatArray(totalSamples) { idx ->
@@ -327,6 +332,9 @@ class CohereFinalPipelineTest {
         val decodeIndex = AtomicInteger(0)
         val groupWords = listOf(italianA, italianB)
         val stopNow = AtomicBoolean(false)
+        val owner = Thread.currentThread()
+        val secondDecode = CountDownLatch(1)
+        val closed = AtomicBoolean(false)
         val firstGroupCheckpointed = CountDownLatch(1)
         var savedState: io.codemyriad.zirmeto.core.checkpoint.RecognitionState? = null
 
@@ -334,7 +342,10 @@ class CohereFinalPipelineTest {
 
         var firstRef: CohereFinalRecognizer? = null
         val first = CohereFinalRecognizer(
+            accelerated = if (ahead) ({ true }) else null,
             openDecoder = {
+                val decoderThread = Thread.currentThread()
+                assertEquals(ahead, decoderThread !== owner)
                 object : NativeWordDecoder {
                     override fun decode(
                         audio: io.codemyriad.zirmeto.core.audio.PcmAudio,
@@ -343,11 +354,16 @@ class CohereFinalPipelineTest {
                         headPad: Int,
                         tailPad: Int,
                     ): List<TimedWord> {
+                        assertEquals(decoderThread, Thread.currentThread())
                         val idx = decodeIndex.getAndIncrement()
+                        if (idx == 1) secondDecode.countDown()
                         return groupWords[idx].map { TimedWord(it, 0) }
                     }
 
-                    override fun close() = Unit
+                    override fun close() {
+                        assertEquals(decoderThread, Thread.currentThread())
+                        closed.set(true)
+                    }
                 }
             },
             openVad = vad,
@@ -355,7 +371,11 @@ class CohereFinalPipelineTest {
                 checkReplayActive = {
                     if (stopNow.get()) throw PausedSignal()
                 },
-                onChunk = { _, _, words -> words },
+                onChunk = { _, _, words ->
+                    assertEquals(owner, Thread.currentThread())
+                    if (ahead) assertTrue(secondDecode.await(10, TimeUnit.SECONDS))
+                    words
+                },
                 onStage = { _, _, _ -> },
                 onProgress = {},
                 onCheckpoint = {
@@ -379,14 +399,17 @@ class CohereFinalPipelineTest {
         }
         assertTrue("Expected stop after first finalized group", paused)
         assertTrue(firstGroupCheckpointed.await(2, TimeUnit.SECONDS))
-        assertEquals("Decoder must stop before second group", 1, decodeIndex.get())
+        assertTrue(closed.get())
+        assertEquals(if (ahead) 2 else 1, decodeIndex.get())
         val checkpoint = checkNotNull(savedState)
         assertEquals(1, checkpoint.cohere?.completedGroups)
+        assertEquals(italianA.size, checkpoint.chunks.words.size)
         assertEquals(false, checkpoint.cohere?.finished)
 
         // Resume from checkpoint: group 0 is skipped, only group 1 is decoded, and final result matches full run.
         val resumedDecodes = AtomicInteger(0)
         val resumed = CohereFinalRecognizer(
+            accelerated = if (ahead) ({ true }) else null,
             openDecoder = {
                 object : NativeWordDecoder {
                     override fun decode(
