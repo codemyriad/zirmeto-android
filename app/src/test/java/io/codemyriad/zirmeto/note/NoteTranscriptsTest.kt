@@ -413,7 +413,7 @@ class NoteTranscriptsTest {
             mapOf("ada" to "Ada", "ben" to "Ben"),
             emptySet(),
             emptyMap(),
-            unsettledFromMs = 3_400L,
+            tentativeFromMs = 3_400L,
         )
         for (transcript in listOf(draft, sealed)) {
             val row = transcript.turns.single()
