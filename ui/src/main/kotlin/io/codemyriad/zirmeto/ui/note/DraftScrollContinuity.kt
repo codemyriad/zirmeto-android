@@ -237,7 +237,9 @@ internal fun draftMomentAction(
 ): ((MarkedMomentUi) -> (() -> Unit)?)? = if (withoutPlayback) {
     { moment ->
         timeIndex.coveredTurnIndex(moment.atMs)?.let { turnIndex ->
-            { onScrollToTurn(turnIndex + headerItems) }
+            {
+                onScrollToTurn(turnIndex + headerItems)
+            }
         }
     }
 } else {

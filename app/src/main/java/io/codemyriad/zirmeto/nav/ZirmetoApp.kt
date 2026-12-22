@@ -58,10 +58,7 @@ import io.codemyriad.zirmeto.recorder.RecorderLiveRoute
 import io.codemyriad.zirmeto.recorder.RecorderLiveViewModel
 import io.codemyriad.zirmeto.recorder.RecorderRoute
 import io.codemyriad.zirmeto.recorder.RecorderViewModel
-import io.codemyriad.zirmeto.recording.GraphRecordingPorts
-import io.codemyriad.zirmeto.recording.RecordingRoute
 import io.codemyriad.zirmeto.recording.RecordingState
-import io.codemyriad.zirmeto.recording.RecordingViewModel
 import io.codemyriad.zirmeto.settings.GraphSettingsPorts
 import io.codemyriad.zirmeto.settings.SettingsRoute
 import io.codemyriad.zirmeto.settings.SettingsViewModel
@@ -137,6 +134,7 @@ fun ZirmetoApp(graph: AppGraph, links: Flow<DeepLink>, modifier: Modifier = Modi
                 entry<NoteKey>(metadata = LibraryNoteScenes.note()) { key ->
                     NoteEntry(key, graph, backStack, noteBounds, morph)
                 }
+                recordingEntry(graph, backStack, recordingTransitions)
                 screenEntries(graph, backStack, context)
             },
         )
@@ -181,17 +179,6 @@ private fun EntryProviderScope<NavKey>.screenEntries(
     backStack: NavBackStack<NavKey>,
     context: Context,
 ) {
-    entry<RecordingKey>(metadata = recordingTransitions) { key ->
-        val viewModel = viewModel {
-            RecordingViewModel(
-                createSavedStateHandle(),
-                GraphRecordingPorts(graph),
-                returnOnly = key.returnOnly,
-                handOffToNote = true,
-            )
-        }
-        RecordingRoute(viewModel, recordingNavigator(backStack))
-    }
     entry<ModelGuideKey> { key -> GuideRoute(graph, key.pending, screenNavigator(backStack, key)) }
     entry<OptionalDownloadKey> { key -> OptionalDownloadRoute(graph, key.model, screenNavigator(backStack, key)) }
     entry<ModelDownloadKey> { key ->

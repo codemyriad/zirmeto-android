@@ -575,12 +575,14 @@ class NoteViewModel(
         state: PlaybackState,
         playback: PlaybackUi?,
         transcript: NoteTranscript,
-    ): WordRef? =
-        if (!draft && state.noteId == noteId && !state.failed && playback != null) {
+    ): WordRef? {
+        val ours = state.noteId == noteId && !state.failed
+        return if (!draft && ours && playback != null) {
             transcript.activeWord(playback.positionMs)
         } else {
             null
         }
+    }
 
     private fun searchUi(ui: Local, matches: ImmutableList<TranscriptMatch>): TranscriptSearchUi? =
         ui.search?.let { query ->
@@ -593,8 +595,12 @@ class NoteViewModel(
         core: Core,
         details: NoteDetails,
         transcript: NoteTranscript,
-    ): Boolean = !draft && core.currentSealed != null && transcript.turns.isEmpty() &&
-        wordsKey(details)?.words == 0 && NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER
+    ): Boolean {
+        val emptySealed = !draft && core.currentSealed != null && transcript.turns.isEmpty()
+        val realZeroWords = wordsKey(details)?.words == 0 &&
+            NoteMapping.selected(details)?.kind != VariantKind.PLACEHOLDER
+        return emptySealed && realZeroWords
+    }
 
     private fun documentKindOf(note: io.codemyriad.zirmeto.data.db.NoteEntity): DocumentKindUi =
         if (note.audioKind == AudioKind.DOCUMENT) {

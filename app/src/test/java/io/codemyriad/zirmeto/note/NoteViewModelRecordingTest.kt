@@ -183,6 +183,8 @@ class NoteViewModelRecordingTest {
                 state = JobState.RUNNING,
                 doneMs = 0L,
                 totalMs = 30_000L,
+                enqueuedAt = 0L,
+                updatedAt = 0L,
             ),
             phase = JobPhase.Starting,
         )
