@@ -6,9 +6,10 @@ import android.os.Build
 import android.os.PowerManager
 
 private const val FAST_THREADS = 4
-private val measuredChips = setOf("SM7675", "Tensor G5")
+private val measuredChips = setOf("SM7675", "Tensor G4", "Tensor G5", "s5e8835")
 
-// Four threads reduced wall time but used more CPU on both tested SoCs.
+// Four threads shortened speaker detection on these chips but used more CPU time.
+// s5e8835 is the SoC identifier reported by the Galaxy A54.
 // Choose once per streaming session so thread changes never reset speaker state.
 internal fun speakerThreads(context: Context): Int {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 2
