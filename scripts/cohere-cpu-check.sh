@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 portable=OFF
 dotprod=OFF
 case "${1:-test}" in
-    test) targets=(check-cohere-api check-cohere-kernels); dir=.tools/cohere-kernels ;;
+    test) targets=(check-cohere-api check-cohere-kernels check-nano-models); dir=.tools/cohere-kernels ;;
     benchmark|benchmark-sdot|comparable)
         targets=(zirmeto_transcribe)
         dir=.tools/cohere-reference
@@ -68,6 +68,7 @@ else
     check_cpu() {
         local cpu=$1 expected=$2 result
         "$emulator" -cpu "$cpu" "$dir/check-cohere-api"
+        "$emulator" -cpu "$cpu" "$dir/check-nano-models"
         result=$("$emulator" -cpu "$cpu" "$dir/check-cohere-kernels")
         printf '%s: %s\n' "$cpu" "$result"
         # Assert which kernel actually ran, even if QEMU lacks an extension.

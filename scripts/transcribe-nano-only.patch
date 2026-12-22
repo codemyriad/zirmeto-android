@@ -1,0 +1,93 @@
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -172,6 +172,16 @@
+     third_party/miniz/miniz.c
+ )
+
++# Other speech models in the Android app have their own runtimes.
++get_target_property(common transcribe SOURCES)
++set(nano ${common})
++list(FILTER common EXCLUDE REGEX "^arch/")
++list(FILTER nano INCLUDE REGEX "^arch/cohere_v2/")
++if(NOT nano)
++    message(FATAL_ERROR "Missing Cohere Nano sources")
++endif()
++set_property(TARGET transcribe PROPERTY SOURCES ${common} ${nano})
++
+ target_include_directories(transcribe
+     PUBLIC
+         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
+--- a/src/transcribe-arch.cpp
++++ b/src/transcribe-arch.cpp
+@@ -121,18 +121,6 @@
+     }
+
+     static const Arch * const k_archs[] = {
+-        &parakeet::arch,     &cohere::arch,
+-        &canary::arch,       &qwen3_asr::arch,
+-        &voxtral::arch,      &voxtral_realtime::arch,
+-        &canary_qwen::arch,  &whisper::arch,
+-        &moonshine::arch,    &moonshine_streaming::arch,
+-        &sensevoice::arch,   &funasr_nano::arch,
+-        &gigaam::arch,       &granite::arch,
+-        &granite_nar::arch,  &medasr::arch,
+-        &moss::arch,         &sortformer::arch,
+-        &granite5_ctc::arch, &ecapa_tdnn::arch,
+-        &silero_vad::arch,   &smart_turn::arch,
+-        &sava::arch,         &nemotron3_diar::arch,
+         &cohere_v2::arch,
+     };
+     constexpr size_t k_n = sizeof(k_archs) / sizeof(k_archs[0]);
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
+@@ -1112,49 +1112,9 @@
+             return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+
+-    // Format sniff by reading the first four bytes (not the file extension,
+-    // which HF/users mislabel): GGUF magic 0x46554747 is the canonical path,
+-    // ggml magic 0x67676d6c is a whisper.cpp ASR or Silero .bin. Public contract:
+-    // missing path -> ERR_FILE_NOT_FOUND; every other failure -> ERR_GGUF.
++    // This Android library only opens verified Cohere Nano GGUF files.
+     if (!transcribe::path_is_present(path)) {
+         return TRANSCRIBE_ERR_FILE_NOT_FOUND;
+-    }
+-    uint32_t magic      = 0;
+-    bool     silero_bin = false;
+-    {
+-        std::ifstream fin(transcribe::path_from_utf8(path), std::ios::binary);
+-        if (!fin) {
+-            // The existence pre-check said the path is reachable but
+-            // the open failed — permissions / type issue. Treat as a generic
+-            // load failure rather than FILE_NOT_FOUND.
+-            return TRANSCRIBE_ERR_GGUF;
+-        }
+-        uint8_t bytes[4];
+-        if (!fin.read(reinterpret_cast<char *>(bytes), sizeof(bytes))) {
+-            return TRANSCRIBE_ERR_GGUF;
+-        }
+-        magic = uint32_t(bytes[0]) | uint32_t(bytes[1]) << 8 | uint32_t(bytes[2]) << 16 | uint32_t(bytes[3]) << 24;
+-        if (magic == 0x67676d6cu) {
+-            // A bounded tag sniff, never an extension check. Whisper's first
+-            // hparam can equal 10, so require the complete Silero tag as well.
+-            char tag[sizeof("silero-16k") - 1];
+-            if (fin.read(reinterpret_cast<char *>(bytes), sizeof(bytes)) && bytes[0] == sizeof(tag) && bytes[1] == 0 &&
+-                bytes[2] == 0 && bytes[3] == 0 && fin.read(tag, sizeof(tag))) {
+-                silero_bin = std::memcmp(tag, "silero-16k", sizeof(tag)) == 0;
+-            }
+-        }
+-    }
+-
+-    if (magic == 0x67676d6cu) {
+-        auto header = [&](transcribe_model ** out) {
+-            return silero_bin ? transcribe::silero_vad::load_from_bin_header(path, out) :
+-                                transcribe::whisper::load_from_bin_header(path, out);
+-        };
+-        auto weights = [&](transcribe_model * model) {
+-            return silero_bin ? transcribe::silero_vad::load_from_bin_weights(params, model) :
+-                                transcribe::whisper::load_from_bin_weights(params, model);
+-        };
+-        return load_phases(params, header, weights, out_model);
+     }
+
+     // Header-only GGUF inspection. The Loader is stack-allocated; if
