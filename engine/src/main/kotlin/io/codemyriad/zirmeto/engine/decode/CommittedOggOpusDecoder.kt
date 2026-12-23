@@ -41,22 +41,34 @@ interface CommittedPrefixDecoder : AutoCloseable {
 }
 
 /**
- * Read-only committed Ogg Opus prefix decoder using the exact same `MediaCodec` (`audio/opus`) +
- * [DecoderResampler] policy as [AudioDecoder] (D-1124).
+ * Read-only committed Ogg Opus prefix decoder with the same decoder and [DecoderResampler] policy as [AudioDecoder]
+ * (D-1124): the app's own Opus decoder ([AppOpusStream]) for its recordings when [included], else `MediaCodec`.
  *
  * Reads only complete, CRC32-valid, non-EOS Ogg Opus pages via [OggOpusPrefixScanner] (`RandomAccessFile(..., "r")`),
  * staying [trailingPagesMargin] complete pages behind the writer head so decoder lookahead and resampler history
  * remain inside committed bytes that never change at `LiveMuxer.finish(...)`.
  */
 @Suppress("TooManyFunctions") // One helper per MediaCodec lifecycle and DecoderResampler step.
-class CommittedOggOpusDecoder(
+class CommittedOggOpusDecoder internal constructor(
     file: File,
     private val included: Boolean,
-    private val startSample: Long = 0L,
-    trailingPagesMargin: Int = OggOpusPrefixScanner.DEFAULT_TRAILING_PAGES_MARGIN,
+    private val startSample: Long,
+    trailingPagesMargin: Int,
+    private val decoders: OpusDecoderFactory,
 ) : CommittedPrefixDecoder {
+    constructor(
+        file: File,
+        included: Boolean,
+        startSample: Long = 0L,
+        trailingPagesMargin: Int = OggOpusPrefixScanner.DEFAULT_TRAILING_PAGES_MARGIN,
+    ) : this(file, included, startSample, trailingPagesMargin, NativeOpusDecoder)
+
     private val scanner = OggOpusPrefixScanner(file, trailingPagesMargin)
-    private val info = MediaCodec.BufferInfo()
+    private val info by lazy { MediaCodec.BufferInfo() }
+
+    private var chosen = false
+    private var own: AppOpusStream? = null
+    private var receive: (FloatArray, Int) -> Unit = { _, _ -> }
 
     private var codec: MediaCodec? = null
     private var started = false
@@ -88,8 +100,13 @@ class CommittedOggOpusDecoder(
             shouldContinue = { !Thread.currentThread().isInterrupted },
         ) { packet ->
             requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-            val decoder = ensureCodec() ?: return@poll
-            feedPacket(decoder, packet, onSamples)
+            val stream = ownStream(onSamples)
+            if (stream != null) {
+                requireUser(stream.samples <= MAX_OPUS_SAMPLES, Failure.LONG)
+                stream.push(packet.bytes)
+            } else {
+                feedPacket(ensureCodec() ?: return@poll, packet, onSamples)
+            }
             decoded++
         }
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
@@ -97,6 +114,28 @@ class CommittedOggOpusDecoder(
             codec?.let { drainOutputs(it, onSamples, timeoutUs = 0L) }
         }
         return decoded
+    }
+
+    /** The app's own decoder, chosen once at the first packet; null when this stream is for MediaCodec. */
+    private fun ownStream(onSamples: (FloatArray, Int) -> Unit): AppOpusStream? {
+        val head = scanner.head
+        val tags = scanner.tags
+        if (!chosen && head != null && tags != null) {
+            chosen = true
+            if (included) {
+                own = AppOpusStream.open(head, tags, decoders, startSample) { samples, size ->
+                    emit(samples, size, receive)
+                }
+            }
+        }
+        receive = onSamples
+        return own
+    }
+
+    private fun emit(samples: FloatArray, size: Int, onSamples: (FloatArray, Int) -> Unit) {
+        outputSamples += size
+        requireUser(outputSamples <= Limits.MAX_SAMPLES, Failure.LONG)
+        onSamples(samples, size)
     }
 
     private fun ensureCodec(): MediaCodec? =
@@ -225,9 +264,7 @@ class CommittedOggOpusDecoder(
         if (frames <= skip) return
 
         val stream = resampler ?: DecoderResampler(sampleRate, count, startSample, included) { samples, size ->
-            outputSamples += size
-            requireUser(outputSamples <= Limits.MAX_SAMPLES, Failure.LONG)
-            onSamples(samples, size)
+            emit(samples, size, onSamples)
         }.also { resampler = it }
         if (firstFrame > count) stream.silence(firstFrame - count)
         buffer.position(info.offset + skip * sampleBytes * channels)
@@ -248,6 +285,8 @@ class CommittedOggOpusDecoder(
     override fun close() {
         if (closed) return
         closed = true
+        own?.close()
+        own = null
         val decoder = codec
         codec = null
         if (decoder != null) stopAndReleaseQuietly(decoder)
@@ -290,6 +329,7 @@ class CommittedOggOpusDecoder(
         const val NANOS_PER_SECOND = 1_000_000_000L
         const val SEEK_PRE_ROLL_NS = 80_000_000L
         const val OPUS_MARGIN_US = 120_000L
+        const val MAX_OPUS_SAMPLES = Limits.MAX_TRANSCRIBE_MS * (OPUS_RATE / 1000)
         const val DRAIN_TIMEOUT_US = 10_000L
         const val STALL_TIMEOUT_NS = 30_000_000_000L
 

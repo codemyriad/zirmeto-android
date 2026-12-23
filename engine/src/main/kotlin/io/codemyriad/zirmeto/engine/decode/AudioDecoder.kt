@@ -27,7 +27,8 @@ import java.nio.ByteOrder
 /**
  * Decode to 16 kHz mono, either as borrowed streaming blocks or a bounded retained recording.
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
- * [cacheDir] through [resolver]; a file uri is read in place.
+ * [cacheDir] through [resolver]; a file uri is read in place. For the [included] model, a stream of the app's own
+ * recordings goes to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
@@ -96,6 +97,13 @@ class AudioDecoder(
     }
 
     private fun decodeCompressed(file: File, onSamples: (FloatArray, Int) -> Unit, onProgress: (Long, Long?) -> Unit, retainPcm: Boolean, startSample: Long): PcmAudio {
+        val opus = try { OggOpus.scan(file).also { it.digest() } } catch (_: Exception) { null }
+        if (included && !retainPcm && opus != null) {
+            Limits.requireDuration(opus.durationMs, false)
+            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, onSamples, onProgress)) {
+                return PcmAudio(FloatArray(0), Limits.ASR_RATE)
+            }
+        }
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var started = false
@@ -103,7 +111,7 @@ class AudioDecoder(
             // Android's Opus decoder removes pre-skip but can expose the final frame's padding.
             // Trust the independently verified Ogg EOS sample count, not codec buffer length.
             val flac = try { FlacStructure.read(file) } catch (_: Exception) { throw UserFacingException(Failure.OPEN) }
-            val opusSamples = try { OggOpus.scan(file).also { it.digest() }.sampleCount } catch (_: Exception) { null }
+            val opusSamples = opus?.sampleCount
             extractor.setDataSource(file.absolutePath)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true

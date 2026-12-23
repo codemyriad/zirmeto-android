@@ -19,6 +19,8 @@ engine_sources = (
     Path('engine/src/main/cpp/CMakeLists.txt'),
     Path('engine/src/main/cpp/embedding-ort.c'),
     Path('engine/src/main/cpp/embedding-tokenizer.cpp'),
+    Path('engine/src/main/cpp/opus-decoder/CMakeLists.txt'),
+    Path('engine/src/main/cpp/opus-decoder/opus-decoder-jni.cpp'),
     Path('engine/src/main/cpp/opus-jni.cpp'),
     Path('engine/src/main/cpp/silero-vad-jni.c'),
     Path('engine/src/main/cpp/transcribe/CMakeLists.txt'),

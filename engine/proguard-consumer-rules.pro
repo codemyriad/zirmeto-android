@@ -6,6 +6,8 @@
 -keep class com.github.luben.zstd.** { *; }
 # libzirmeto_opus binds Java_io_codemyriad_zirmeto_NativeOpus_* by name.
 -keep class io.codemyriad.zirmeto.NativeOpus { *; }
+# libzirmeto_opus_decoder binds Java_io_codemyriad_zirmeto_engine_decode_OpusDecoderLibrary_* by name.
+-keep class io.codemyriad.zirmeto.engine.decode.OpusDecoderLibrary { native <methods>; }
 # libzirmeto_transcribe binds Java_io_codemyriad_zirmeto_engine_cohere_TranscribeNative_* by name (D-1341).
 -keep class io.codemyriad.zirmeto.engine.cohere.TranscribeNative { native <methods>; }
 # libzirmeto_silero_vad binds Java_io_codemyriad_zirmeto_engine_cohere_SileroFrameVadNative_* by name (D-1352).

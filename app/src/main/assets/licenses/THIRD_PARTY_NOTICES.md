@@ -28,7 +28,7 @@ The `sherpa-onnx-aar` entry of `scripts/native-dependencies.json` pins the SHA-2
 
 The APK also bundles [zstd-jni](https://central.sonatype.com/artifact/com.github.luben/zstd-jni/1.5.7-26) 1.5.7-26 (BSD-2-Clause, including Zstandard under BSD-3-Clause) from Maven Central, to decompress the speaker model download.
 
-The streaming encoder bundles unmodified [libopus 1.5.2](https://github.com/xiph/opus/tree/v1.5.2), under its BSD license. Zirmeto’s JNI wrapper and its CMake build files are included in the corresponding source archive.
+The streaming encoder (`libzirmeto_opus.so`) and the decoder of the app’s own recordings (`libzirmeto_opus_decoder.so`, a fixed-point build) bundle unmodified [libopus 1.5.2](https://github.com/xiph/opus/tree/v1.5.2), under its BSD license. Zirmeto’s JNI wrapper and its CMake build files are included in the corresponding source archive.
 
 The APK bundles [transcribe.cpp 0.6.0](https://github.com/handy-computer/transcribe.cpp/tree/fcdf11ce393741db1bf7a84c9d3b6d74c6684866) (commit `fcdf11ce`, MIT), with the ggml 1.1.0 (MIT), miniz (MIT) and Silero VAD (MIT) code that it contains, as `libzirmeto_transcribe.so`, the runtime of the downloaded Cohere Transcribe 2 Nano model. `scripts/fetch-transcribe-source.sh` fetches the source that the `transcribe.cpp` entry of `scripts/native-dependencies.json` pins. It applies the shared CPU and cancellation patches in `third_party/zirmeto-inference` and `scripts/transcribe-mixed-script.patch`, to `src/arch/cohere_v2/text.cpp`: the word grouping of mixed English and Chinese or Japanese speech. Zirmeto’s JNI wrapper and its CMake build files are in `engine/src/main/cpp/transcribe/`. Its licence texts are under `licenses/transcribe.cpp/`.
 
