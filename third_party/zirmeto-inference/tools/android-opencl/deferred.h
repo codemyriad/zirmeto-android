@@ -6,9 +6,30 @@
 #include <mutex>
 #include <utility>
 
+#ifdef GGML_OPENCL_EMBED_KERNELS
+#include <cstdlib>
+#include <string>
+#include <zlib.h>
+#endif
+
+namespace zi_opencl {
+#ifdef GGML_OPENCL_EMBED_KERNELS
+// The input and both sizes are constants built into the isolated GPU worker.
+// A damaged program must never reach the driver. If the worker exits, the
+// caller retries the audio on the CPU.
+inline std::string unpack(const char * data, uLong size, uLongf expected) {
+    std::string source(expected, '\0');
+    uLongf written = expected;
+    if (uncompress(reinterpret_cast<Bytef *>(&source[0]), &written,
+                   reinterpret_cast<const Bytef *>(data), size) != Z_OK || written != expected) {
+        std::abort();
+    }
+    return source;
+}
+#endif
+
 // A program can define many kernels. Capture the original build and all
 // its clCreateKernel calls together, dropping their inputs after first use.
-namespace zi_opencl {
 class Program {
     std::once_flag once;
     std::function<void()> build;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the isolated worker's library on Linux. Only this library belongs in the debug APK.
+# Build the isolated worker's library on Linux. Only this library belongs in the test APK.
 set -euo pipefail
 
 headers=$(realpath "${1:?OpenCL-Headers v2025.07.22 archive}")

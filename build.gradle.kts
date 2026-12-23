@@ -25,6 +25,8 @@ detekt {
             "app-logic/build.gradle.kts",
             "app/src/main/java",
             "app/src/debug/java",
+            "app/src/galaxy/java",
+            "app/src/cpu/java",
             "app/src/test/java",
             "app/src/androidTest/java",
             "bench/src/main/java",

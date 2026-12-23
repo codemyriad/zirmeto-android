@@ -6,6 +6,8 @@ if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a" OR NOT ZI_OPENCL_ENCODER)
 endif()
 
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+# Keep the random build directory and the builder's home out of __FILE__.
+add_compile_options("-ffile-prefix-map=${ZI_TRANSCRIBE_SOURCE}=transcribe.cpp")
 add_subdirectory("${root}/third_party/zirmeto-inference" inference)
 add_library(zirmeto_opencl SHARED "${root}/engine/src/main/cpp/transcribe/transcribe-jni.cpp")
 target_compile_features(zirmeto_opencl PRIVATE cxx_std_17)

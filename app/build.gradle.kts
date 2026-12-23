@@ -32,7 +32,7 @@ android {
         buildConfigField("boolean", "CLOUD_BACKUP_ENABLED", "true")
         buildConfigField("boolean", "SUMMARY_PREVIEW", "false")
         buildConfigField("boolean", "PIXEL_APP", "false")
-        buildConfigField("boolean", "GALAXY_APP", "false")
+        buildConfigField("boolean", "GALAXY_APP", galaxyApp.toString())
         versionCode = 60
         versionName = "0.4.2"
         if (!abiApks) ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -51,7 +51,7 @@ android {
     testBuildType = providers.gradleProperty("deviceTestBuildType").getOrElse("debug")
     // Release signing is configured only when CI or a maintainer supplies the keystore and its secrets. The same
     // key signs the GitHub APK and the Play bundle, and Play App Signing holds it too (docs/release.md).
-    val releaseKeystore = providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
+    val releaseKeystore = if (galaxyApp) null else providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
     signingConfigs {
         if (releaseKeystore != null) {
             create("release") {
@@ -72,10 +72,14 @@ android {
             val pixelApp = providers.gradleProperty("pixelApp").isPresent
             buildConfigField("boolean", "PIXEL_APP", pixelApp.toString())
             check(!galaxyApp || !pixelApp) { "Select one experimental speech encoder" }
-            buildConfigField("boolean", "GALAXY_APP", galaxyApp.toString())
             applicationIdSuffix = ".debug"
         }
         getByName("release") {
+            if (galaxyApp) {
+                // A local, minified hardware test must never replace a user's installed app.
+                applicationIdSuffix = ".galaxy"
+                versionNameSuffix = "-galaxy"
+            }
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
@@ -162,7 +166,7 @@ android {
     if (galaxyApp) {
         val jni = rootDir.resolve(".tools/galaxy-app/jni")
         check(jni.resolve("arm64-v8a/libzirmeto_opencl.so").isFile) { "Run tools/galaxy/prepare-app.sh first" }
-        sourceSets.getByName("debug").jniLibs.directories.add(jni.path)
+        sourceSets.getByName("main").jniLibs.directories.add(jni.path)
         // The device supplies its own driver. The linker input must stay out of the APK.
         packaging.jniLibs.excludes += "**/libOpenCL.so"
     }
@@ -173,6 +177,11 @@ android {
         packaging.jniLibs.useLegacyPackaging = true
     }
     sourceSets {
+        // The JVM tests exercise the worker even in a debug build without the native library.
+        getByName("debug").java.directories.add("src/galaxy/java")
+        val encoder = if (galaxyApp) "src/galaxy/java" else "src/cpu/java"
+        getByName("release").java.directories.add(encoder)
+        getByName("releaseTest").java.directories.add(encoder)
         getByName("releaseTest").java.directories.add("src/release/java")
         // Device tests read the committed CC-BY-4.0 FLEURS clip from fixtures/audio. The local-only YouTube clips
         // (tools/fetch-youtube-audio.sh output in src/androidTest/assets) are packaged when present and never
@@ -206,7 +215,7 @@ android {
 }
 
 if (galaxyApp) {
-    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) {
+    androidComponents.onVariants {
         it.sources.manifests.addStaticManifestFile("src/galaxy/AndroidManifest.xml")
     }
 }
@@ -277,7 +286,7 @@ dependencies {
 // Keep the documented install paths while publishing ABI-specific outputs in the generated metadata.
 for (variant in listOf("debug", "release", "releaseTest")) {
     val capitalized = variant.replaceFirstChar { it.uppercase() }
-    val signed = providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").isPresent
+    val signed = !galaxyApp && providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").isPresent
     val suffix = if (variant == "debug" || signed) "" else "-unsigned"
     val universal = layout.buildDirectory.file("outputs/apk/$variant/app-universal-$variant$suffix.apk")
     val legacy = layout.buildDirectory.file("outputs/apk/$variant/app-$variant$suffix.apk")
