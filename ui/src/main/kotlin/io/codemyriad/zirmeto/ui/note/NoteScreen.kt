@@ -77,8 +77,7 @@ fun NoteScreen(
     DraftScrollContinuity(state, listState)
     val scrolled by remember { derivedStateOf { listState.pastTop() } }
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
-    val followLive = (state.mode is NoteMode.Processing || state.mode is NoteMode.Recording) &&
-        search == null && state.turns.isNotEmpty() && !draftFollow.value && canScrollForward
+    val followLive = state.shouldShowFollowLive(draftFollow.value, canScrollForward)
     BoxWithConstraints(
         modifier
             .fillMaxSize()
@@ -118,6 +117,12 @@ fun NoteScreen(
 }
 
 private fun LazyListState.pastTop(): Boolean = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
+
+private fun NoteUiState.shouldShowFollowLive(following: Boolean, canScrollForward: Boolean): Boolean {
+    val liveDraft = (mode is NoteMode.Processing || mode is NoteMode.Recording) && turns.isNotEmpty()
+    val scrolledUp = !following && canScrollForward
+    return liveDraft && search == null && scrolledUp
+}
 
 private val CompactRecordingHeight = 420.dp
 
