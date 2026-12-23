@@ -198,11 +198,11 @@ class AppShellTest {
     @Test fun recordingLinkReturnsToTheSameActiveRecording() {
         val started = startRecording()
         Espresso.pressBack()
-        rule.onNodeWithText("Tap to return").assertExists()
+        waitFor(hasText("Tap to return"))
 
         openRecordingLink()
 
-        rule.onNodeWithText("Stop").assertExists()
+        waitFor(hasText("Stop"))
         assertEquals(started.noteId, (app.graph.recording.state.value as RecordingState.Active).noteId)
     }
 
