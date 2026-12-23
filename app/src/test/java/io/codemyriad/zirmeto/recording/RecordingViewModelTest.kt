@@ -364,6 +364,7 @@ class RecordingViewModelTest {
             advanceUntilIdle()
             ports.state.value = active(title = "Weekly sync")
             assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("n1"))), awaitItem())
+            ports.actions.clear()
 
             // Capture ends before NoteViewModel mounts: outgoing RecordingViewModel must leave Ended untouched.
             val ended = RecordingState.Ended("n1", RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
@@ -372,7 +373,7 @@ class RecordingViewModelTest {
 
             expectNoEvents()
             assertEquals(ended, ports.state.value)
-            assertTrue("dismissEnded" !in ports.actions)
+            assertTrue(ports.actions.isEmpty())
         }
     }
 
