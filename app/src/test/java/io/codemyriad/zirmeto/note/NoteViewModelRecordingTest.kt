@@ -19,6 +19,7 @@ import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
 import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingPause
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.note.NoteEvent
 import io.codemyriad.zirmeto.ui.note.NoteMode
@@ -255,6 +256,55 @@ class NoteViewModelRecordingTest {
     }
 
     @Test
+    fun endedBeforeRoomPublishesJobPreservesLiveTranscriptAndNeverFlashesAudioOnly() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+            liveTranscript.value = RecordingLiveTranscript(
+                noteId = NOTE,
+                words = listOf(Word("S1", 0L, 1_000L, "Retained")),
+                doneMs = 2_000L,
+            )
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.turns.size)
+
+        // Reverse order: Ended(Saved(TRANSCRIBE)) arrives BEFORE Room publishes the queued/processing job.
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
+        )
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+
+        val handoffMode = viewModel.state.value.mode
+        assertTrue("Must not flash AudioOnly before Room publishes job, got $handoffMode", handoffMode is NoteMode.Recording)
+        assertEquals(RecordingPhase.Stopping, (handoffMode as NoteMode.Recording).recording.phase)
+        assertEquals(1, viewModel.state.value.turns.size)
+        assertEquals("Retained", viewModel.state.value.turns.single().words.single().text)
+
+        // Now Room publishes the queued/processing job -> transitions seamlessly to Processing keeping turns.
+        ports.setJob(
+            JobEntity(
+                noteId = NOTE,
+                seq = 1L,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.RUNNING,
+                doneMs = 0L,
+                totalMs = 30_000L,
+                enqueuedAt = 0L,
+                updatedAt = 0L,
+            ),
+            phase = JobPhase.Starting,
+        )
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.mode is NoteMode.Processing)
+        assertEquals(1, viewModel.state.value.turns.size)
+        assertEquals("Retained", viewModel.state.value.turns.single().words.single().text)
+    }
+
+    @Test
     fun emptyCaptureMicrophoneFailureSurfacesErrorInsteadOfClosingSilently() = runTest(dispatcher) {
         val ports = RecordingNotePorts().apply {
             details.value = liveNote(title = "Quick memo")
@@ -264,8 +314,12 @@ class NoteViewModelRecordingTest {
         advanceUntilIdle()
 
         viewModel.effects.test {
-            // Controller discards empty capture row and emits Ended(null, MicrophoneFailed, failedNoteId = NOTE).
+            // Separate events: first Finishing + Room deletes empty row, THEN Ended arrives.
+            ports.recording.value = RecordingState.Finishing(NOTE, "Quick memo", elapsedMs = 0L, titleFinal = true)
             ports.details.value = null
+            advanceUntilIdle()
+            expectNoEvents()
+
             ports.recording.value = RecordingState.Ended(
                 noteId = null,
                 outcome = RecordingOutcome.MicrophoneFailed,
@@ -274,9 +328,14 @@ class NoteViewModelRecordingTest {
             advanceUntilIdle()
 
             expectNoEvents()
-            assertEquals(listOf(BannerKind.REC_MIC_FAILED), viewModel.state.value.banners.map { it.kind })
+            val failedMode = viewModel.state.value.mode as NoteMode.Recording
+            assertEquals(RecordingPhase.Failed, failedMode.recording.phase)
+            val banner = viewModel.state.value.banners.single()
+            assertEquals(BannerKind.REC_MIC_FAILED, banner.kind)
+            assertTrue(banner.args.noAudioSaved)
+            assertEquals(listOf(BannerAction.BACK_TO_LIBRARY), banner.actions)
 
-            viewModel.onEvent(NoteEvent.Back)
+            viewModel.onEvent(NoteEvent.BannerAction(banner.id, BannerAction.BACK_TO_LIBRARY))
             assertEquals(NoteEffect.Close, awaitItem())
         }
     }

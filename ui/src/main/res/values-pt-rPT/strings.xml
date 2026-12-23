@@ -400,6 +400,7 @@
     <string name="ui_banner_rec_mic_off_body">Ative-o nas definições do sistema. A gravação começa quando voltar.</string>
     <string name="ui_banner_rec_mic_failed_title">O microfone deixou de funcionar</string>
     <string name="ui_banner_rec_mic_failed_body">A gravação terminou. O áudio gravado até agora está na sua Biblioteca.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">A gravação terminou antes de ser guardado qualquer áudio.</string>
     <string name="ui_banner_rec_could_not_start_title">Não foi possível iniciar o microfone</string>
     <string name="ui_banner_rec_could_not_start_body">Outra aplicação pode estar a usar o microfone. Tente novamente.</string>
     <plurals name="ui_banner_recovered_title">

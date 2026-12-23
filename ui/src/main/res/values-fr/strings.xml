@@ -400,6 +400,7 @@
     <string name="ui_banner_rec_mic_off_body">Activez-le dans les paramètres système. L’enregistrement démarre à votre retour.</string>
     <string name="ui_banner_rec_mic_failed_title">Le microphone a cessé de fonctionner</string>
     <string name="ui_banner_rec_mic_failed_body">Enregistrement terminé. L’audio enregistré jusqu’ici est dans votre bibliothèque.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">Enregistrement terminé avant qu’un audio soit enregistré.</string>
     <string name="ui_banner_rec_could_not_start_title">Impossible de démarrer le microphone</string>
     <string name="ui_banner_rec_could_not_start_body">Une autre application l’utilise peut-être. Réessayez.</string>
     <plurals name="ui_banner_recovered_title">

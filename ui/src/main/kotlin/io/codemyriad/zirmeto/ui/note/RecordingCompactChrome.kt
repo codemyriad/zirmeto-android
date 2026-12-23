@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
@@ -30,10 +31,18 @@ import io.codemyriad.zirmeto.ui.theme.ZirmetoIcon
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 
 /**
- * Pinned status strip under [MeetingTopBar] for Recording and Transcribing. On normal heights, urgent recording
- * warnings stay pinned directly below [RecordingStrip] so they remain visible while following a live transcript or
- * searching. On compact heights (`< 420 dp`), compact icon actions for Mark a moment, Search, and More sit inline on
- * [RecordingStrip] so no recording action becomes unreachable.
+ * Whether recording banners stay pinned under [RecordingStrip] instead of scrolling inside [MeetingHeader].
+ * Pinned on normal heights, and on compact heights whenever live turns are present or in-meeting search is open so
+ * urgent warnings remain visible while following a live transcript or searching.
+ */
+internal fun pinRecordingBanners(state: NoteUiState, compactRecording: Boolean): Boolean =
+    state.mode is NoteMode.Recording && (!compactRecording || state.turns.isNotEmpty() || state.search != null)
+
+/**
+ * Pinned status strip under [MeetingTopBar] for Recording and Transcribing. Urgent recording warnings stay pinned
+ * directly below [RecordingStrip] whenever [pinRecordingBanners] is true. On compact heights (`< 420 dp`), compact
+ * icon actions for Mark a moment, Search, and More sit on their own full-width row below [RecordingStrip] so long
+ * localised status labels and large font scales can never squeeze them out.
  */
 @Composable
 internal fun DraftStatusStrip(
@@ -50,16 +59,15 @@ internal fun DraftStatusStrip(
     }
     when (val mode = state.mode) {
         is NoteMode.Recording -> {
+            val phase = mode.recording.phase
+            val capturing = phase == RecordingPhase.Recording || phase == RecordingPhase.Paused
+            val showCompactActions = compactRecording && (capturing || state.turns.isNotEmpty())
             Column(Modifier.background(surface)) {
-                RecordingStrip(
-                    recording = mode.recording,
-                    trailing = if (compactRecording) {
-                        { CompactRecordingActions(state, mode.recording, onEvent) }
-                    } else {
-                        null
-                    },
-                )
-                if (!compactRecording && state.banners.isNotEmpty()) {
+                RecordingStrip(recording = mode.recording, compact = compactRecording)
+                if (showCompactActions) {
+                    CompactRecordingActions(state, mode.recording, onEvent)
+                }
+                if (pinRecordingBanners(state, compactRecording) && state.banners.isNotEmpty()) {
                     MeetingBanners(state, onEvent)
                 }
                 if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
@@ -93,7 +101,11 @@ private fun CompactRecordingActions(
     val view = LocalView.current
     val announced = stringResource(R.string.ui_moments_marked_at_a11y, Durations.clock(recording.elapsedMs))
     Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .testTag("recording-compact-actions"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(

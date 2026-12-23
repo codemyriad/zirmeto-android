@@ -188,7 +188,7 @@ private fun ColumnScope.DraftList(
     LaunchedEffect(card != null) {
         if (card == null) detailsOpen = false
     }
-    val pinnedRecordingBanners = state.mode is NoteMode.Recording && !compactRecording
+    val pinnedRecordingBanners = pinRecordingBanners(state, compactRecording)
     Column(Modifier.weight(1f).fillMaxWidth()) {
         val queued = state.mode as? NoteMode.Queued
         if (queued != null) {

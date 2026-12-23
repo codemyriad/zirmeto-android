@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.components.DISABLED_ALPHA
@@ -72,13 +74,13 @@ import kotlin.math.roundToInt
 internal fun RecordingStrip(
     recording: RecordingBarUi,
     modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val c = ZirmetoTheme.colors
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 20.dp, vertical = if (compact) 4.dp else 8.dp)
             .testTag("recording-status-strip"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -87,12 +89,19 @@ internal fun RecordingStrip(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RecordingStripStatus(recording.phase)
-            CompactRecordingLevels(
-                levels = recording.levels,
-                running = recording.phase == RecordingPhase.Recording,
-                modifier = Modifier.weight(1f),
+            RecordingStripStatus(
+                phase = recording.phase,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (compact) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                CompactRecordingLevels(
+                    levels = recording.levels,
+                    running = recording.phase == RecordingPhase.Recording,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             val spoken = Spoken.duration(recording.elapsedMs)
             Text(
                 text = Durations.clock(recording.elapsedMs),
@@ -104,7 +113,6 @@ internal fun RecordingStrip(
                 maxLines = 1,
                 softWrap = false,
             )
-            trailing?.invoke()
         }
         recordingCaption(recording)?.let { caption ->
             Text(
@@ -119,7 +127,7 @@ internal fun RecordingStrip(
 }
 
 @Composable
-private fun RecordingStripStatus(phase: RecordingPhase) {
+private fun RecordingStripStatus(phase: RecordingPhase, modifier: Modifier = Modifier) {
     val c = ZirmetoTheme.colors
     val paused = phase == RecordingPhase.Paused
     val capturing = phase == RecordingPhase.Recording || paused
@@ -130,9 +138,10 @@ private fun RecordingStripStatus(phase: RecordingPhase) {
         RecordingPhase.Starting -> stringResource(R.string.ui_recording_starting)
         RecordingPhase.Stopping -> stringResource(R.string.ui_recording_stopping)
         RecordingPhase.NeedsPermission -> stringResource(R.string.ui_recording_status_paused)
+        RecordingPhase.Failed -> stringResource(R.string.ui_banner_rec_mic_failed_title)
     }
     Row(
-        modifier = Modifier.clearAndSetSemantics {
+        modifier = modifier.clearAndSetSemantics {
             contentDescription = label
             stateDescription = state
             liveRegion = LiveRegionMode.Polite
@@ -147,11 +156,16 @@ private fun RecordingStripStatus(phase: RecordingPhase) {
         }
         Box(dotModifier)
         Text(
-            text = if (capturing) state else stringResource(R.string.ui_recording_status_recording),
+            text = if (capturing || phase == RecordingPhase.Failed) {
+                state
+            } else {
+                stringResource(R.string.ui_recording_status_recording)
+            },
             style = ZirmetoTheme.type.label14,
             color = if (capturing && !paused) c.recordInk else c.text2,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -227,7 +241,7 @@ private fun DrawScope.drawCompactBars(
 
 @Composable
 private fun recordingCaption(recording: RecordingBarUi): String? = when (recording.phase) {
-    RecordingPhase.NeedsPermission -> null
+    RecordingPhase.NeedsPermission, RecordingPhase.Failed -> null
     RecordingPhase.Starting -> stringResource(R.string.ui_recording_starting)
     RecordingPhase.Stopping -> stringResource(R.string.ui_recording_stopping)
     RecordingPhase.Recording, RecordingPhase.Paused -> when (val hint = recording.hint) {

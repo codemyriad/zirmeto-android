@@ -46,10 +46,11 @@ data class BannerArgs(
     val part: ModelPartUi? = null,
     val bySystem: Boolean = false,
     val fileLimit: Boolean = false,
+    val noAudioSaved: Boolean = false,
 )
 
 /** The fields of [BannerArgs] a kind reads. */
-enum class BannerArg { COUNT, TEXT, MS1, MS2, BYTES, BYTES2, PERCENT, M4A, PART, BY_SYSTEM, FILE_LIMIT }
+enum class BannerArg { COUNT, TEXT, MS1, MS2, BYTES, BYTES2, PERCENT, M4A, PART, BY_SYSTEM, FILE_LIMIT, NO_AUDIO_SAVED }
 
 /** A banner button (ui.md section 7) with its label. */
 enum class BannerAction(@StringRes val label: Int) {
@@ -62,6 +63,7 @@ enum class BannerAction(@StringRes val label: Int) {
     PLAY_ANYWAY(R.string.ui_action_play_anyway),
     OPEN(R.string.ui_action_open),
     OPEN_NOTE(R.string.ui_action_open_note),
+    BACK_TO_LIBRARY(R.string.ui_recording_library),
     OPEN_SETTINGS(R.string.ui_action_open_settings),
     TURN_ON(R.string.ui_action_turn_on),
     DOWNLOAD(R.string.ui_action_download),

@@ -28,6 +28,7 @@ import io.codemyriad.zirmeto.ui.banner.BannerArg.FILE_LIMIT
 import io.codemyriad.zirmeto.ui.banner.BannerArg.M4A
 import io.codemyriad.zirmeto.ui.banner.BannerArg.MS1
 import io.codemyriad.zirmeto.ui.banner.BannerArg.MS2
+import io.codemyriad.zirmeto.ui.banner.BannerArg.NO_AUDIO_SAVED
 import io.codemyriad.zirmeto.ui.banner.BannerArg.PART
 import io.codemyriad.zirmeto.ui.banner.BannerArg.PERCENT
 import io.codemyriad.zirmeto.ui.banner.BannerArg.TEXT
@@ -148,6 +149,7 @@ enum class BannerKind(
         REC,
         R.string.ui_banner_rec_mic_failed_title,
         R.string.ui_banner_rec_mic_failed_body,
+        uses = setOf(NO_AUDIO_SAVED),
         actions = listOf(OPEN_NOTE),
     ),
     REC_COULD_NOT_START(

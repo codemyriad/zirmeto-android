@@ -449,6 +449,8 @@ class RecordingController(private val parts: Parts) {
         capture = null
         var stopEntered = false
         var kept: String? = current.noteId
+        var persistedTitle: String? = null
+        var savedNotes: RecordingNotes? = null
         var outcome = when (stop) {
             Stop.SPACE -> RecordingOutcome.StoppedForSpace
             Stop.FILE_LIMIT -> RecordingOutcome.StoppedAtFileLimit
@@ -466,6 +468,7 @@ class RecordingController(private val parts: Parts) {
             silenceCheck = null
             parts.onPreemptPrecompute()
             val notes = parts.notes()
+            savedNotes = notes
             stopEntered = true
             val file = stopCapture(mic)
             guarded("stop recording precomputation") { parts.onStopping() }
@@ -475,20 +478,47 @@ class RecordingController(private val parts: Parts) {
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
                 guarded("save the recording") {
-                    val persisted = persistLatestTitle(notes, current.noteId, typed)
+                    persistedTitle = persistLatestTitle(notes, current.noteId, typed)
                     notes.finish(current.noteId, mic.elapsedMs)
-                    val afterFinish = latestFinishingTitle(current.noteId, persisted)
-                    if (afterFinish != persisted) persistLatestTitle(notes, current.noteId, afterFinish)
+                    persistedTitle = persistLatestTitle(notes, current.noteId, persistedTitle ?: typed)
                 }
                 if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
             }
+            val ended = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
+            transitionToEnded(savedNotes, current.noteId, persistedTitle, ended)
         } finally {
             // If title cancellation failed before stop(), this owner must still release the capture it claimed.
             if (!stopEntered) guarded("release the recording") { mic.release() }
             parts.platform.releaseWakeLock()
             active.value = null
             service.value = Service.IDLE
-            mutableState.value = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
+            if (mutableState.value !is RecordingState.Ended) {
+                mutableState.value = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
+            }
+        }
+    }
+
+    private suspend fun transitionToEnded(
+        notes: RecordingNotes?,
+        noteId: String,
+        initialPersisted: String?,
+        ended: RecordingState.Ended,
+    ) {
+        var persisted = initialPersisted
+        while (true) {
+            val state = mutableState.value
+            val finishing = (state as? RecordingState.Finishing)?.takeIf { it.noteId == noteId }
+            val renamed = finishing != null && finishing.title != persisted
+            if (notes != null && persisted != null && renamed) {
+                var wrote = false
+                guarded("save the final title") {
+                    persisted = persistLatestTitle(notes, noteId, finishing.title)
+                    wrote = true
+                }
+                if (!wrote) persisted = finishing.title
+            } else if (mutableState.compareAndSet(state, ended)) {
+                return
+            }
         }
     }
 

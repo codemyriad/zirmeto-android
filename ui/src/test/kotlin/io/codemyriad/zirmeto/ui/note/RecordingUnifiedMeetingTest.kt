@@ -254,6 +254,60 @@ class RecordingUnifiedMeetingTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "fr-rFR-w390dp-h360dp-xhdpi", fontScale = 2f)
+    fun narrowCompactLargeTextFrenchKeepsAllThreeCompactActionsClickable() {
+        val events = mutableListOf<NoteEvent>()
+        val state = recordingState(turns = makeTurns(count = 4))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.FRENCH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = events::add)
+                }
+            }
+        }
+        rule.onNodeWithTag("recording-compact-actions").assertIsDisplayed()
+        rule.onNodeWithTag("recording-mark-moment").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Rechercher dans la transcription")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        rule.onNodeWithContentDescription("Plus d’actions")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.RecordingMarkMoment, NoteEvent.OpenSearch, NoteEvent.More),
+                events,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w780dp-h360dp-xhdpi")
+    fun compactWindowKeepsUrgentWarningVisibleWhileFollowingAndDuringSearch() {
+        var state by mutableStateOf(
+            recordingState(turns = makeTurns(count = 24)).copy(
+                banners = persistentListOf(BannerSpec(BannerKind.REC_STORAGE_LOW)),
+            ),
+        )
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        rule.onNodeWithTag("transcribing-draft").performScrollToNode(hasTestTag("transcript-turn-t20"))
+        rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
+
+        rule.runOnIdle { state = state.copy(search = TranscriptSearchUi(query = "Turn")) }
+        rule.waitForIdle()
+        rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
+    }
+
     private fun recordingState(
         turns: ImmutableList<TurnUi>,
         moments: ImmutableList<MarkedMomentUi> = persistentListOf(),

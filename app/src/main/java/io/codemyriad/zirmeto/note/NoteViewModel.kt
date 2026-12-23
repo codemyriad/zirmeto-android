@@ -384,6 +384,15 @@ class NoteViewModel(
         launch { ports.refreshIfStale(noteId) }
         launch { closeWhenGone() }
         launch { followRecordingEnded() }
+        launch {
+            details.collect { loaded ->
+                val detail = loaded?.details
+                val ready = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
+                if (local.value.awaitingTranscription && ready) {
+                    local.update { it.copy(awaitingTranscription = false) }
+                }
+            }
+        }
         launch { followPlayer() }
         launch { announcePlayerFailures() }
         saved.get<String>(KEY_NAME_SHEET)?.let { speaker -> launch { openNaming(speaker, restoring = true) } }
@@ -420,6 +429,8 @@ class NoteViewModel(
         val voicesError: Boolean = false,
         val recordingEnded: RecordingOutcome? = null,
         val lastTitle: String = "",
+        val awaitingTranscription: Boolean = false,
+        val lastElapsedMs: Long = 0L,
     )
 
     private data class RecordingCore(val ownRecording: Boolean, val transcript: NoteTranscript?)
@@ -550,7 +561,7 @@ class NoteViewModel(
     ): NoteUiState {
         val details = core?.details ?: return failedCaptureState(ui) ?: loading()
         val note = details.note
-        val mode = NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels) ?: core.mode
+        val mode = modeOf(details, core, live, ui)
         val transcript = if (mode is NoteMode.Recording) core.recordingLive ?: NoteTranscript.EMPTY else core.shown()
         val draft = NoteMapping.showsDraft(mode)
         val now = Instant.now(clock)
@@ -617,16 +628,36 @@ class NoteViewModel(
             DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
         }
 
+    private fun modeOf(details: NoteDetails, core: Core, live: Live, ui: Local): NoteMode {
+        NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels)?.let { return it }
+        val awaitingHandoff = ui.awaitingTranscription && details.job == null &&
+            details.note.audioKind != AudioKind.DOCUMENT
+        return if (awaitingHandoff) {
+            NoteMode.Recording(RecordingBarUi(phase = RecordingPhase.Stopping, elapsedMs = ui.lastElapsedMs))
+        } else {
+            core.mode
+        }
+    }
+
     private fun loading() = NoteUiState(noteId, "", mode = NoteMode.Loading)
 
     private fun failedCaptureState(ui: Local): NoteUiState? {
         val outcome = ui.recordingEnded ?: return null
+        val banner = if (outcome == RecordingOutcome.MicrophoneFailed) {
+            BannerSpec(
+                kind = BannerKind.REC_MIC_FAILED,
+                args = BannerArgs(noAudioSaved = true),
+                actions = persistentListOf(BannerAction.BACK_TO_LIBRARY),
+                announce = true,
+            )
+        } else {
+            Notices.recording(state = RecordingState.Idle, micOff = false, ended = outcome).firstOrNull()
+        }
         return NoteUiState(
             noteId = noteId,
             title = ui.lastTitle,
-            mode = NoteMode.Recording(RecordingBarUi(phase = RecordingPhase.Stopping, elapsedMs = 0L)),
-            banners = Notices.recording(state = RecordingState.Idle, micOff = false, ended = outcome)
-                .toImmutableList(),
+            mode = NoteMode.Recording(RecordingBarUi(phase = RecordingPhase.Failed, elapsedMs = 0L)),
+            banners = listOfNotNull(banner).toImmutableList(),
         )
     }
 
@@ -1378,7 +1409,8 @@ class NoteViewModel(
             val gone = loaded != null && (note == null || note.trashedAt != null)
             val failedCapture = rec is RecordingState.Ended && rec.failedNoteId == noteId &&
                 rec.outcome !is RecordingOutcome.Saved
-            gone && ui.recordingEnded == null && !failedCapture
+            val holdForRecording = activeNoteId(rec) == noteId || ui.recordingEnded != null || failedCapture
+            gone && !holdForRecording
         }.first { it }
         if (!closing) {
             closing = true
@@ -1388,44 +1420,48 @@ class NoteViewModel(
 
     @Suppress("CyclomaticComplexMethod") // one branch per banner action of features.md section 13
     private suspend fun bannerAction(id: String, action: BannerAction) {
-        val details = details.value?.details ?: return
-        val kind = details.job?.kind ?: JobKind.TRANSCRIBE
-        when (action) {
-            BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
-            BannerAction.RESUME -> {
-                if (activeNoteId(ports.recording.value) == noteId) {
-                    ports.resumeRecording()
-                } else {
-                    transcribe(kind)
-                }
-            }
-            BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN -> transcribe(kind)
-            BannerAction.START_OVER -> local.update { it.copy(dialog = NoteDialog.StartOver) }
-            BannerAction.TRANSCRIBE -> transcribe(JobKind.TRANSCRIBE, newVersionOf = details)
-            BannerAction.TRANSCRIBE_AGAIN -> transcribeAgain(details)
-            BannerAction.PLAY_ANYWAY -> {
-                ports.acknowledgeTrust(noteId)
-                ports.play()
-            }
-            BannerAction.CONTINUE -> ports.continueQueue()
-            BannerAction.CANCEL -> ports.cancelDownload()
-            BannerAction.TURN_ON, BannerAction.OPEN_SETTINGS -> emit(NoteEffect.OpenNotificationSettings)
-            BannerAction.DOWNLOAD -> {
-                val key = if (id == BannerKind.PARAKEET_RECOMMENDED.name) {
-                    ModelDownloadKey(parakeetOnly = true)
-                } else {
-                    if (id == BannerKind.TX_SPEAKERS_MISSING.name &&
-                        (!NoteMapping.oneVoice(details) || details.note.documentState != DocumentState.OK)
-                    ) {
-                        return
+        if (action == BannerAction.BACK_TO_LIBRARY) {
+            emit(NoteEffect.Close)
+        } else {
+            val details = details.value?.details ?: return
+            val kind = details.job?.kind ?: JobKind.TRANSCRIBE
+            when (action) {
+                BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
+                BannerAction.RESUME -> {
+                    if (activeNoteId(ports.recording.value) == noteId) {
+                        ports.resumeRecording()
+                    } else {
+                        transcribe(kind)
                     }
-                    val requested = ModelPart.SPEAKERS.takeIf { id == BannerKind.TX_SPEAKERS_MISSING.name }
-                    ModelDownloadKey(noteId, part = requested)
                 }
-                emit(NoteEffect.OpenModelDownload(key))
+                BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN -> transcribe(kind)
+                BannerAction.START_OVER -> local.update { it.copy(dialog = NoteDialog.StartOver) }
+                BannerAction.TRANSCRIBE -> transcribe(JobKind.TRANSCRIBE, newVersionOf = details)
+                BannerAction.TRANSCRIBE_AGAIN -> transcribeAgain(details)
+                BannerAction.PLAY_ANYWAY -> {
+                    ports.acknowledgeTrust(noteId)
+                    ports.play()
+                }
+                BannerAction.CONTINUE -> ports.continueQueue()
+                BannerAction.CANCEL -> ports.cancelDownload()
+                BannerAction.TURN_ON, BannerAction.OPEN_SETTINGS -> emit(NoteEffect.OpenNotificationSettings)
+                BannerAction.DOWNLOAD -> {
+                    val key = if (id == BannerKind.PARAKEET_RECOMMENDED.name) {
+                        ModelDownloadKey(parakeetOnly = true)
+                    } else {
+                        if (id == BannerKind.TX_SPEAKERS_MISSING.name &&
+                            (!NoteMapping.oneVoice(details) || details.note.documentState != DocumentState.OK)
+                        ) {
+                            return
+                        }
+                        val requested = ModelPart.SPEAKERS.takeIf { id == BannerKind.TX_SPEAKERS_MISSING.name }
+                        ModelDownloadKey(noteId, part = requested)
+                    }
+                    emit(NoteEffect.OpenModelDownload(key))
+                }
+                BannerAction.NOT_NOW -> ports.dismissParakeetSuggestion()
+                else -> Log.w(TAG, "No Note handler for $action on $id")
             }
-            BannerAction.NOT_NOW -> ports.dismissParakeetSuggestion()
-            else -> Log.w(TAG, "No Note handler for $action on $id")
         }
     }
 
@@ -2218,12 +2254,18 @@ class NoteViewModel(
 
     private suspend fun followRecordingEnded() {
         var sawOwn = false
+        var lastElapsedMs = 0L
         ports.recording.collect { recorder ->
             val endedForThisNote = recorder is RecordingState.Ended &&
                 (recorder.noteId == noteId || recorder.failedNoteId == noteId)
             when {
                 activeNoteId(recorder) == noteId -> {
                     sawOwn = true
+                    lastElapsedMs = when (recorder) {
+                        is RecordingState.Active -> recorder.elapsedMs
+                        is RecordingState.Finishing -> recorder.elapsedMs
+                        else -> lastElapsedMs
+                    }
                     val title = recordingTitleOf(recorder, noteId)
                         ?: (recorder as? RecordingState.Active)?.defaultTitle
                         ?: local.value.lastTitle
@@ -2234,16 +2276,24 @@ class NoteViewModel(
                 endedForThisNote && sawOwn -> {
                     sawOwn = false
                     ports.dismissRecordingEnded()
-                    when (val outcome = recorder.outcome) {
-                        is RecordingOutcome.Saved -> {
-                            val ask = outcome.next == AfterFinish.ASK_CONSENT &&
-                                runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
-                            if (ask) emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
-                        }
-                        else -> local.update { it.copy(recordingEnded = outcome) }
-                    }
+                    handleRecordingOutcome(recorder.outcome, lastElapsedMs)
                 }
             }
+        }
+    }
+
+    private suspend fun handleRecordingOutcome(outcome: RecordingOutcome, elapsedMs: Long) {
+        when (outcome) {
+            is RecordingOutcome.Saved -> {
+                if (outcome.next == AfterFinish.TRANSCRIBE) {
+                    local.update { it.copy(awaitingTranscription = true, lastElapsedMs = elapsedMs) }
+                } else if (outcome.next == AfterFinish.ASK_CONSENT &&
+                    runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
+                ) {
+                    emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
+                }
+            }
+            else -> local.update { it.copy(recordingEnded = outcome) }
         }
     }
 

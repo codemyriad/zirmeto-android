@@ -54,7 +54,7 @@ object BannerText {
             BannerKind.DL_NO_SPACE -> res.getString(kind.body, Sizes.megabytes(res, args.bytes, format))
             BannerKind.IMPORT_NO_SPACE -> res.getString(kind.body, Sizes.storage(res, args.bytes, format))
             BannerKind.NO_ENCODER, BannerKind.DL_STOPPED, BannerKind.TX_PAUSED, BannerKind.TX_PAUSED_EARLY,
-            BannerKind.REC_STORAGE_LOW,
+            BannerKind.REC_STORAGE_LOW, BannerKind.REC_MIC_FAILED,
             -> res.getString(variantBody(kind, args))
             else -> if (kind.body == 0) null else res.getString(kind.body)
         }
@@ -69,6 +69,7 @@ object BannerText {
         kind == BannerKind.NO_ENCODER && !args.m4a -> R.string.ui_banner_no_encoder_body
         kind == BannerKind.DL_STOPPED && args.bySystem -> R.string.ui_banner_dl_stopped_system_body
         kind == BannerKind.REC_STORAGE_LOW && args.fileLimit -> R.string.ui_banner_rec_file_low_body
+        kind == BannerKind.REC_MIC_FAILED && args.noAudioSaved -> R.string.ui_banner_rec_mic_failed_empty_body
         (kind == BannerKind.TX_PAUSED || kind == BannerKind.TX_PAUSED_EARLY) && args.bySystem ->
             R.string.ui_banner_tx_paused_system_body
         else -> kind.body

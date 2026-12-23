@@ -391,6 +391,7 @@
     <string name="ui_banner_rec_mic_off_body">Attivalo nelle impostazioni di sistema. La registrazione parte quando torni.</string>
     <string name="ui_banner_rec_mic_failed_title">Il microfono ha smesso di funzionare</string>
     <string name="ui_banner_rec_mic_failed_body">La registrazione è terminata. L’audio fin qui è nella Libreria.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">La registrazione è terminata prima che venisse salvato dell’audio.</string>
     <string name="ui_banner_rec_could_not_start_title">Impossibile avviare il microfono</string>
     <string name="ui_banner_rec_could_not_start_body">Forse lo sta usando un’altra app. Riprova.</string>
     <plurals name="ui_banner_recovered_title">

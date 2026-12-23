@@ -28,7 +28,7 @@ data class RecordingUiState(
 )
 
 /** Where the capture is. */
-enum class RecordingPhase { NeedsPermission, Starting, Recording, Paused, Stopping }
+enum class RecordingPhase { NeedsPermission, Starting, Recording, Paused, Stopping, Failed }
 
 /** The capture codec of the format chip. */
 enum class CaptureFormat { OPUS, M4A }

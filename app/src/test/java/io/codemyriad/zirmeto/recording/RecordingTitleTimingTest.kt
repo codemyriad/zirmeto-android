@@ -134,7 +134,39 @@ class RecordingTitleTimingTest {
         assertEquals(1, notes.finishes)
     }
 
-    private fun TestScope.recorder(notes: TitleNotes): RecordingController {
+    @Test fun renameDuringTranscriptionHandoffIsPersistedBeforeEnding() = runTest {
+        val handoffEntered = CompletableDeferred<Unit>()
+        val releaseHandoff = CompletableDeferred<Unit>()
+        val notes = TitleNotes(folder.newFolder())
+        val controller = recorder(
+            notes = notes,
+            handoff = TranscriptionHandoff {
+                handoffEntered.complete(Unit)
+                releaseHandoff.await()
+                true
+            },
+        )
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        controller.finish("Initial title")
+        runCurrent()
+        handoffEntered.await()
+
+        // Rename arrives while next() is suspended waiting for transcription handoff.
+        controller.setTitle("Renamed during handoff")
+        releaseHandoff.complete(Unit)
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(listOf("Initial title", "Renamed during handoff"), notes.written)
+        assertEquals(1, notes.finishes)
+    }
+
+    private fun TestScope.recorder(
+        notes: TitleNotes,
+        handoff: TranscriptionHandoff = TranscriptionHandoff { true },
+    ): RecordingController {
         val platform = FakePlatform()
         val controller = RecordingController(
             RecordingController.Parts(
@@ -144,7 +176,7 @@ class RecordingTitleTimingTest {
                 notes = { notes },
                 capture = FakeCaptureSource(),
                 platform = platform,
-                handoff = TranscriptionHandoff { true },
+                handoff = handoff,
                 consent = FakeConsent(),
                 defaultTitle = { "Voice note" },
                 clock = { 0L },

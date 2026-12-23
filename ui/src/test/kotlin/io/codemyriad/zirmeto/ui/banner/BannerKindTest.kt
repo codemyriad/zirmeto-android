@@ -219,6 +219,7 @@ private fun BannerArgs.vary(arg: BannerArg): BannerArgs =
         BannerArg.PART -> copy(part = ModelPartUi.VOICES)
         BannerArg.BY_SYSTEM -> copy(bySystem = true)
         BannerArg.FILE_LIMIT -> copy(fileLimit = true)
+        BannerArg.NO_AUDIO_SAVED -> copy(noAudioSaved = true)
     }
 
 private val PLACEHOLDER = Regex("%(\\d+\\$)?[sd]")
@@ -258,6 +259,10 @@ class BannerKindTest {
         assertEquals(
             "Zirmeto ends M4A recordings at 1\u00A0GB and saves them. To keep going, stop and start a new recording.",
             BannerText.body(res, BannerKind.REC_STORAGE_LOW, BannerArgs(fileLimit = true), f),
+        )
+        assertEquals(
+            "Recording ended before any audio was saved.",
+            BannerText.body(res, BannerKind.REC_MIC_FAILED, BannerArgs(noAudioSaved = true), f),
         )
         assertEquals(
             "No transcript yet.",
