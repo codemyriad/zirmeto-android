@@ -93,8 +93,8 @@ internal fun RecordingStrip(
             if (compact) {
                 RecordingStripStatus(
                     phase = recording.phase,
-                    compact = true,
                     modifier = Modifier.weight(1f, fill = false),
+                    compact = true,
                 )
                 Spacer(Modifier.weight(1f))
             } else {
@@ -132,8 +132,8 @@ internal fun RecordingStrip(
 @Composable
 private fun RecordingStripStatus(
     phase: RecordingPhase,
-    compact: Boolean = false,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val c = ZirmetoTheme.colors
     val live = phase == RecordingPhase.Recording
