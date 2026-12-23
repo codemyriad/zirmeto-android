@@ -94,6 +94,64 @@ class OggOpusStreamTest {
         try { short.finish(); fail() } catch (_: IllegalArgumentException) {}
     }
 
+    @Test fun aShortRecordingKeepsThePacketWithItsFirstSample() {
+        val tags = ZirmetoDocument.tagsPacket(emptyList())
+        val packet = byteArrayOf(0xf0.toByte()) // 10 ms
+        assertEquals(480, OggOpus.packetSamples(packet))
+        for (samples in listOf(0L, 1L, 168L, 169L)) {
+            val out = ByteArrayOutputStream()
+            val live = OggOpus.LiveMuxer(out, head, tags, 42)
+            repeat(3) { live.addCaptured(packet, samples) }
+            live.finish(live.preSkip + samples)
+            val stream = OggOpus.read(out.toByteArray())
+            assertEquals(samples, stream.sampleCount)
+            assertEquals(if (samples <= 168L) 1 else 2, stream.audio.size)
+        }
+    }
+
+    @Test fun liveCaptureKeepsOnlyPacketsNeededForTheRecordedDuration() {
+        val tags = ZirmetoDocument.tagsPacket(emptyList())
+        val packet = byteArrayOf(0xf8.toByte(), 0xff.toByte(), 0xfe.toByte()) // 20 ms, 960 samples
+        assertEquals(960, OggOpus.packetSamples(packet))
+        // With a pre-skip of 312 the final sample crosses a packet boundary at 649.
+        for (tail in listOf(0, 1, 311, 312, 313, 647, 648, 649, 959)) {
+            val out = ByteArrayOutputStream()
+            val live = OggOpus.LiveMuxer(out, head, tags, 42)
+            val samples = 60L * 960 + tail
+            val end = live.preSkip + samples
+            val reference = ByteArrayOutputStream()
+            val known = OggOpus.Muxer(reference, head, tags, end, 42)
+            repeat(60) { index ->
+                live.addCaptured(packet, (index + 1L) * 960)
+                known.add(packet)
+            }
+            // Regardless of the encoder's padding, the last real packet belongs on the final page.
+            while (!known.full) {
+                known.add(packet)
+                live.addCaptured(packet, samples)
+            }
+            val written = out.size()
+            repeat(2) { live.addCaptured(packet, samples) }
+            assertEquals(written, out.size())
+            live.finish(end)
+            known.finish()
+            assertArrayEquals("tail=$tail", reference.toByteArray(), out.toByteArray())
+            assertEquals(samples, OggOpus.read(out.toByteArray()).sampleCount)
+        }
+    }
+
+    @Test fun liveCaptureAcceptsDelayedPacketsAndPreservesAShortRecording() {
+        val out = ByteArrayOutputStream()
+        val live = OggOpus.LiveMuxer(out, head, ZirmetoDocument.tagsPacket(emptyList()), 42)
+        val packet = byteArrayOf(0xf8.toByte(), 0xff.toByte(), 0xfe.toByte())
+        // Real PCM can be queued long before its output packets arrive.
+        repeat(3) { live.addCaptured(packet, 4_800L) }
+        live.finish(live.preSkip + 4_800L)
+        val recovered = OggOpus.read(out.toByteArray())
+        assertEquals(3, recovered.audio.size)
+        assertEquals(3 * 960L - live.preSkip, recovered.sampleCount)
+    }
+
     @Test fun scanMatchesTheWholeBufferReader() {
         for (bytes in fixtures()) {
             val stream = OggOpus.read(bytes); val info = OggOpus.scan(ByteArrayInputStream(bytes))

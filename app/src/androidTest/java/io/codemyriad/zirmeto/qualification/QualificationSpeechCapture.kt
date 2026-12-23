@@ -275,7 +275,7 @@ internal class DeterministicOpusCaptureSource(
                 failure = err
                 prefixCommitted.completeExceptionally(err)
                 tailCommitted.completeExceptionally(err)
-                val _ = runCatching { muxer?.finish() }
+                val _ = runCatching { muxer?.let { it.finish(it.preSkip + samples) } }
             } finally {
                 closeResources()
             }
@@ -347,7 +347,7 @@ internal class DeterministicOpusCaptureSource(
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                     config(bytes)
                 } else if (bytes.isNotEmpty()) {
-                    (muxer ?: error("No OpusHead from platform encoder")).add(bytes)
+                    (muxer ?: error("No OpusHead from platform encoder")).addCaptured(bytes, samples)
                 }
                 codec.releaseOutputBuffer(index, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return true
