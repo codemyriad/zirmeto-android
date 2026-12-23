@@ -2,6 +2,7 @@
 # Download the pinned transcribe.cpp source (MIT, with ggml) and unpack it into .tools/transcribe/source, where the
 # Gradle externalNativeBuild compiles libzirmeto_transcribe.so for both ABIs: the runtime of the bundled Cohere
 # Transcribe 2 Nano model (D-1341).
+# scripts/transcribe-nano-only.patch keeps the separate model runtimes out of this library.
 # scripts/transcribe-mixed-script.patch is applied to the unpacked source (D-1483): automatic-language runs time Han and
 # kana pieces one by one instead of as one space-delimited word. The shared CPU patches add compute and cancellation.
 set -euo pipefail
@@ -11,6 +12,7 @@ url=$(pin transcribe.cpp url)
 sha=$(pin transcribe.cpp sha256)
 patches=(
     scripts/transcribe-mixed-script.patch
+    scripts/transcribe-nano-only.patch
     third_party/zirmeto-inference/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64,ctc}.patch
 )
 stamp_value=$sha

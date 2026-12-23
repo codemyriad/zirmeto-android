@@ -27,7 +27,7 @@ bash "$tools/sdk.sh" "$headers" "$loader" "$stage/sdk"
 # build cache independent, including when both are being built at once.
 mkdir "$stage/src"
 tar xf "$archive" --strip-components=1 -C "$stage/src"
-for change in scripts/transcribe-mixed-script.patch \
+for change in scripts/transcribe-mixed-script.patch scripts/transcribe-nano-only.patch \
         "$root"/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64,ctc}.patch \
         "$tools/encoder.patch"; do
     patch --batch --forward --fuzz=0 -p1 -d "$stage/src" <"$change"

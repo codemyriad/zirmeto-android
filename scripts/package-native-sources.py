@@ -92,6 +92,7 @@ if __name__ == '__main__':
                        Path('scripts/build-native-aar.sh'), Path('scripts/ci-downloads.py'),
                        Path('scripts/ci-download-pins.json'), Path('scripts/fetch-opus-source.sh'),
                        Path('scripts/fetch-transcribe-source.sh'), Path('scripts/transcribe-mixed-script.patch'),
+                       Path('scripts/transcribe-nano-only.patch'),
                        *inference,
                        Path('scripts/native-common.sh'), Path('engine/build.gradle.kts'),
                        *engine_sources,
