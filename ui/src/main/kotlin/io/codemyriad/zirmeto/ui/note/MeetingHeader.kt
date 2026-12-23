@@ -85,7 +85,8 @@ internal fun MeetingHeader(
                     )
                 }
                 if (speakers.isNotEmpty()) {
-                    val canRenameSpeakers = state.mode !is NoteMode.Recording
+                    val canRenameSpeakers = state.mode !is NoteMode.Recording &&
+                        (state.turns.isEmpty() || state.turns.any { it.renamable })
                     FlowRow(
                         Modifier.padding(top = if (state.subtitle != null) SpeakerLineGap else TouchReach),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),

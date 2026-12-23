@@ -187,7 +187,8 @@ class RecordingController(private val parts: Parts) {
         title: String,
         expectedNoteId: String?,
     ): RecordingState? = when (current) {
-        is RecordingState.Starting -> if (expectedNoteId == null) current.copy(title = title) else null
+        is RecordingState.Starting ->
+            if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
         is RecordingState.Active ->
             if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
         is RecordingState.Finishing ->
@@ -296,6 +297,9 @@ class RecordingController(private val parts: Parts) {
                 notes.createNamed(name, createdAt, format)
             }
             noteId = id
+            mutableState.update { state ->
+                if (state is RecordingState.Starting) state.copy(noteId = id) else state
+            }
             parts.freezeStyle(id)
             active.value = id
             enterForeground()

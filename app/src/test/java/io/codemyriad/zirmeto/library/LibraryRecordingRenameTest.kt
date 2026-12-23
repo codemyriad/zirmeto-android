@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.library
 
 import androidx.lifecycle.SavedStateHandle
 import io.codemyriad.zirmeto.core.audio.RecordingSpace
+import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.recording.CaptureFormat
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.ui.library.LibraryDialog
@@ -84,5 +85,34 @@ class LibraryRecordingRenameTest {
 
         assertTrue("rename active-1 Renamed after finish" in ports.actions)
         assertTrue(ports.actions.none { it.startsWith("recordingTitle ") })
+    }
+
+    @Test
+    fun startingLiveCaptureCannotBeTrashedOrRenamedDirectlyInRoom() = runTest(dispatcher) {
+        val pendingRow = libraryRow("starting-1", title = "Voice note", audioKind = AudioKind.LIVE_CAPTURE)
+        val ports = FakeLibraryPorts().apply {
+            rows.value = listOf(pendingRow)
+            detailsById.value = mapOf("starting-1" to details(pendingRow))
+            recording.value = RecordingState.Starting(title = "", noteId = "starting-1")
+        }
+        val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        // Rename during Starting routes through controller, not directly to Room.
+        viewModel.onEvent(LibraryEvent.RenameConfirmed("starting-1", "Renamed while starting"))
+        advanceUntilIdle()
+        assertTrue("recordingTitle Renamed while starting" in ports.actions)
+        assertTrue(ports.actions.none { it.startsWith("rename starting-1 ") })
+
+        // Even if controller hasn't published Starting.noteId yet, LIVE_CAPTURE cannot be trashed or Room-renamed.
+        ports.actions.clear()
+        ports.recording.value = RecordingState.Starting(title = "", noteId = null)
+        viewModel.onEvent(LibraryEvent.Trash("starting-1"))
+        viewModel.onEvent(LibraryEvent.RenameConfirmed("starting-1", "Should not write Room"))
+        advanceUntilIdle()
+
+        assertTrue(ports.actions.none { it.startsWith("trash ") })
+        assertTrue(ports.actions.none { it.startsWith("rename starting-1 ") })
     }
 }

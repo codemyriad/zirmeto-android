@@ -414,6 +414,44 @@ class NoteViewModelRecordingTest {
     }
 
     @Test
+    fun finishingQueuedDequeuedThenEndedReturnsToAudioOnlyNotSaving() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        // Finishing -> Room publishes QUEUED -> tablet sidebar removes queue row -> Ended(TRANSCRIBE) arrives late.
+        ports.recording.value = RecordingState.Finishing(NOTE, "Weekly sync", elapsedMs = 30_000L, titleFinal = true)
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
+        )
+        ports.setJob(
+            JobEntity(
+                noteId = NOTE,
+                seq = 1L,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.QUEUED,
+                doneMs = 0L,
+                totalMs = 30_000L,
+                enqueuedAt = 0L,
+                updatedAt = 0L,
+            ),
+            phase = null,
+        )
+        advanceUntilIdle()
+
+        ports.setJob(null, phase = null)
+        advanceUntilIdle()
+
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+
+        assertEquals(NoteMode.AudioOnly, viewModel.state.value.mode)
+    }
+
+    @Test
     fun openingNoteAfterEmptyCaptureEndedStillSurfacesFailureBanner() = runTest(dispatcher) {
         val ports = RecordingNotePorts().apply {
             details.value = null

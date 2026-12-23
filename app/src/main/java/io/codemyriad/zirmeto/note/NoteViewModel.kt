@@ -390,9 +390,14 @@ class NoteViewModel(
                 local.map { it.awaitingTranscription }.distinctUntilChanged(),
             ) { loaded, awaiting ->
                 val detail = loaded?.details
-                awaiting && (detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT)
-            }.collect { clear ->
-                if (clear) local.update { it.copy(awaitingTranscription = false) }
+                val ready = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
+                ready to awaiting
+            }.collect { (ready, awaiting) ->
+                if (!ready) return@collect
+                val owned = activeNoteId(ports.recording.value) == noteId
+                if (awaiting || (owned && !local.value.observedHandoff)) {
+                    local.update { it.copy(awaitingTranscription = false, observedHandoff = owned || it.observedHandoff) }
+                }
             }
         }
         launch { followPlayer() }
@@ -432,6 +437,7 @@ class NoteViewModel(
         val recordingEnded: RecordingOutcome? = null,
         val lastTitle: String = "",
         val awaitingTranscription: Boolean = false,
+        val observedHandoff: Boolean = false,
         val lastElapsedMs: Long = 0L,
     )
 
@@ -2265,6 +2271,7 @@ class NoteViewModel(
                 (recorder.noteId == noteId || recorder.failedNoteId == noteId)
             when {
                 activeNoteId(recorder) == noteId -> {
+                    val freshCapture = !sawOwn
                     sawOwn = true
                     lastConsumed = null
                     lastElapsedMs = when (recorder) {
@@ -2275,8 +2282,15 @@ class NoteViewModel(
                     val title = recordingTitleOf(recorder, noteId)
                         ?: (recorder as? RecordingState.Active)?.defaultTitle
                         ?: local.value.lastTitle
-                    if (local.value.recordingEnded != null || local.value.lastTitle != title) {
-                        local.update { it.copy(recordingEnded = null, lastTitle = title) }
+                    val resetHandoff = freshCapture && local.value.observedHandoff
+                    if (local.value.recordingEnded != null || local.value.lastTitle != title || resetHandoff) {
+                        local.update {
+                            it.copy(
+                                recordingEnded = null,
+                                lastTitle = title,
+                                observedHandoff = if (freshCapture) false else it.observedHandoff,
+                            )
+                        }
                     }
                 }
                 endedForThisNote && recorder != lastConsumed -> {
@@ -2299,9 +2313,15 @@ class NoteViewModel(
             is RecordingOutcome.Saved -> {
                 if (outcome.next == AfterFinish.TRANSCRIBE) {
                     val detail = details.value?.details
-                    val alreadyHandedOff = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
-                    if (observedActive && !alreadyHandedOff) {
-                        local.update { it.copy(awaitingTranscription = true, lastElapsedMs = elapsedMs) }
+                    val alreadyHandedOff = detail?.job != null ||
+                        detail?.note?.audioKind == AudioKind.DOCUMENT ||
+                        local.value.observedHandoff
+                    local.update {
+                        it.copy(
+                            awaitingTranscription = observedActive && !alreadyHandedOff,
+                            observedHandoff = false,
+                            lastElapsedMs = if (observedActive && !alreadyHandedOff) elapsedMs else it.lastElapsedMs,
+                        )
                     }
                 } else if (outcome.next == AfterFinish.ASK_CONSENT &&
                     runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
@@ -2309,7 +2329,7 @@ class NoteViewModel(
                     emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
                 }
             }
-            else -> local.update { it.copy(recordingEnded = outcome) }
+            else -> local.update { it.copy(recordingEnded = outcome, observedHandoff = false) }
         }
     }
 

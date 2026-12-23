@@ -373,10 +373,12 @@ class LibraryViewModel(
             snackbar = null, // [backingState] keeps its own
             sheet = details?.let {
                 val stopBusy = live.processing.notes[it.note.id]?.phase is JobPhase.Stopping
+                val sheetActiveId = context.activeNoteId
+                    ?: it.note.id.takeIf { _ -> it.note.audioKind == AudioKind.LIVE_CAPTURE }
                 LibrarySheet.Actions(
                     LibraryMapping.actions(
                         it,
-                        context.activeNoteId,
+                        sheetActiveId,
                         now,
                         zone,
                         live.voiceModelReady,
@@ -498,7 +500,11 @@ class LibraryViewModel(
     private fun confirmRename(id: String, title: String) {
         saved[KEY_DIALOG] = null
         if (!ports.setRecordingTitle(id, title)) {
-            launch { ports.rename(id, title) }
+            launch {
+                val details = ports.details(id).first()
+                if (details?.note?.audioKind == AudioKind.LIVE_CAPTURE) return@launch
+                ports.rename(id, title)
+            }
         }
     }
 
@@ -512,11 +518,11 @@ class LibraryViewModel(
     /** Move to trash: a running note asks first (Stop and move to trash), any other goes at once. */
     private suspend fun trash(id: String) {
         val details = ports.details(id).first() ?: return
-        if (details.job?.state == JobState.RUNNING) {
-            saved[KEY_DIALOG] = dialogKey(DIALOG_STOP_AND_TRASH, id)
-            return
+        when {
+            details.note.audioKind == AudioKind.LIVE_CAPTURE -> Unit
+            details.job?.state == JobState.RUNNING -> saved[KEY_DIALOG] = dialogKey(DIALOG_STOP_AND_TRASH, id)
+            else -> moveToTrash(id, details.note.title)
         }
-        moveToTrash(id, details.note.title)
     }
 
     private suspend fun moveToTrash(id: String, title: String) {
@@ -755,12 +761,14 @@ class LibraryViewModel(
     private fun kindOf(id: String): BannerKind? = BannerKind.entries.firstOrNull { it.name == id }
 
     private fun activeNoteId(state: RecordingState): String? = when (state) {
+        is RecordingState.Starting -> state.noteId
         is RecordingState.Active -> state.noteId
         is RecordingState.Finishing -> state.noteId
         else -> null
     }
 
     private fun recordingTitleOf(state: RecordingState, id: String): String? = when {
+        state is RecordingState.Starting && state.noteId == id -> state.title
         state is RecordingState.Active && state.noteId == id -> state.title
         state is RecordingState.Finishing && state.noteId == id -> state.title
         else -> null

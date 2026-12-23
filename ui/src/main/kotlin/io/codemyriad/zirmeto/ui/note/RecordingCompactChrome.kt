@@ -4,11 +4,15 @@ package io.codemyriad.zirmeto.ui.note
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -18,8 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -100,7 +106,16 @@ private fun RecordingStatusHeader(
             CompactRecordingActions(state, recording, onEvent)
         }
         if (pinRecordingBanners(state, compactRecording) && state.banners.isNotEmpty()) {
-            MeetingBanners(state, onEvent)
+            val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            val maxBannerHeight = (windowHeight * 0.4f).coerceAtLeast(96.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxBannerHeight)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                MeetingBanners(state, onEvent)
+            }
         }
         if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
     }

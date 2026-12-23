@@ -69,7 +69,7 @@ sealed interface RecordingState {
     data object Idle : RecordingState
 
     /** [start][RecordingController.start] was called; the service and the microphone are starting. */
-    data class Starting(val title: String) : RecordingState
+    data class Starting(val title: String, val noteId: String? = null) : RecordingState
 
     /**
      * The microphone records into [noteId]'s capture file. [title] is what the user typed (written to the row 500 ms

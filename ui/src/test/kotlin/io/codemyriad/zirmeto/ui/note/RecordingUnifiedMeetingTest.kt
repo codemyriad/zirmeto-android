@@ -22,8 +22,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
@@ -340,6 +342,65 @@ class RecordingUnifiedMeetingTest {
         )
     }
 
+    @Test
+    @Config(qualifiers = "en-rUS-w390dp-h430dp-xhdpi", fontScale = 2f)
+    fun largeTextJustAboveCompactThresholdKeepsOpenSettingsBannerReachable() {
+        val events = mutableListOf<NoteEvent>()
+        val state = recordingState(turns = persistentListOf()).copy(
+            mode = NoteMode.Recording(
+                RecordingBarUi(phase = RecordingPhase.NeedsPermission, elapsedMs = 0L),
+            ),
+            banners = persistentListOf(BannerSpec(BannerKind.REC_MIC_OFF)),
+        )
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = events::add)
+                }
+            }
+        }
+        rule.onNodeWithText("Open settings").performScrollTo().assertIsDisplayed().performClick()
+
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.BannerAction(BannerKind.REC_MIC_OFF.name, BannerAction.OPEN_SETTINGS)),
+                events,
+            )
+        }
+    }
+
+    @Test
+    fun retainedProvisionalSpeakerChipsStayReadOnlyUntilEditableDraftArrives() {
+        val events = mutableListOf<NoteEvent>()
+        var state by mutableStateOf(
+            recordingState(turns = makeTurns(count = 2)).copy(
+                mode = NoteMode.Queued(ahead = 0),
+            ),
+        )
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = events::add)
+                }
+            }
+        }
+        // Retained recordingLive turns have renamable=false: header speaker chip must not be clickable.
+        rule.onNodeWithTag("meeting-speaker-s1").assert(!hasClickAction())
+
+        // Once editable processing draft arrives (renamable=true), speaker chip becomes clickable.
+        rule.runOnIdle {
+            state = state.copy(
+                mode = NoteMode.Processing(processingCard()),
+                turns = makeTurns(count = 2, renamable = true),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("meeting-speaker-s1").assert(hasClickAction()).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(NoteEvent.SpeakerTap("s1")), events)
+        }
+    }
+
     private fun meterHasColor(target: Color): Boolean {
         val map = rule.onNodeWithTag("recording-levels").captureToImage().toPixelMap()
         for (x in 0 until map.width) {
@@ -368,7 +429,11 @@ class RecordingUnifiedMeetingTest {
         moments = moments,
     )
 
-    private fun makeTurns(count: Int, prefix: String = "t"): ImmutableList<TurnUi> = (0 until count).map { i ->
+    private fun makeTurns(
+        count: Int,
+        prefix: String = "t",
+        renamable: Boolean = false,
+    ): ImmutableList<TurnUi> = (0 until count).map { i ->
         val start = i * 2_000L
         TurnUi(
             id = "$prefix$i",
@@ -383,7 +448,7 @@ class RecordingUnifiedMeetingTest {
                 WordUi("spoken", start + 950L, endMs = start + 1_200L),
                 WordUi("words", start + 1_250L, endMs = start + 1_500L),
             ),
-            renamable = false,
+            renamable = renamable,
         )
     }.toImmutableList()
 

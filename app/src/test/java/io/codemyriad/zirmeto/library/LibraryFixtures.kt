@@ -205,7 +205,8 @@ internal class FakeLibraryPorts : LibraryPorts {
 
     override fun setRecordingTitle(noteId: String, title: String): Boolean {
         val current = recording.value
-        val owned = (current is RecordingState.Active && current.noteId == noteId) ||
+        val owned = (current is RecordingState.Starting && current.noteId == noteId) ||
+            (current is RecordingState.Active && current.noteId == noteId) ||
             (current is RecordingState.Finishing && current.noteId == noteId)
         if (!acceptRecordingTitle || !owned) return false
         actions += "recordingTitle $title"
