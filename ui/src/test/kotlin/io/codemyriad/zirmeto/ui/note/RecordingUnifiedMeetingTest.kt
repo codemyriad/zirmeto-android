@@ -3,6 +3,7 @@ package io.codemyriad.zirmeto.ui.note
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -28,6 +29,7 @@ import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.TurnUi
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.components.WordUi
 import io.codemyriad.zirmeto.ui.format.BatteryUi
 import io.codemyriad.zirmeto.ui.format.FIXED_ZONE
@@ -36,6 +38,7 @@ import io.codemyriad.zirmeto.ui.format.ProvideFixedFormat
 import io.codemyriad.zirmeto.ui.format.StageUi
 import io.codemyriad.zirmeto.ui.format.TimeLeftUi
 import io.codemyriad.zirmeto.ui.recording.RecordingPhase
+import io.codemyriad.zirmeto.ui.theme.DarkColors
 import io.codemyriad.zirmeto.ui.theme.LightColors
 import io.codemyriad.zirmeto.ui.theme.SpeakerTone
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
@@ -308,9 +311,49 @@ class RecordingUnifiedMeetingTest {
         rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "fr-rFR-w360dp-h844dp-xhdpi")
+    fun narrowFrenchRecordingMeterRendersNewestFreshSampleInLightAndDark() {
+        val newestSpike = WaveformLevels(
+            bars = (List(55) { 0f } + listOf(1f)).toImmutableList(),
+            capturedMs = 1_000L,
+        )
+        val state = recordingState(turns = persistentListOf(), levels = newestSpike)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            ZirmetoTheme(darkTheme = dark) {
+                ProvideFixedFormat(locale = Locale.FRENCH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        assertTrue(
+            "Newest fresh bar must be drawn in light mode on narrow French screen",
+            meterHasColor(LightColors.recordInk),
+        )
+
+        rule.runOnIdle { dark = true }
+        rule.waitForIdle()
+        assertTrue(
+            "Newest fresh bar must be drawn in dark mode on narrow French screen",
+            meterHasColor(DarkColors.recordInk),
+        )
+    }
+
+    private fun meterHasColor(target: Color): Boolean {
+        val map = rule.onNodeWithTag("recording-levels").captureToImage().toPixelMap()
+        for (x in 0 until map.width) {
+            for (y in 0 until map.height) {
+                if (map[x, y] == target) return true
+            }
+        }
+        return false
+    }
+
     private fun recordingState(
         turns: ImmutableList<TurnUi>,
         moments: ImmutableList<MarkedMomentUi> = persistentListOf(),
+        levels: WaveformLevels = WaveformLevels.Empty,
     ): NoteUiState = NoteUiState(
         noteId = "rec-1",
         title = "Weekly sync",
@@ -318,6 +361,7 @@ class RecordingUnifiedMeetingTest {
             RecordingBarUi(
                 phase = RecordingPhase.Recording,
                 elapsedMs = 45_000L,
+                levels = levels,
             ),
         ),
         turns = turns,

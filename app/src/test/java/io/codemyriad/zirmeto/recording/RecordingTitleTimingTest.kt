@@ -2,12 +2,14 @@ package io.codemyriad.zirmeto.recording
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -161,6 +163,50 @@ class RecordingTitleTimingTest {
         assertTrue(controller.state.value is RecordingState.Ended)
         assertEquals(listOf("Initial title", "Renamed during handoff"), notes.written)
         assertEquals(1, notes.finishes)
+    }
+
+    @Test fun setTitleAdmissionIsAtomicPerNoteIdAndDeclinesAfterEnded() = runTest {
+        val notes = TitleNotes(folder.newFolder())
+        val controller = recorder(notes)
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+        val active = controller.state.value as RecordingState.Active
+
+        assertFalse(controller.setTitle("Wrong note", expectedNoteId = "other-note"))
+        assertTrue(controller.setTitle("Right note", expectedNoteId = active.noteId))
+
+        controller.finish("Right note")
+        controller.finish("Duplicate finish")
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertFalse(controller.setTitle("Too late", expectedNoteId = active.noteId))
+        assertEquals(listOf("Right note"), notes.written)
+        assertEquals(1, notes.finishes)
+    }
+
+    @Test fun dismissingEndedImmediatelyDoesNotGetOverwrittenByPreviousCleanup() = runTest {
+        val notes = TitleNotes(folder.newFolder())
+        val controller = recorder(notes)
+        val dismissed = CompletableDeferred<Unit>()
+        val collector = backgroundScope.launch {
+            controller.state.collect { state ->
+                if (state is RecordingState.Ended && !dismissed.isCompleted) {
+                    controller.dismissEnded()
+                    dismissed.complete(Unit)
+                }
+            }
+        }
+        assertTrue(controller.start("First meeting"))
+        runCurrent()
+
+        controller.finish("First meeting")
+        runCurrent()
+        dismissed.await()
+        runCurrent()
+
+        assertEquals(RecordingState.Idle, controller.state.value)
+        collector.cancel()
     }
 
     private fun TestScope.recorder(

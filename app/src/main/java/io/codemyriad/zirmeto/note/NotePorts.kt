@@ -128,7 +128,7 @@ interface NotePorts {
     val liveTranscript: Flow<RecordingLiveTranscript?> get() = flow { emit(null) }
     val notices: Flow<NoticeFacts>
 
-    fun setRecordingTitle(title: String) = Unit
+    fun setRecordingTitle(noteId: String, title: String): Boolean = false
 
     fun pauseRecording() = Unit
 
@@ -614,7 +614,8 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override val recordingLevels: Flow<WaveformLevels> = flow { emitAll(graph.recording.levels) }
     override val liveTranscript: Flow<RecordingLiveTranscript?> get() = graph.recordingLiveBoard.state
 
-    override fun setRecordingTitle(title: String) = graph.recording.setTitle(title)
+    override fun setRecordingTitle(noteId: String, title: String): Boolean =
+        graph.recording.setTitle(title, expectedNoteId = noteId)
 
     override fun pauseRecording() = graph.recording.pause()
 

@@ -343,13 +343,110 @@ class NoteViewModelRecordingTest {
         }
     }
 
+    @Test
+    fun renameConfirmedFallsBackToRepositoryWhenControllerDeclines() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote(title = "Before")
+            recording.value = activeRecording(title = "Before")
+            acceptRecordingTitle = false
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        viewModel.onEvent(NoteEvent.RenameConfirmed("After race"))
+        advanceUntilIdle()
+
+        assertTrue("rename:$NOTE:After race" in ports.calls)
+        assertTrue(ports.recordingCalls.none { it.startsWith("setRecordingTitle:") })
+    }
+
+    @Test
+    fun queuedBeforeEndedThenDequeuedReturnsToAudioOnlyInsteadOfSaving() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        // Room publishes QUEUED before Ended(TRANSCRIBE) arrives.
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
+        )
+        ports.setJob(
+            JobEntity(
+                noteId = NOTE,
+                seq = 1L,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.QUEUED,
+                doneMs = 0L,
+                totalMs = 30_000L,
+                enqueuedAt = 0L,
+                updatedAt = 0L,
+            ),
+            phase = null,
+        )
+        advanceUntilIdle()
+
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.mode is NoteMode.Queued)
+
+        // User removes queued job -> must return to AudioOnly, never stale Saving.
+        ports.setJob(null, phase = null)
+        advanceUntilIdle()
+
+        assertEquals(NoteMode.AudioOnly, viewModel.state.value.mode)
+    }
+
+    @Test
+    fun openingNoteAfterEmptyCaptureEndedStillSurfacesFailureBanner() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = null
+            recording.value = RecordingState.Ended(
+                noteId = null,
+                outcome = RecordingOutcome.MicrophoneFailed,
+                failedNoteId = NOTE,
+            )
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        val failedMode = viewModel.state.value.mode as NoteMode.Recording
+        assertEquals(RecordingPhase.Failed, failedMode.recording.phase)
+        assertEquals(listOf(BannerKind.REC_MIC_FAILED), viewModel.state.value.banners.map { it.kind })
+        assertTrue("dismissRecordingEnded" in ports.recordingCalls)
+    }
+
+    @Test
+    fun openingNoteAfterAskConsentEndedStillPromptsModelDownload() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
+            missingModels = true
+        }
+        val viewModel = open(ports)
+
+        viewModel.effects.test {
+            advanceUntilIdle()
+            assertEquals(NoteEffect.OpenModelDownload(ModelDownloadKey(NOTE)), awaitItem())
+        }
+        assertTrue("dismissRecordingEnded" in ports.recordingCalls)
+    }
+
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
         val recordingCalls = mutableListOf<String>()
         var missingModels = false
+        var acceptRecordingTitle = true
 
-        override fun setRecordingTitle(title: String) {
+        override fun setRecordingTitle(noteId: String, title: String): Boolean {
+            val current = recording.value
+            val owned = (current is RecordingState.Active && current.noteId == noteId) ||
+                (current is RecordingState.Finishing && current.noteId == noteId)
+            if (!acceptRecordingTitle || !owned) return false
             recordingCalls += "setRecordingTitle:$title"
+            return true
         }
 
         override fun pauseRecording() {

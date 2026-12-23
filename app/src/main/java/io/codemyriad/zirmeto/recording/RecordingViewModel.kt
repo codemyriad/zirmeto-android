@@ -101,7 +101,9 @@ class GraphRecordingPorts(private val graph: AppGraph) : RecordingPorts {
 
     override fun start(title: String): Boolean = controller.start(title)
 
-    override fun setTitle(title: String) = controller.setTitle(title)
+    override fun setTitle(title: String) {
+        controller.setTitle(title)
+    }
 
     override fun pause() = controller.pause()
 

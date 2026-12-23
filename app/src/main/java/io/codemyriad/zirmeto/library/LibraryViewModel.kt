@@ -497,9 +497,7 @@ class LibraryViewModel(
 
     private fun confirmRename(id: String, title: String) {
         saved[KEY_DIALOG] = null
-        if (activeNoteId(ports.recording.value) == id) {
-            ports.setRecordingTitle(title)
-        } else {
+        if (!ports.setRecordingTitle(id, title)) {
             launch { ports.rename(id, title) }
         }
     }

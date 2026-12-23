@@ -385,12 +385,14 @@ class NoteViewModel(
         launch { closeWhenGone() }
         launch { followRecordingEnded() }
         launch {
-            details.collect { loaded ->
+            combine(
+                details,
+                local.map { it.awaitingTranscription }.distinctUntilChanged(),
+            ) { loaded, awaiting ->
                 val detail = loaded?.details
-                val ready = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
-                if (local.value.awaitingTranscription && ready) {
-                    local.update { it.copy(awaitingTranscription = false) }
-                }
+                awaiting && (detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT)
+            }.collect { clear ->
+                if (clear) local.update { it.copy(awaitingTranscription = false) }
             }
         }
         launch { followPlayer() }
@@ -857,9 +859,7 @@ class NoteViewModel(
             is NoteEvent.SheetAction -> launch { sheetAction(event.action) }
             is NoteEvent.RenameConfirmed -> {
                 local.update { it.copy(dialog = null) }
-                if (activeNoteId(ports.recording.value) == noteId) {
-                    ports.setRecordingTitle(event.title)
-                } else {
+                if (!ports.setRecordingTitle(noteId, event.title)) {
                     launch { ports.rename(noteId, event.title) }
                 }
             }
@@ -2257,14 +2257,14 @@ class NoteViewModel(
     }
 
     private suspend fun followRecordingEnded() {
-        var sawOwn = false
         var lastElapsedMs = 0L
+        var lastConsumed: RecordingState.Ended? = null
         ports.recording.collect { recorder ->
             val endedForThisNote = recorder is RecordingState.Ended &&
                 (recorder.noteId == noteId || recorder.failedNoteId == noteId)
             when {
                 activeNoteId(recorder) == noteId -> {
-                    sawOwn = true
+                    lastConsumed = null
                     lastElapsedMs = when (recorder) {
                         is RecordingState.Active -> recorder.elapsedMs
                         is RecordingState.Finishing -> recorder.elapsedMs
@@ -2277,8 +2277,8 @@ class NoteViewModel(
                         local.update { it.copy(recordingEnded = null, lastTitle = title) }
                     }
                 }
-                endedForThisNote && sawOwn -> {
-                    sawOwn = false
+                endedForThisNote && recorder != lastConsumed -> {
+                    lastConsumed = recorder
                     ports.dismissRecordingEnded()
                     handleRecordingOutcome(recorder.outcome, lastElapsedMs)
                 }
@@ -2290,7 +2290,11 @@ class NoteViewModel(
         when (outcome) {
             is RecordingOutcome.Saved -> {
                 if (outcome.next == AfterFinish.TRANSCRIBE) {
-                    local.update { it.copy(awaitingTranscription = true, lastElapsedMs = elapsedMs) }
+                    val detail = details.value?.details
+                    val alreadyHandedOff = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
+                    if (!alreadyHandedOff) {
+                        local.update { it.copy(awaitingTranscription = true, lastElapsedMs = elapsedMs) }
+                    }
                 } else if (outcome.next == AfterFinish.ASK_CONSENT &&
                     runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
                 ) {

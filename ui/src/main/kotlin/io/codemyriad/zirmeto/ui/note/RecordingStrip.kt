@@ -191,6 +191,7 @@ private fun CompactRecordingLevels(
     Canvas(
         modifier
             .height(22.dp)
+            .testTag("recording-levels")
             .clearAndSetSemantics {
                 contentDescription = description
                 role = Role.Image
@@ -222,11 +223,16 @@ private fun DrawScope.drawCompactBars(
     val count = bars.size
     if (count == 0) return
     val gap = 2.dp.toPx()
-    val width = ((size.width - (count - 1) * gap) / count).coerceAtLeast(1.dp.toPx())
+    val minWidth = 1.dp.toPx()
+    val maxFit = floor((size.width + gap) / (minWidth + gap)).toInt().coerceAtLeast(1)
+    val visibleCount = minOf(count, maxFit)
+    val start = count - visibleCount
+    val width = ((size.width - (visibleCount - 1) * gap) / visibleCount).coerceAtLeast(minWidth)
     val maxBarDp = 20
     val radius = CornerRadius(1.dp.toPx())
-    for (index in floor(-offset).toInt() - 1..ceil(count - offset).toInt()) {
-        val x = (index + offset) * (width + gap)
+    for (slot in floor(-offset).toInt() - 1..ceil(visibleCount - offset).toInt()) {
+        val index = start + slot
+        val x = (slot + offset) * (width + gap)
         if (x + width <= 0f || x >= size.width) continue
         val level = when {
             index == count - 1 -> newest

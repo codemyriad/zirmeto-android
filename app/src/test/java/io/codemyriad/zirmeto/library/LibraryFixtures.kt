@@ -201,8 +201,15 @@ internal class FakeLibraryPorts : LibraryPorts {
         return RenameOutcome.Renamed
     }
 
-    override fun setRecordingTitle(title: String) {
+    var acceptRecordingTitle = true
+
+    override fun setRecordingTitle(noteId: String, title: String): Boolean {
+        val current = recording.value
+        val owned = (current is RecordingState.Active && current.noteId == noteId) ||
+            (current is RecordingState.Finishing && current.noteId == noteId)
+        if (!acceptRecordingTitle || !owned) return false
         actions += "recordingTitle $title"
+        return true
     }
 
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean {

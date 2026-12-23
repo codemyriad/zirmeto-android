@@ -164,21 +164,39 @@ class RecordingController(private val parts: Parts) {
         return true
     }
 
-    /** The title field changed: the state keeps [title] as typed, and the row gets it 500 ms after the last change. */
-    fun setTitle(title: String) {
+    /**
+     * Updates the title when the controller owns the capture (and matches [expectedNoteId] if supplied). Returns
+     * `true` if the controller accepted the edit, or `false` if capture already ended or belongs to another note so
+     * callers can fall back to repository rename.
+     */
+    fun setTitle(title: String, expectedNoteId: String? = null): Boolean {
+        var accepted = false
         var schedule = false
         mutableState.update { current ->
-            when (current) {
-                is RecordingState.Starting -> current.copy(title = title)
-                is RecordingState.Active -> {
-                    schedule = true
-                    current.copy(title = title)
-                }
-                is RecordingState.Finishing -> current.copy(title = title, titleFinal = true)
-                else -> current
-            }
+            val updated = updatedTitleState(current, title, expectedNoteId)
+            accepted = updated != null
+            schedule = updated is RecordingState.Active
+            updated ?: current
         }
         if (schedule) work { scheduleTitle() }
+        return accepted
+    }
+
+    private fun updatedTitleState(
+        current: RecordingState,
+        title: String,
+        expectedNoteId: String?,
+    ): RecordingState? = when (current) {
+        is RecordingState.Starting -> if (expectedNoteId == null) current.copy(title = title) else null
+        is RecordingState.Active ->
+            if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
+        is RecordingState.Finishing ->
+            if (expectedNoteId == null || current.noteId == expectedNoteId) {
+                current.copy(title = title, titleFinal = true)
+            } else {
+                null
+            }
+        else -> null
     }
 
     fun pause() = controlCapture { mic ->
@@ -448,6 +466,7 @@ class RecordingController(private val parts: Parts) {
         // Claim both the capture and the title before any suspension. Other controls cannot touch the stopping mic.
         capture = null
         var stopEntered = false
+        var cleanedUp = false
         var kept: String? = current.noteId
         var persistedTitle: String? = null
         var savedNotes: RecordingNotes? = null
@@ -482,18 +501,25 @@ class RecordingController(private val parts: Parts) {
                 }
                 if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
             }
+            releaseEndingResources()
+            cleanedUp = true
             val ended = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
             transitionToEnded(savedNotes, current.noteId, persistedTitle, ended)
         } finally {
             // If title cancellation failed before stop(), this owner must still release the capture it claimed.
             if (!stopEntered) guarded("release the recording") { mic.release() }
-            parts.platform.releaseWakeLock()
-            active.value = null
-            service.value = Service.IDLE
-            if (mutableState.value !is RecordingState.Ended) {
-                mutableState.value = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
+            if (!cleanedUp) releaseEndingResources()
+            val state = mutableState.value
+            if (state is RecordingState.Finishing && state.noteId == current.noteId) {
+                mutableState.compareAndSet(state, RecordingState.Ended(kept, outcome, failedNoteId = current.noteId))
             }
         }
+    }
+
+    private fun releaseEndingResources() {
+        parts.platform.releaseWakeLock()
+        active.value = null
+        service.value = Service.IDLE
     }
 
     private suspend fun saveRecording(
@@ -517,8 +543,8 @@ class RecordingController(private val parts: Parts) {
         var persisted = initialPersisted
         while (true) {
             val state = mutableState.value
-            val finishing = (state as? RecordingState.Finishing)?.takeIf { it.noteId == noteId }
-            val renamed = finishing != null && finishing.title != persisted
+            val finishing = (state as? RecordingState.Finishing)?.takeIf { it.noteId == noteId } ?: return
+            val renamed = finishing.title != persisted
             if (notes != null && persisted != null && renamed) {
                 var wrote = false
                 guarded("save the final title") {

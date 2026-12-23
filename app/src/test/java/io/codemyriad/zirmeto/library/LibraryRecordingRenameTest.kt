@@ -69,4 +69,20 @@ class LibraryRecordingRenameTest {
             ports.actions.none { it.startsWith("rename active-1 ") },
         )
     }
+
+    @Test
+    fun libraryRenameFallsBackToRoomWhenControllerDeclinesAfterEnding() = runTest(dispatcher) {
+        val ports = FakeLibraryPorts().apply {
+            acceptRecordingTitle = false
+        }
+        val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onEvent(LibraryEvent.RenameConfirmed("active-1", "Renamed after finish"))
+        advanceUntilIdle()
+
+        assertTrue("rename active-1 Renamed after finish" in ports.actions)
+        assertTrue(ports.actions.none { it.startsWith("recordingTitle ") })
+    }
 }
