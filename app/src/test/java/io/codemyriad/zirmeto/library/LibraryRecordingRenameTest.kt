@@ -125,12 +125,12 @@ class LibraryRecordingRenameTest {
         }
         val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
         backgroundScope.launch { viewModel.state.collect {} }
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(SnackbarKind.RENAME_FAILED, viewModel.state.value.snackbar?.kind)
 
         viewModel.onEvent(LibraryEvent.Undo)
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue("retryRecordingTitle rec-1" in ports.actions)
     }
