@@ -12,7 +12,8 @@ plugins {
 // Bundle invocations use the same native inputs with ABI delivery controlled by the bundle itself.
 val abiApks = !providers.gradleProperty("zirmetoBundle").map { it.toBooleanStrict() }.getOrElse(false)
 
-fun localEncoder(name: String) = providers.gradleProperty(name).map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
+fun localEncoder(name: String) =
+    providers.gradleProperty(name).map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
 
 val openclApp = localEncoder("galaxyApp")
 val xclipseApp = localEncoder("xclipseApp")
