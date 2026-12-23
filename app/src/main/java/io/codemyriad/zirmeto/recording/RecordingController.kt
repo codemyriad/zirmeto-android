@@ -513,12 +513,7 @@ class RecordingController(private val parts: Parts) {
         var kept: String? = current.noteId
         var persistedTitle: String? = null
         var savedNotes: RecordingNotes? = null
-        var outcome = when (stop) {
-            Stop.SPACE -> RecordingOutcome.StoppedForSpace
-            Stop.FILE_LIMIT -> RecordingOutcome.StoppedAtFileLimit
-            Stop.MICROPHONE -> RecordingOutcome.MicrophoneFailed
-            Stop.USER -> RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY)
-        }
+        var outcome = initialOutcome(stop)
         try {
             policy?.cancel()
             policy = null
@@ -539,8 +534,14 @@ class RecordingController(private val parts: Parts) {
                 kept = null
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
-                persistedTitle = saveRecording(notes, current.noteId, typed, mic.elapsedMs)
-                if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
+                val saved = saveRecording(notes, current.noteId, typed, mic.elapsedMs)
+                persistedTitle = saved.persistedTitle
+                if (!saved.finished) {
+                    kept = null
+                    outcome = RecordingOutcome.MicrophoneFailed
+                } else if (outcome is RecordingOutcome.Saved) {
+                    outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
+                }
             }
             releaseEndingResources()
             cleanedUp = true
@@ -557,25 +558,40 @@ class RecordingController(private val parts: Parts) {
         }
     }
 
+    private fun initialOutcome(stop: Stop): RecordingOutcome = when (stop) {
+        Stop.SPACE -> RecordingOutcome.StoppedForSpace
+        Stop.FILE_LIMIT -> RecordingOutcome.StoppedAtFileLimit
+        Stop.MICROPHONE -> RecordingOutcome.MicrophoneFailed
+        Stop.USER -> RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY)
+    }
+
     private fun releaseEndingResources() {
         parts.platform.releaseWakeLock()
         active.value = null
         service.value = Service.IDLE
     }
 
+    private data class SaveResult(val persistedTitle: String?, val finished: Boolean)
+
     private suspend fun saveRecording(
         notes: RecordingNotes,
         noteId: String,
         typed: String,
         elapsedMs: Long,
-    ): String? {
+    ): SaveResult {
         var persisted = tryPersistFinalTitle(notes, noteId, typed)
-        guarded("save the recording") { notes.finish(noteId, elapsedMs) }
-        val afterFinish = latestFinishingTitle(noteId, persisted ?: typed)
-        if (afterFinish != persisted) {
-            tryPersistFinalTitle(notes, noteId, afterFinish)?.let { persisted = it }
+        var finished = false
+        guarded("save the recording") {
+            notes.finish(noteId, elapsedMs)
+            finished = true
         }
-        return persisted
+        if (finished) {
+            val afterFinish = latestFinishingTitle(noteId, persisted ?: typed)
+            if (afterFinish != persisted) {
+                tryPersistFinalTitle(notes, noteId, afterFinish)?.let { persisted = it }
+            }
+        }
+        return SaveResult(persisted, finished)
     }
 
     private suspend fun transitionToEnded(

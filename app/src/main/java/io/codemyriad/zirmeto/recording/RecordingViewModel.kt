@@ -170,6 +170,7 @@ class RecordingViewModel(
 
     private val micDenied: StateFlow<Boolean> = saved.getStateFlow(KEY_MIC_DENIED, false)
     private val pendingStart: StateFlow<Boolean> = saved.getStateFlow(KEY_PENDING_START, false)
+    private val pendingTitle: StateFlow<String> = saved.getStateFlow(KEY_PENDING_TITLE, "")
 
     /** A failed end that the screen still shows, with the note it saved (if any). */
     private val ended = MutableStateFlow<Pair<RecordingOutcome, String?>?>(null)
@@ -179,8 +180,14 @@ class RecordingViewModel(
     private var sawCapture = returnOnly
     private var leaving = false
 
-    private val flags = combine(micDenied, pendingStart, ended, format) { denied, pending, ended, format ->
-        Flags(denied, pending, ended, format)
+    private val flags = combine(
+        micDenied,
+        pendingStart,
+        ended,
+        format,
+        pendingTitle,
+    ) { denied, pending, ended, format, title ->
+        Flags(denied, pending, ended, format, title)
     }
 
     private val liveTurns: Flow<ImmutableList<TurnUi>> = combine(
@@ -206,6 +213,7 @@ class RecordingViewModel(
         val pendingStart: Boolean,
         val ended: Pair<RecordingOutcome, String?>?,
         val format: CaptureFormat?,
+        val pendingTitle: String,
     )
 
     private data class LiveTarget(val noteId: String?, val active: Boolean)
@@ -281,7 +289,7 @@ class RecordingViewModel(
         val format = active?.format ?: flags.format ?: defaultFormat()
         return RecordingUiState(
             phase = phase(recorder, flags),
-            title = titleOf(recorder),
+            title = titleOf(recorder, flags),
             elapsedMs = elapsedOf(recorder),
             levels = levels,
             format = if (format == CaptureFormat.OPUS) CaptureFormatUi.OPUS else CaptureFormatUi.M4A,
@@ -313,11 +321,11 @@ class RecordingViewModel(
         }
     }
 
-    private fun titleOf(recorder: RecordingState): String = when (recorder) {
+    private fun titleOf(recorder: RecordingState, flags: Flags): String = when (recorder) {
         is RecordingState.Starting -> recorder.title
         is RecordingState.Active -> recorder.title
         is RecordingState.Finishing -> recorder.title
-        else -> ""
+        else -> flags.pendingTitle
     }
 
     private fun elapsedOf(recorder: RecordingState): Long = when (recorder) {
@@ -369,18 +377,26 @@ class RecordingViewModel(
     }
 
     private fun startCapture() {
+        val title = pendingTitle.value
         saved[KEY_PENDING_START] = false
         saved[KEY_MIC_DENIED] = false
+        saved[KEY_PENDING_TITLE] = ""
         ended.value = null
         ports.dismissEnded()
-        ports.start("")
+        ports.start(title)
     }
 
     // Events. ----------------------------------------------------------------------------------------------------
 
     fun onEvent(event: RecordingEvent) {
         when (event) {
-            is RecordingEvent.Title -> ports.setTitle(event.text)
+            is RecordingEvent.Title -> {
+                if (ports.state.value.inProgress) {
+                    ports.setTitle(event.text)
+                } else {
+                    saved[KEY_PENDING_TITLE] = event.text
+                }
+            }
             RecordingEvent.PauseResume -> {
                 val active = ports.state.value as? RecordingState.Active ?: return
                 if (active.pause != null) ports.resume() else ports.pause()
@@ -492,6 +508,7 @@ class RecordingViewModel(
         private const val KEY_ENTERED = "entered"
         private const val KEY_PENDING_START = "pendingStart"
         private const val KEY_MIC_DENIED = "micDenied"
+        private const val KEY_PENDING_TITLE = "pendingTitle"
         private const val KEY_PREFILLED = "prefilled"
     }
 }

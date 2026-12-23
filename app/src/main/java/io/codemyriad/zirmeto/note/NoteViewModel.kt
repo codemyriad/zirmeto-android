@@ -684,14 +684,37 @@ class NoteViewModel(
         }
 
     private fun modeOf(details: NoteDetails, core: Core, live: Live, ui: Local): NoteMode {
-        NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels)?.let { return it }
+        val recording = NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels)
+        val failedSave = ui.recordingEnded != null && details.note.audioKind == AudioKind.LIVE_CAPTURE
         val awaitingHandoff = ui.awaitingTranscription && details.job == null &&
             details.note.audioKind != AudioKind.DOCUMENT
-        return if (awaitingHandoff) {
-            NoteMode.Recording(RecordingBarUi(phase = RecordingPhase.Stopping, elapsedMs = ui.lastElapsedMs))
-        } else {
-            core.mode
+        return when {
+            recording != null -> recording
+            failedSave -> NoteMode.Recording(
+                RecordingBarUi(phase = RecordingPhase.Failed, elapsedMs = ui.lastElapsedMs),
+            )
+            awaitingHandoff -> NoteMode.Recording(
+                RecordingBarUi(phase = RecordingPhase.Stopping, elapsedMs = ui.lastElapsedMs),
+            )
+            else -> core.mode
         }
+    }
+
+    private fun recordingBanners(
+        audioKind: AudioKind,
+        recording: RecordingState,
+        ended: RecordingOutcome?,
+    ): List<BannerSpec> = if (ended == RecordingOutcome.MicrophoneFailed && audioKind == AudioKind.LIVE_CAPTURE) {
+        listOf(
+            BannerSpec(
+                kind = BannerKind.REC_MIC_FAILED,
+                args = BannerArgs(noAudioSaved = true),
+                actions = persistentListOf(BannerAction.BACK_TO_LIBRARY),
+                announce = true,
+            ),
+        )
+    } else {
+        Notices.recording(state = recording, micOff = false, ended = ended)
     }
 
     private fun loading() = NoteUiState(noteId, "", mode = NoteMode.Loading)
@@ -759,7 +782,7 @@ class NoteViewModel(
         val facts = live.facts
         val list = mutableListOf<BannerSpec>()
         if (mode is NoteMode.Recording || ui.recordingEnded != null) {
-            list += Notices.recording(state = live.recording, micOff = false, ended = ui.recordingEnded)
+            list += recordingBanners(note.audioKind, live.recording, ui.recordingEnded)
         }
         when (mode) {
             NoteMode.AudioOnly -> {

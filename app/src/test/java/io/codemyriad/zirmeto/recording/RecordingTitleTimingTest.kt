@@ -447,6 +447,34 @@ class RecordingTitleTimingTest {
         assertEquals(listOf("Initial title", "Always fails"), notes.written)
     }
 
+    @Test fun throwingNotesFinishDoesNotQueueTranscriptionOrReportSaved() = runTest {
+        var handoffCalled = false
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onFinish = { throw IOException("db finish failed") },
+        )
+        val controller = recorder(
+            notes = notes,
+            handoff = TranscriptionHandoff {
+                handoffCalled = true
+                true
+            },
+        )
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+        val active = controller.state.value as RecordingState.Active
+
+        controller.finish("Weekly sync")
+        runCurrent()
+
+        val ended = controller.state.value as RecordingState.Ended
+        assertEquals(null, ended.noteId)
+        assertEquals(active.noteId, ended.failedNoteId)
+        assertEquals(RecordingOutcome.MicrophoneFailed, ended.outcome)
+        assertEquals(false, handoffCalled)
+        assertEquals(0, notes.finishes)
+    }
+
     private fun TestScope.recorder(
         notes: TitleNotes,
         handoff: TranscriptionHandoff = TranscriptionHandoff { true },

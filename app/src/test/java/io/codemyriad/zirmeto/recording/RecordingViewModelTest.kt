@@ -175,6 +175,29 @@ class RecordingViewModelTest {
     }
 
     @Test
+    fun renameWhilePermissionDeniedIsPreservedWhenPermissionIsGranted() = runTest(dispatcher) {
+        ports.asked = true
+        val viewModel = viewModel(sdkInt = 34)
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = false, notificationsGranted = false)
+            advanceUntilIdle()
+            assertEquals(RecordingEffect.RequestPermissions(listOf(RecordingViewModel.RECORD_AUDIO)), awaitItem())
+        }
+        viewModel.onPermissionResult(micGranted = false, askedNotifications = false)
+        advanceUntilIdle()
+        assertEquals(RecordingPhase.NeedsPermission, viewModel.state.value.phase)
+
+        viewModel.onEvent(RecordingEvent.Title("Planned sync"))
+        advanceUntilIdle()
+        assertEquals("Planned sync", viewModel.state.value.title)
+        assertTrue(ports.actions.isEmpty())
+
+        viewModel.onResume(micGranted = true)
+        advanceUntilIdle()
+        assertEquals(listOf("dismissEnded", "start Planned sync"), ports.actions)
+    }
+
+    @Test
     fun belowApi33OnlyTheMicrophoneIsAsked() = runTest(dispatcher) {
         val viewModel = viewModel(sdkInt = 32)
         viewModel.effects.test {
