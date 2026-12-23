@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.recording
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -472,19 +473,115 @@ class RecordingTitleTimingTest {
         assertEquals(null, failed.noteId)
         assertEquals(active.noteId, failed.failedNoteId)
         assertEquals(RecordingOutcome.SaveFailed(elapsedMs = 0L, transcribe = true), failed.outcome)
+        assertEquals(
+            RecordingOutcome.SaveFailed(elapsedMs = 0L, transcribe = true),
+            controller.failedFinalizations.value[active.noteId],
+        )
         assertEquals(false, handoffCalled)
         assertEquals(0, notes.finishes)
 
         // Retrying finalisation after the DB recovers finishes the row and queues transcription.
         failFinish = false
-        controller.retryFinalize(active.noteId)
+        val after = controller.retryFinalize(active.noteId)
         runCurrent()
 
-        val recovered = controller.state.value as RecordingState.Ended
-        assertEquals(active.noteId, recovered.noteId)
-        assertEquals(RecordingOutcome.Saved(AfterFinish.TRANSCRIBE), recovered.outcome)
+        assertEquals(AfterFinish.TRANSCRIBE, after)
+        assertNull(controller.failedFinalizations.value[active.noteId])
         assertEquals(true, handoffCalled)
         assertEquals(1, notes.finishes)
+    }
+
+    @Test fun retryFinalizePreservesNewerRenameMadeOnFailedMeetingScreen() = runTest {
+        val finishEntered = CompletableDeferred<Unit>()
+        val releaseFinish = CompletableDeferred<Unit>()
+        var failFinish = true
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onFinish = {
+                if (failFinish) {
+                    finishEntered.complete(Unit)
+                    releaseFinish.await()
+                    throw IOException("db finish failed")
+                }
+            },
+        )
+        val controller = recorder(notes)
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+        val active = controller.state.value as RecordingState.Active
+
+        controller.finish("Weekly sync")
+        runCurrent()
+        finishEntered.await()
+
+        // Rename arrives while finish() is suspended; finish() then fails.
+        controller.setTitle("Rename during finish")
+        releaseFinish.complete(Unit)
+        runCurrent()
+        assertTrue(active.noteId in controller.failedFinalizations.value)
+
+        // User renames the meeting on the failed meeting screen directly in the repository.
+        notes.currentDbTitle = "Newer failed-screen rename"
+        failFinish = false
+        val after = controller.retryFinalize(active.noteId)
+        runCurrent()
+
+        assertEquals(AfterFinish.TRANSCRIBE, after)
+        assertEquals("Newer failed-screen rename", notes.currentDbTitle)
+        assertEquals(1, notes.finishes)
+        assertNull(controller.failedFinalizations.value[active.noteId])
+    }
+
+    @Test fun retryFinalizeSuspendedDoesNotOverwriteConcurrentNewRecording() = runTest {
+        var failFinish = true
+        val retryEntered = CompletableDeferred<Unit>()
+        val releaseRetry = CompletableDeferred<Unit>()
+        var gateRetry = false
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onFinish = {
+                if (failFinish) throw IOException("db finish failed")
+                if (gateRetry) {
+                    gateRetry = false
+                    retryEntered.complete(Unit)
+                    releaseRetry.await()
+                }
+            },
+        )
+        val controller = recorder(notes)
+        assertTrue(controller.start("First meeting"))
+        runCurrent()
+        val firstNoteId = (controller.state.value as RecordingState.Active).noteId
+
+        controller.finish("First meeting")
+        runCurrent()
+        assertTrue(firstNoteId in controller.failedFinalizations.value)
+        controller.dismissEnded()
+
+        failFinish = false
+        gateRetry = true
+        val retryDeferred = async { controller.retryFinalize(firstNoteId) }
+        runCurrent()
+        retryEntered.await()
+
+        // Start a brand-new recording while retryFinalize(firstNoteId) is still suspended.
+        assertTrue(controller.start("Second meeting"))
+        runCurrent()
+        val secondActive = controller.state.value as RecordingState.Active
+        assertEquals("Second meeting", secondActive.title)
+        assertEquals("note-2", secondActive.noteId)
+
+        // Release retryFinalize(firstNoteId): it must finish noteA without touching noteB's Active state.
+        releaseRetry.complete(Unit)
+        val after = retryDeferred.await()
+        runCurrent()
+
+        assertEquals(AfterFinish.TRANSCRIBE, after)
+        assertNull(controller.failedFinalizations.value[firstNoteId])
+        assertTrue(firstNoteId in notes.finishedIds)
+        val stateAfter = controller.state.value as RecordingState.Active
+        assertEquals(secondActive.noteId, stateAfter.noteId)
+        assertEquals("Second meeting", stateAfter.title)
     }
 
     private fun TestScope.recorder(
@@ -516,12 +613,15 @@ class RecordingTitleTimingTest {
         private val onFinish: suspend () -> Unit = {},
     ) : RecordingNotes {
         val written = mutableListOf<String>()
+        val finishedIds = mutableListOf<String>()
         var currentDbTitle: String? = null
         var finishes = 0
+        private var created = 0
 
         override suspend fun create(title: String, createdAt: Long, format: CaptureFormat): String {
+            val id = if (created++ == 0) "note" else "note-$created"
             currentDbTitle = title
-            return "note"
+            return id
         }
 
         override fun directory(noteId: String): File = root
@@ -541,6 +641,7 @@ class RecordingTitleTimingTest {
         override suspend fun finish(noteId: String, durationMs: Long) {
             onFinish()
             finishes++
+            finishedIds += noteId
         }
 
         override suspend fun discard(noteId: String) = Unit

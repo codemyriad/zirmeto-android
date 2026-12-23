@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The one recording of the process (architecture 5.8): the [MicrophoneCapture], [state], [levels] and the 1 s policy
@@ -90,11 +91,16 @@ class RecordingController(private val parts: Parts) {
     private val timing = parts.timing
     private val mutableState = MutableStateFlow<RecordingState>(RecordingState.Idle)
     private val mutableTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
+    private val mutableFailedFinalizations = MutableStateFlow<Map<String, RecordingOutcome.SaveFailed>>(emptyMap())
     private val active = MutableStateFlow<String?>(null)
     private val service = MutableStateFlow(Service.IDLE)
 
     /** Serialises start and end: a Finish during the start waits for it. */
     private val operations = Mutex()
+
+    /** Serialises finalisation retries independently of [operations] so retries never block or overwrite [start]. */
+    private val finalizeMutex = Mutex()
+    private val pendingFinalizations = ConcurrentHashMap<String, PendingFinalization>()
 
     // Touched only on parts.dispatcher, except the capture, which the level sampler reads.
     @Volatile private var capture: MicrophoneCapture? = null
@@ -109,12 +115,15 @@ class RecordingController(private val parts: Parts) {
     private var silenceCheck: Job? = null
     private var fallbackTitle = ""
     private var lastStoredTitle = ""
-    private var pendingFinalization: PendingFinalization? = null
 
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
 
     /** A final rename whose automatic retries were exhausted, surfaced for UI retry/dismissal. */
     val titleSaveFailed: StateFlow<TitleSaveFailure?> = mutableTitleSaveFailed.asStateFlow()
+
+    /** Recordings whose finalisation failed; survives navigation and new captures until retry succeeds. */
+    val failedFinalizations: StateFlow<Map<String, RecordingOutcome.SaveFailed>> =
+        mutableFailedFinalizations.asStateFlow()
 
     /** The note that records now; the startup work leaves it alone (`AppGraph.bindActiveRecording`). */
     val activeNoteId: StateFlow<String?> = active.asStateFlow()
@@ -161,7 +170,6 @@ class RecordingController(private val parts: Parts) {
             if (mutableState.compareAndSet(current, RecordingState.Starting(title))) break
         }
         mutableTitleSaveFailed.value = null
-        pendingFinalization = null
         work { operations.withLock { begin(title) } }
         return true
     }
@@ -203,37 +211,35 @@ class RecordingController(private val parts: Parts) {
         }
     }
 
-    /** Retries finalising a recording whose [RecordingNotes.finish] threw, moving the row out of LIVE_CAPTURE. */
-    fun retryFinalize(noteId: String) {
-        work {
-            operations.withLock {
-                val pending = pendingFinalization?.takeIf { it.noteId == noteId }
-                if (pending != null && !mutableState.value.inProgress) runRetryFinalize(pending)
-            }
+    /**
+     * Retries finalising [noteId] after [RecordingNotes.finish] threw, moving the row out of LIVE_CAPTURE without
+     * touching [state] or interfering with any concurrent recording. Returns the post-save action on success, or null
+     * if finalisation failed again or was not pending.
+     */
+    suspend fun retryFinalize(noteId: String): AfterFinish? = withContext(parts.dispatcher) {
+        finalizeMutex.withLock {
+            val pending = pendingFinalizations[noteId] ?: return@withLock null
+            runRetryFinalize(pending)
         }
     }
 
-    private suspend fun runRetryFinalize(pending: PendingFinalization) {
+    private suspend fun runRetryFinalize(pending: PendingFinalization): AfterFinish? {
         val notes = parts.notes()
         var finished = false
         guarded("retry saving the recording") {
             notes.finish(pending.noteId, pending.elapsedMs)
             finished = true
         }
-        if (finished) {
-            pendingFinalization = null
-            if (pending.title != pending.persistedTitle) {
-                tryPersistFinalTitle(notes, pending.noteId, pending.title)
+        if (!finished) return null
+        val targetClean = NoteTitles.clean(pending.title) ?: pending.fallbackTitle
+        if (targetClean != pending.expectedTitle) {
+            guarded("save the final title") {
+                notes.renameIfUnchanged(pending.noteId, pending.expectedTitle, targetClean)
             }
-            val after = if (pending.transcribe) next(pending.noteId, pending.elapsedMs) else AfterFinish.AUDIO_ONLY
-            mutableState.value = RecordingState.Ended(pending.noteId, RecordingOutcome.Saved(after))
-        } else {
-            mutableState.value = RecordingState.Ended(
-                noteId = null,
-                outcome = RecordingOutcome.SaveFailed(pending.elapsedMs, pending.transcribe),
-                failedNoteId = pending.noteId,
-            )
         }
+        pendingFinalizations.remove(pending.noteId)
+        mutableFailedFinalizations.update { it - pending.noteId }
+        return if (pending.transcribe) next(pending.noteId, pending.elapsedMs) else AfterFinish.AUDIO_ONLY
     }
 
     /** Finish acknowledges Saving before dispatch; the recorder still stops and saves off the main thread. */
@@ -587,8 +593,19 @@ class RecordingController(private val parts: Parts) {
         persistedTitle: String?,
     ): RecordingOutcome.SaveFailed {
         val latestTitle = latestFinishingTitle(noteId, typed)
-        pendingFinalization = PendingFinalization(noteId, elapsedMs, transcribe, latestTitle, persistedTitle)
-        return RecordingOutcome.SaveFailed(elapsedMs, transcribe)
+        val expectedClean = persistedTitle?.let { NoteTitles.clean(it) ?: fallbackTitle }
+            ?: lastStoredTitle.ifEmpty { fallbackTitle }
+        val outcome = RecordingOutcome.SaveFailed(elapsedMs, transcribe)
+        pendingFinalizations[noteId] = PendingFinalization(
+            noteId = noteId,
+            elapsedMs = elapsedMs,
+            transcribe = transcribe,
+            title = latestTitle,
+            expectedTitle = expectedClean,
+            fallbackTitle = fallbackTitle,
+        )
+        mutableFailedFinalizations.update { it + (noteId to outcome) }
+        return outcome
     }
 
     private fun releaseEndingResources() {
@@ -772,7 +789,8 @@ private data class PendingFinalization(
     val elapsedMs: Long,
     val transcribe: Boolean,
     val title: String,
-    val persistedTitle: String?,
+    val expectedTitle: String,
+    val fallbackTitle: String,
 )
 
 private fun initialOutcome(stop: Stop): RecordingOutcome = when (stop) {

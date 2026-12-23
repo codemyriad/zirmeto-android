@@ -48,7 +48,9 @@ import io.codemyriad.zirmeto.playback.PlaybackState
 import io.codemyriad.zirmeto.processing.DraftOutcome
 import io.codemyriad.zirmeto.processing.ProcessingState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
+import io.codemyriad.zirmeto.recording.AfterFinish
 import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
+import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.stringRes
@@ -127,6 +129,8 @@ interface NotePorts {
     val processing: Flow<ProcessingState>
     val recording: StateFlow<RecordingState>
     val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = MutableStateFlow(null)
+    val recordingFailedFinalizations: StateFlow<Map<String, RecordingOutcome.SaveFailed>>
+        get() = MutableStateFlow(emptyMap())
     val recordingLevels: Flow<WaveformLevels> get() = flow { emit(WaveformLevels.Empty) }
     val liveTranscript: Flow<RecordingLiveTranscript?> get() = flow { emit(null) }
     val notices: Flow<NoticeFacts>
@@ -135,7 +139,7 @@ interface NotePorts {
 
     fun retryRecordingTitle(noteId: String) = Unit
 
-    fun retryRecordingFinalize(noteId: String) = Unit
+    suspend fun retryRecordingFinalize(noteId: String): AfterFinish? = null
 
     fun dismissRecordingTitleFailed(noteId: String) = Unit
 
@@ -628,13 +632,15 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override val recordingLevels: Flow<WaveformLevels> = flow { emitAll(graph.recording.levels) }
     override val liveTranscript: Flow<RecordingLiveTranscript?> get() = graph.recordingLiveBoard.state
     override val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = graph.recording.titleSaveFailed
+    override val recordingFailedFinalizations: StateFlow<Map<String, RecordingOutcome.SaveFailed>>
+        get() = graph.recording.failedFinalizations
 
     override fun setRecordingTitle(noteId: String, title: String): Boolean =
         graph.recording.setTitle(title, expectedNoteId = noteId)
 
     override fun retryRecordingTitle(noteId: String) = graph.recording.retryFailedTitle(noteId)
 
-    override fun retryRecordingFinalize(noteId: String) = graph.recording.retryFinalize(noteId)
+    override suspend fun retryRecordingFinalize(noteId: String): AfterFinish? = graph.recording.retryFinalize(noteId)
 
     override fun dismissRecordingTitleFailed(noteId: String) = graph.recording.dismissTitleSaveFailed(noteId)
 

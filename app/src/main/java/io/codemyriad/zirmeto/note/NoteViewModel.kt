@@ -389,6 +389,7 @@ class NoteViewModel(
         launch { closeWhenGone() }
         launch { followRecordingEnded() }
         launch { followRecordingTitleFailure() }
+        launch { followRecordingFailedFinalization() }
         launch {
             combine(
                 details,
@@ -445,6 +446,7 @@ class NoteViewModel(
         val voicesSaving: Boolean = false,
         val voicesError: Boolean = false,
         val recordingEnded: RecordingOutcome? = null,
+        val failedFinalization: RecordingOutcome.SaveFailed? = null,
         val lastTitle: String = "",
         val awaitingTranscription: Boolean = false,
         val observedHandoff: Boolean = false,
@@ -683,15 +685,18 @@ class NoteViewModel(
             DocumentKindUi.Plain(note.audioFile.substringAfterLast('.', "opus"), imported = note.origin.imported)
         }
 
+    private fun effectiveRecordingEnded(ui: Local): RecordingOutcome? = ui.failedFinalization ?: ui.recordingEnded
+
     private fun modeOf(details: NoteDetails, core: Core, live: Live, ui: Local): NoteMode {
         val recording = NoteMapping.recordingMode(live.recording, noteId, live.recordingLevels)
-        val failedSave = ui.recordingEnded != null && details.note.audioKind == AudioKind.LIVE_CAPTURE
+        val failedSave = effectiveRecordingEnded(ui) != null && details.note.audioKind == AudioKind.LIVE_CAPTURE
         val awaitingHandoff = ui.awaitingTranscription && details.job == null &&
             details.note.audioKind != AudioKind.DOCUMENT
+        val failedElapsed = ui.failedFinalization?.elapsedMs ?: ui.lastElapsedMs
         return when {
             recording != null -> recording
             failedSave -> NoteMode.Recording(
-                RecordingBarUi(phase = RecordingPhase.Failed, elapsedMs = ui.lastElapsedMs),
+                RecordingBarUi(phase = RecordingPhase.Failed, elapsedMs = failedElapsed),
             )
             awaitingHandoff -> NoteMode.Recording(
                 RecordingBarUi(phase = RecordingPhase.Stopping, elapsedMs = ui.lastElapsedMs),
@@ -727,7 +732,7 @@ class NoteViewModel(
     private fun loading() = NoteUiState(noteId, "", mode = NoteMode.Loading)
 
     private fun failedCaptureState(ui: Local): NoteUiState? {
-        val outcome = ui.recordingEnded ?: return null
+        val outcome = effectiveRecordingEnded(ui) ?: return null
         val banner = if (outcome == RecordingOutcome.MicrophoneFailed) {
             BannerSpec(
                 kind = BannerKind.REC_MIC_FAILED,
@@ -788,8 +793,9 @@ class NoteViewModel(
         val note = details.note
         val facts = live.facts
         val list = mutableListOf<BannerSpec>()
-        if (mode is NoteMode.Recording || ui.recordingEnded != null) {
-            list += recordingBanners(note.audioKind, live.recording, ui.recordingEnded)
+        val ended = effectiveRecordingEnded(ui)
+        if (mode is NoteMode.Recording || ended != null) {
+            list += recordingBanners(note.audioKind, live.recording, ended)
         }
         when (mode) {
             NoteMode.AudioOnly -> {
@@ -1503,7 +1509,9 @@ class NoteViewModel(
             val gone = loaded != null && (note == null || note.trashedAt != null)
             val failedCapture = rec is RecordingState.Ended && rec.failedNoteId == noteId &&
                 rec.outcome !is RecordingOutcome.Saved
-            val holdForRecording = activeNoteId(rec) == noteId || ui.recordingEnded != null || failedCapture
+            val holdForRecording = activeNoteId(rec) == noteId ||
+                effectiveRecordingEnded(ui) != null ||
+                failedCapture
             gone && !holdForRecording
         }.first { it }
         if (!closing) {
@@ -1526,7 +1534,7 @@ class NoteViewModel(
         val kind = details.job?.kind ?: JobKind.TRANSCRIBE
         when (action) {
             BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
-            BannerAction.RETRY_FINALIZE -> ports.retryRecordingFinalize(noteId)
+            BannerAction.RETRY_FINALIZE -> retryRecordingFinalize()
             BannerAction.RESUME -> {
                 if (activeNoteId(ports.recording.value) == noteId) {
                     ports.resumeRecording()
@@ -2436,6 +2444,29 @@ class NoteViewModel(
             }
             else -> local.update { it.copy(recordingEnded = outcome, observedHandoff = false) }
         }
+    }
+
+    private suspend fun retryRecordingFinalize() {
+        val after = ports.retryRecordingFinalize(noteId) ?: return
+        handleRecordingOutcome(RecordingOutcome.Saved(after), local.value.lastElapsedMs, observedActive = true)
+    }
+
+    private suspend fun followRecordingFailedFinalization() {
+        ports.recordingFailedFinalizations
+            .map { it[noteId] }
+            .distinctUntilChanged()
+            .collect { failed ->
+                local.update {
+                    it.copy(
+                        failedFinalization = failed,
+                        recordingEnded = if (failed == null && it.recordingEnded is RecordingOutcome.SaveFailed) {
+                            null
+                        } else {
+                            it.recordingEnded
+                        },
+                    )
+                }
+            }
     }
 
     private suspend fun followRecordingTitleFailure() {

@@ -665,6 +665,9 @@ class NoteViewModelRecordingTest {
         viewModel.onVisible(true)
         advanceUntilIdle()
 
+        ports.recordingFailedFinalizations.value = mapOf(
+            NOTE to RecordingOutcome.SaveFailed(elapsedMs = 30_000L, transcribe = false),
+        )
         ports.recording.value = RecordingState.Ended(
             noteId = null,
             outcome = RecordingOutcome.SaveFailed(elapsedMs = 30_000L, transcribe = false),
@@ -682,13 +685,51 @@ class NoteViewModelRecordingTest {
         assertNull("LIVE_CAPTURE must not expose a player while SaveFailed", failedState.playback)
         assertTrue(ports.calls.none { it.startsWith("openPlayer") })
 
+        ports.onRetryFinalize = {
+            ports.recordingFailedFinalizations.value = emptyMap()
+            ports.details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+            AfterFinish.AUDIO_ONLY
+        }
         viewModel.onEvent(NoteEvent.BannerAction(banner.id, BannerAction.RETRY_FINALIZE))
         advanceUntilIdle()
         assertTrue("retryRecordingFinalize:$NOTE" in ports.recordingCalls)
 
-        // Simulate successful retryFinalize: row leaves LIVE_CAPTURE and controller emits Saved(AUDIO_ONLY).
-        ports.details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
-        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY))
+        val recovered = viewModel.state.value
+        assertEquals(NoteMode.AudioOnly, recovered.mode)
+        assertTrue(recovered.banners.none { it.kind == BannerKind.REC_MIC_FAILED })
+        assertTrue(ports.calls.any { it.startsWith("openPlayer") })
+    }
+
+    @Test
+    fun reopeningMeetingAfterLeavingToLibraryPreservesSaveFailedAndRetryRecovers() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            // Another capture is now active, and Ended for NOTE was already consumed earlier.
+            recording.value = activeRecording().copy(noteId = "other-note")
+            recordingFailedFinalizations.value = mapOf(
+                NOTE to RecordingOutcome.SaveFailed(elapsedMs = 45_000L, transcribe = false),
+            )
+        }
+        val viewModel = open(ports)
+        viewModel.onVisible(true)
+        advanceUntilIdle()
+
+        val reopened = viewModel.state.value
+        assertTrue(reopened.mode is NoteMode.Recording)
+        assertEquals(RecordingPhase.Failed, (reopened.mode as NoteMode.Recording).recording.phase)
+        val banner = reopened.banners.single()
+        assertEquals(BannerKind.REC_MIC_FAILED, banner.kind)
+        assertTrue(banner.args.saveFailed)
+        assertEquals(listOf(BannerAction.RETRY_FINALIZE), banner.actions)
+        assertNull(reopened.playback)
+        assertTrue(ports.calls.none { it.startsWith("openPlayer") })
+
+        ports.onRetryFinalize = {
+            ports.recordingFailedFinalizations.value = emptyMap()
+            ports.details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+            AfterFinish.AUDIO_ONLY
+        }
+        viewModel.onEvent(NoteEvent.BannerAction(banner.id, BannerAction.RETRY_FINALIZE))
         advanceUntilIdle()
 
         val recovered = viewModel.state.value
@@ -715,6 +756,8 @@ class NoteViewModelRecordingTest {
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
         override val recordingTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
+        override val recordingFailedFinalizations = MutableStateFlow<Map<String, RecordingOutcome.SaveFailed>>(emptyMap())
+        var onRetryFinalize: suspend (String) -> AfterFinish? = { null }
         val levelFlow = MutableStateFlow(WaveformLevels.Empty)
         var levelSubscribers = 0
         override val recordingLevels: Flow<WaveformLevels> = levelFlow
@@ -763,8 +806,9 @@ class NoteViewModelRecordingTest {
             recordingTitleSaveFailed.value = null
         }
 
-        override fun retryRecordingFinalize(noteId: String) {
+        override suspend fun retryRecordingFinalize(noteId: String): AfterFinish? {
             recordingCalls += "retryRecordingFinalize:$noteId"
+            return onRetryFinalize(noteId)
         }
 
         override fun dismissRecordingTitleFailed(noteId: String) {
