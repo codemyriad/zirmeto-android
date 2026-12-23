@@ -2,6 +2,7 @@
 
 package io.codemyriad.zirmeto.ui.note
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -135,17 +136,10 @@ private fun RecordingStripStatus(
     modifier: Modifier = Modifier,
 ) {
     val c = ZirmetoTheme.colors
-    val paused = phase == RecordingPhase.Paused
-    val capturing = phase == RecordingPhase.Recording || paused
+    val live = phase == RecordingPhase.Recording
+    val showStateText = live || phase == RecordingPhase.Paused || phase == RecordingPhase.Failed
     val label = stringResource(R.string.ui_recording_status_label)
-    val state = when (phase) {
-        RecordingPhase.Recording -> stringResource(R.string.ui_recording_status_recording)
-        RecordingPhase.Paused -> stringResource(R.string.ui_recording_status_paused)
-        RecordingPhase.Starting -> stringResource(R.string.ui_recording_starting)
-        RecordingPhase.Stopping -> stringResource(R.string.ui_recording_stopping)
-        RecordingPhase.NeedsPermission -> stringResource(R.string.ui_recording_status_paused)
-        RecordingPhase.Failed -> stringResource(R.string.ui_banner_rec_mic_failed_title)
-    }
+    val state = stringResource(recordingStatusState(phase))
     Row(
         modifier = modifier.clearAndSetSemantics {
             contentDescription = label
@@ -155,25 +149,30 @@ private fun RecordingStripStatus(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val dotModifier = if (capturing && !paused) {
+        val dotModifier = if (live) {
             Modifier.size(9.dp).clip(CircleShape).background(c.record)
         } else {
             Modifier.size(9.dp).border(1.5.dp, c.text2, CircleShape)
         }
         Box(dotModifier)
         Text(
-            text = if (capturing || phase == RecordingPhase.Failed) {
-                state
-            } else {
-                stringResource(R.string.ui_recording_status_recording)
-            },
+            text = if (showStateText) state else stringResource(R.string.ui_recording_status_recording),
             style = ZirmetoTheme.type.label14,
-            color = if (capturing && !paused) c.recordInk else c.text2,
+            color = if (live) c.recordInk else c.text2,
             maxLines = 1,
             softWrap = false,
             overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip,
         )
     }
+}
+
+@StringRes
+private fun recordingStatusState(phase: RecordingPhase): Int = when (phase) {
+    RecordingPhase.Recording -> R.string.ui_recording_status_recording
+    RecordingPhase.Paused, RecordingPhase.NeedsPermission -> R.string.ui_recording_status_paused
+    RecordingPhase.Starting -> R.string.ui_recording_starting
+    RecordingPhase.Stopping -> R.string.ui_recording_stopping
+    RecordingPhase.Failed -> R.string.ui_banner_rec_mic_failed_title
 }
 
 @Composable
