@@ -107,7 +107,7 @@ internal class OpusCapture(
             muxer?.let { it.finish(it.preSkip + samples) }
         } catch (error: Throwable) {
             failure = error
-            try { muxer?.finish() } catch (_: Exception) {}
+            try { muxer?.let { it.finish(it.preSkip + samples) } } catch (_: Exception) {}
         } finally {
             try { stream.flush(); output.fd.sync() } catch (_: Exception) {}
             try { stream.close() } catch (_: Exception) {}
@@ -141,7 +141,7 @@ internal class OpusCapture(
             buffer.position(info.offset); buffer.limit(info.offset + info.size)
             val bytes = ByteArray(info.size); buffer.get(bytes)
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) config(bytes)
-            else if (bytes.isNotEmpty()) (muxer ?: error("No OpusHead from platform encoder")).add(bytes)
+            else if (bytes.isNotEmpty()) (muxer ?: error("No OpusHead from platform encoder")).addCaptured(bytes, samples)
             codec.releaseOutputBuffer(index, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return true
         }

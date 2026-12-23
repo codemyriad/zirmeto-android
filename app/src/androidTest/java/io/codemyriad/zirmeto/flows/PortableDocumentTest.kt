@@ -104,6 +104,16 @@ class PortableDocumentTest {
             assertEquals(original.durationMs, decoded.durationMs)
             assertTrue("Speech onset moved", abs(edge(original, false) - edge(decoded, false)) < EDGE_MS)
             assertTrue("Speech tail moved", abs(edge(original, true) - edge(decoded, true)) < EDGE_MS)
+
+            // A pause can split a microphone read. End just before, on and after a packet boundary.
+            val blocks = intArrayOf(1, 959, 311, 649, 648, 312, FRAME)
+            for (tail in listOf(0, 1, 647, 648, 649)) {
+                val count = platformEncode(ShortArray(8 * FRAME + tail) { it.toShort() }, opus, blocks)
+                val stream = OggOpus.read(opus.readBytes())
+                assertEquals(count, stream.sampleCount)
+                val beforeLast = stream.audio.dropLast(1).sumOf { OggOpus.packetSamples(it).toLong() }
+                assertTrue("The last page must cover real audio", beforeLast < stream.finalGranule)
+            }
         } finally {
             source.delete()
             opus.delete()
@@ -126,22 +136,19 @@ class PortableDocumentTest {
      * Encodes [pcm] (48 kHz mono) with the platform `audio/opus` encoder and muxes it as `OpusCapture` does: the
      * encoder's OpusHead, 20 ms frames, a zero frame to flush the lookahead and the end at pre-skip plus the input.
      */
-    private fun platformEncode(pcm: ShortArray, target: File): Long {
+    private fun platformEncode(pcm: ShortArray, target: File, blocks: IntArray = intArrayOf(FRAME)): Long {
         target.outputStream().buffered().use { out ->
             val encoder = PlatformOpus(out)
             try {
                 var at = 0
+                var index = 0
                 while (at < pcm.size) {
-                    val count = minOf(FRAME, pcm.size - at)
-                    encoder.queue(pcm.copyOfRange(at, at + count), at.toLong(), 0)
+                    val count = minOf(blocks[index % blocks.size], pcm.size - at)
+                    index++
+                    encoder.capture(pcm.copyOfRange(at, at + count))
                     at += count
-                    encoder.drain(0)
                 }
-                encoder.queue(ShortArray(FRAME), at.toLong(), 0)
-                encoder.queue(ShortArray(0), at.toLong() + FRAME, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                var ended = false
-                while (!ended) ended = encoder.drain(TIMEOUT_US)
-                encoder.finish(pcm.size.toLong())
+                encoder.finish()
             } finally {
                 encoder.release()
             }
@@ -162,8 +169,16 @@ class PortableDocumentTest {
         private val info = MediaCodec.BufferInfo()
         private var muxer: OggOpus.LiveMuxer? = null
 
-        /** Queues [frame] as the samples from [atSamples], draining output while no input buffer is free. */
-        fun queue(frame: ShortArray, atSamples: Long, flags: Int) {
+        private var capturedSamples = 0L
+
+        fun capture(frame: ShortArray) {
+            queue(frame, 0)
+            capturedSamples += frame.size
+            drain(0)
+        }
+
+        /** Drain ready output if no input buffer is free. */
+        private fun queue(frame: ShortArray, flags: Int) {
             var index = codec.dequeueInputBuffer(TIMEOUT_US)
             while (index < 0) {
                 drain(0)
@@ -173,11 +188,11 @@ class PortableDocumentTest {
             input.clear()
             input.order(ByteOrder.LITTLE_ENDIAN)
             frame.forEach { input.putShort(it) }
-            codec.queueInputBuffer(index, 0, frame.size * 2, atSamples * 1_000_000 / RATE, flags)
+            codec.queueInputBuffer(index, 0, frame.size * 2, capturedSamples * 1_000_000 / RATE, flags)
         }
 
         /** Moves every ready packet to the muxer; true once the encoder signalled the end of the stream. */
-        fun drain(timeoutUs: Long): Boolean {
+        private fun drain(timeoutUs: Long): Boolean {
             var index = codec.dequeueOutputBuffer(info, timeoutUs)
             while (index >= 0) {
                 val buffer = checkNotNull(codec.getOutputBuffer(index))
@@ -187,7 +202,7 @@ class PortableDocumentTest {
                 if (config && muxer == null) {
                     muxer = OggOpus.LiveMuxer(out, head(bytes), ZirmetoDocument.tagsPacket(emptyList()))
                 } else if (!config && bytes.isNotEmpty()) {
-                    checkNotNull(muxer) { "No OpusHead from the platform encoder" }.add(bytes)
+                    checkNotNull(muxer) { "No OpusHead from the platform encoder" }.addCaptured(bytes, capturedSamples)
                 }
                 codec.releaseOutputBuffer(index, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return true
@@ -196,10 +211,14 @@ class PortableDocumentTest {
             return false
         }
 
-        /** Ends the stream at pre-skip plus [samples], as the recorder does. */
-        fun finish(samples: Long) {
+        /** Drain with the same uncounted silent frame as the recorder. */
+        fun finish() {
+            queue(ShortArray(FRAME), 0)
+            queue(ShortArray(0), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            var ended = false
+            while (!ended) ended = drain(TIMEOUT_US)
             val stream = checkNotNull(muxer)
-            stream.finish(stream.preSkip + samples)
+            stream.finish(stream.preSkip + capturedSamples)
         }
 
         fun release() {

@@ -206,6 +206,15 @@ object OggOpus {
             pending?.let { writer.packet(it, 0, granule) }
             pending = packet; granule += samples
         }
+        /**
+         * [capturedSamples] counts microphone input at 48 kHz, excluding the silent frame used to drain
+         * the encoder. Some codecs also pad on end of stream. Keep the packet covering the last sample
+         * pending so [finish] can trim it. Writing it now could put a page past the end of the recording.
+         */
+        fun addCaptured(packet: ByteArray, capturedSamples: Long) {
+            if (empty || granule - preSkip < capturedSamples) add(packet)
+        }
+
         /** Ends the stream at [finalGranule], clamped to what the packets cover; null keeps every sample. */
         fun finish(finalGranule: Long? = null) {
             val last = pending ?: throw IllegalStateException("No Opus audio packets")
