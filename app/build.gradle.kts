@@ -62,7 +62,8 @@ android {
     testBuildType = providers.gradleProperty("deviceTestBuildType").getOrElse("debug")
     // Release signing is configured only when CI or a maintainer supplies the keystore and its secrets. The same
     // key signs the GitHub APK and the Play bundle, and Play App Signing holds it too (docs/release.md).
-    val releaseKeystore = if (localGalaxy) null else providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
+    val releaseKeystore =
+        if (localGalaxy) null else providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
     signingConfigs {
         if (releaseKeystore != null) {
             create("release") {
