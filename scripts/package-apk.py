@@ -10,20 +10,24 @@ import zipfile
 from pathlib import Path
 
 from apk_compatibility import check_apk_compatibility
-from apk_models import check_apk_models
+from apk_models import check_apk_models, check_gpu_libraries, check_optional_driver
 from play_changelog import utf16_units
 
 
-def check_signed_release(apk_source, sdk, expected):
-    """Apply certificate and non-debuggable checks to every APK we stage."""
-    certificate = subprocess.check_output([str(sdk / 'apksigner'), 'verify', '--print-certs',
-                                           str(apk_source)], text=True)
-    if f'Signer #1 certificate SHA-256 digest: {expected}' not in certificate.splitlines():
-        raise SystemExit('APK signing certificate does not match the release key')
+def check_release(apk_source, expected):
+    """Check every release manifest and verify the certificate on signed builds."""
+    sdk = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'
     manifest = subprocess.check_output([str(sdk / 'aapt'), 'dump', 'xmltree', str(apk_source),
                                        'AndroidManifest.xml'], text=True)
     if any('android:debuggable' in line and '0xffffffff' in line for line in manifest.splitlines()):
         raise SystemExit('Release APK must not be debuggable')
+    check_optional_driver(manifest)
+    if expected is None:
+        return
+    certificate = subprocess.check_output([str(sdk / 'apksigner'), 'verify', '--print-certs',
+                                           str(apk_source)], text=True)
+    if f'Signer #1 certificate SHA-256 digest: {expected}' not in certificate.splitlines():
+        raise SystemExit('APK signing certificate does not match the release key')
 
 
 variant = os.environ.get('APK_VARIANT', 'debug')
@@ -42,6 +46,7 @@ with zipfile.ZipFile(source) as apk:
         if required not in names:
             raise SystemExit(f'APK is missing {required}')
     check_apk_models(apk)
+    check_gpu_libraries(apk, variant == 'release')
     if os.environ.get('IS_TAG') == 'true':
         # The Licenses screen shows these files. Merge notes ("TODO(") belong in files that do not ship.
         for name in names:
@@ -49,14 +54,15 @@ with zipfile.ZipFile(source) as apk:
                 raise SystemExit(f'{name} in the APK contains a TODO( note')
 libraries = check_apk_compatibility(source)
 print(f'Checked {libraries} native libraries: 64-bit ABI and 16 KB ELF/ZIP alignment')
+expected = None
 if os.environ.get('IS_TAG') == 'true':
     if variant != 'release':
         raise SystemExit('Tagged APK must use the release build type')
-    sdk = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'
     expected = Path('scripts/release-signing-cert.sha256').read_text().strip()
     if not re.fullmatch('[0-9a-f]{64}', expected):
         raise SystemExit('scripts/release-signing-cert.sha256 has no certificate digest of the release key')
-    check_signed_release(source, sdk, expected)
+if variant == 'release':
+    check_release(source, expected)
 destination = Path('dist')
 destination.mkdir(exist_ok=True)
 name = f'zirmeto-android-{version}.apk'
@@ -71,9 +77,10 @@ for split in metadata['elements']:
     split_source = output / split['outputFile']
     with zipfile.ZipFile(split_source) as apk:
         check_apk_models(apk)
+        check_gpu_libraries(apk, variant == 'release' and abi == 'arm64-v8a')
     check_apk_compatibility(split_source, {abi})
-    if os.environ.get('IS_TAG') == 'true':
-        check_signed_release(split_source, sdk, expected)
+    if variant == 'release':
+        check_release(split_source, expected)
     split_name = f'zirmeto-android-{version}-{abi}.apk'
     shutil.copyfile(split_source, destination / split_name)
     split_sha = hashlib.sha256((destination / split_name).read_bytes()).hexdigest()
@@ -96,6 +103,7 @@ if os.environ.get('IS_TAG') == 'true':
         raise SystemExit(f'Tag build has no bundle at {bundle}')
     with zipfile.ZipFile(bundle) as archive:
         check_apk_models(archive)
+        check_gpu_libraries(archive, True, bundle=True)
     # keytool prints the certificate of the signed bundle; the digest is in upper case with colons.
     printed = subprocess.check_output(['keytool', '-printcert', '-jarfile', str(bundle)], text=True)
     digests = {line.split(':', 1)[1].strip().replace(':', '').lower()

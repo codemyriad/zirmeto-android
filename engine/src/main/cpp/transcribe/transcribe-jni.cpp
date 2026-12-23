@@ -10,6 +10,9 @@
 #include <new>
 
 #include "inference.h"
+#if defined(ZI_GALAXY_APP) && !defined(ZI_XCLIPSE_APP)
+#    include "adreno-driver.h"
+#endif
 
 // The GPU worker is linked separately. Never let its handles cross into the CPU library.
 #ifdef ZI_GALAXY_APP
@@ -39,6 +42,12 @@ void put_status(JNIEnv * env, jintArray status, int value) {
 extern "C" JNIEXPORT jlong JNICALL
 TRANSCRIBE_JNI(nativeLoad)(
         JNIEnv * env, jobject, jstring path, jint threads, jintArray status) {
+#if defined(ZI_GALAXY_APP) && !defined(ZI_XCLIPSE_APP)
+    if (!zirmeto::approved_driver()) {
+        put_status(env, status, ZI_INVALID_ARGUMENT);
+        return 0;
+    }
+#endif
     const char * c_path = env->GetStringUTFChars(path, nullptr);
     if (c_path == nullptr) return 0;
     zi_session * handle = nullptr;

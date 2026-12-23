@@ -85,6 +85,18 @@
     "sha256": "2549f11a50447b95db742844b0c1f7c9eb4a9fa9408aa23ff800e34aa7a1a8a2"
   },
   {
+    "name": "OpenCL-Headers",
+    "version": "v2025.07.22",
+    "url": "https://codeload.github.com/KhronosGroup/OpenCL-Headers/tar.gz/refs/tags/v2025.07.22",
+    "sha256": "98f0a3ea26b4aec051e533cb1750db2998ab8e82eda97269ed6efe66ec94a240"
+  },
+  {
+    "name": "OpenCL-ICD-Loader",
+    "version": "v2025.07.22",
+    "url": "https://codeload.github.com/KhronosGroup/OpenCL-ICD-Loader/tar.gz/refs/tags/v2025.07.22",
+    "sha256": "dff7a0b11ad5b63a669358e3476e3dc889a4a361674e5b69b267b944d0794142"
+  },
+  {
     "name": "sentencepiece",
     "version": "0.2.1",
     "url": "https://codeload.github.com/google/sentencepiece/tar.gz/refs/tags/v0.2.1",

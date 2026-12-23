@@ -70,21 +70,9 @@ def check_url(entry):
     print(f"Reachable: {entry['name']}", flush=True)
     return None
 
-if __name__ == '__main__':
-    cache.mkdir(parents=True, exist_ok=True)
-    pins = json.loads(manifest.read_text())
-    if sys.argv[1:] == ['--check-urls']:
-        failures = [failure for failure in ThreadPoolExecutor(max_workers=4).map(check_url, pins) if failure]
-        for failure in failures:
-            print(f"::error title=Unreachable native pin::{failure}", flush=True)
-        sys.exit(1 if failures else 0)
+def write_archive(archive, paths):
+    """Use the same file selection for release and offline rebuild checks."""
     inference = inference_sources(Path('third_party/zirmeto-inference'))
-    # The prebuilt AAR entry pins a binary, not a source archive.
-    entries = [entry for entry in pins if not entry['url'].endswith('.aar')]
-    paths = list(ThreadPoolExecutor(max_workers=4).map(fetch, entries))
-    destination = Path('dist')
-    destination.mkdir(exist_ok=True)
-    archive = destination / 'zirmeto-native-sources.tar'
     with tarfile.open(archive, 'w') as output:
         # Files keep their repository paths, so the packaged scripts find the manifest and the
         # patch where they look for them.
@@ -96,6 +84,11 @@ if __name__ == '__main__':
                        *inference,
                        Path('scripts/native-common.sh'), Path('engine/build.gradle.kts'),
                        *engine_sources,
+                       Path('tools/galaxy/CMakeLists.txt'),
+                       Path('tools/galaxy/adreno-driver.h'),
+                       Path('tools/galaxy/test-driver.cpp'),
+                       Path('tools/galaxy/prepare-app.sh'),
+                       Path('tools/galaxy/prepare-adreno.sh'),
                        Path('docs/native-runtime.md'), Path('THIRD_PARTY_NOTICES.md')]
         for path in build_files:
             if not path.is_file() or path.resolve() != path.absolute():
@@ -105,3 +98,19 @@ if __name__ == '__main__':
             output.add(path, arcname='sources/' + path.name)
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix('.tar.sha256').write_text(f'{checksum}  {archive.name}\n')
+
+if __name__ == '__main__':
+    cache.mkdir(parents=True, exist_ok=True)
+    pins = json.loads(manifest.read_text())
+    if sys.argv[1:] == ['--check-urls']:
+        failures = [failure for failure in ThreadPoolExecutor(max_workers=4).map(check_url, pins) if failure]
+        for failure in failures:
+            print(f"::error title=Unreachable native pin::{failure}", flush=True)
+        sys.exit(1 if failures else 0)
+    # The prebuilt AAR entry pins a binary, not a source archive.
+    entries = [entry for entry in pins if not entry['url'].endswith('.aar')]
+    paths = list(ThreadPoolExecutor(max_workers=4).map(fetch, entries))
+    destination = Path('dist')
+    destination.mkdir(exist_ok=True)
+    archive = destination / 'zirmeto-native-sources.tar'
+    write_archive(archive, paths)

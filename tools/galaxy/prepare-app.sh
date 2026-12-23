@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build the isolated worker's library on Linux. Only this library belongs in the test APK.
+# Build the isolated worker's library on Linux. Package the worker alone, without the driver.
 set -euo pipefail
+# Use the NDK's release flags regardless of host compiler customizations.
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
 
 if [[ $# -eq 1 && $1 == --xclipse ]]; then
     worker=zirmeto_xclipse
@@ -43,6 +45,10 @@ stage=$(mktemp -d "$out/build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 if [[ $worker == zirmeto_opencl ]]; then
     bash "$tools/sdk.sh" "$headers" "$loader" "$stage/sdk"
+    if [[ ${ZI_TEST_OPENCL_DRIVER:-} == 1 ]]; then
+        c++ -std=c++17 -Wall -Wextra -Werror -I"$stage/sdk/include" tools/galaxy/test-driver.cpp -o "$stage/test-driver"
+        "$stage/test-driver"
+    fi
     sdk=(-DZI_OPENCL_ENCODER=ON -DOpenCL_INCLUDE_DIR="$stage/sdk/include" -DOpenCL_LIBRARY="$stage/sdk/icd/libOpenCL.so")
 else
     # Keep host C and C++ headers off the Android include path.
@@ -62,6 +68,9 @@ done
 if [[ $worker == zirmeto_opencl ]]; then
     python3 -I "$tools/defer.py" "$stage/src"
 fi
+# ggml asks Git for its build revision. The archived source has no .git,
+# so stop discovery before it can record the enclosing app checkout.
+export GIT_CEILING_DIRECTORIES="$stage"
 cmake -S tools/galaxy -B "$stage/build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static \

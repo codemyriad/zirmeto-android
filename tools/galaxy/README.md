@@ -1,7 +1,7 @@
-# Test offline transcription on a Galaxy GPU
+# Offline transcription on a Galaxy GPU
 
 On a long recording, the CPU spends much of its time converting audio to
-features before it can produce words. This optional build lets the GPU do that
+features before it can produce words. On supported Galaxy phones, the GPU can do that
 part for Cohere Transcribe 2 Nano. The CPU still generates text and word
 times. It can identify speakers while the GPU starts the next segment.
 
@@ -10,13 +10,35 @@ worker also needs extra memory for a second copy of the model. A different
 rounding decision can change a word or its timing. Check a public recording
 both ways before drawing conclusions about speed or accuracy.
 
+## Release builds
+
+The Arm64 release includes an optional OpenCL worker for the three
+Adreno phones listed below. A phone without OpenCL can still install the
+app and use the CPU. The x86-64 split has no GPU worker. The Vulkan
+worker for the A56 is available for local testing only.
+
+To check the release configuration with the normal application ID,
+follow [Android setup](../../docs/development.md), set
+`ANDROID_NDK_HOME` to the NDK root and put CMake and Ninja on the path.
+Use a checkout without release signing credentials for local tests.
+
+```sh
+scripts/heavy-lock.sh bash tools/galaxy/prepare-adreno.sh
+scripts/heavy-lock.sh ./gradlew -PzirmetoAdreno :app:assembleRelease
+scripts/heavy-lock.sh ./gradlew -PzirmetoAdreno -PzirmetoBundle=true :app:bundleRelease
+```
+
+These builds use the release application ID. Installing a test build with a
+different signature can require removing the installed app and its data.
+Use the separate local APK below on a phone with existing recordings.
+
 ## Build a local APK
 
 Follow [the Android setup instructions](../../docs/development.md) on Linux
 with JDK 17. Set `ANDROID_NDK_HOME` to the NDK root (tested with r28c).
 Have CMake, Ninja, GNU patch and Python 3 on the path. Choose one
 of the following builds from the repository root. Leave out `-PpixelApp`.
-The ordinary app has no Galaxy GPU worker or driver dependency.
+A build with none of the GPU options uses the CPU.
 
 ### Galaxy A56 with Xclipse 540
 
@@ -50,25 +72,16 @@ This builds `libzirmeto_xclipse.so`. The phone supplies `libvulkan.so`.
 Other build hosts need `glslc` on the path and Vulkan and SPIR-V headers
 under `ZI_VULKAN_PREFIX` (default `/usr`). Retest the APK after changing these inputs.
 
-### Galaxy S25 Ultra and S26 Ultra with Adreno
+### Galaxy S25 Ultra, S26 and S26 Ultra with Adreno
 
-Use curl to fetch the OpenCL build inputs. The phone must supply its
-own `libOpenCL.so`.
+The phone supplies its own OpenCL driver. The script downloads and
+checks the Khronos headers and loader used at build time. It stages the
+same worker for local testing and release packaging.
 
 ```sh
-set -eu
-mkdir -p .tools/galaxy-app
-for name in OpenCL-Headers OpenCL-ICD-Loader; do
-    curl -fL "https://codeload.github.com/KhronosGroup/$name/tar.gz/refs/tags/v2025.07.22" \
-        -o ".tools/galaxy-app/$name.tgz"
-done
-scripts/fetch-transcribe-source.sh
-scripts/heavy-lock.sh bash tools/galaxy/prepare-app.sh \
-    .tools/galaxy-app/OpenCL-Headers.tgz .tools/galaxy-app/OpenCL-ICD-Loader.tgz
+scripts/heavy-lock.sh bash tools/galaxy/prepare-adreno.sh
 scripts/heavy-lock.sh ./gradlew -PgalaxyApp :app:assembleDebug
 ```
-
-This builds `libzirmeto_opencl.so`. The Khronos loader is for linking.
 
 ### Check the optimized build
 
@@ -92,10 +105,14 @@ For a GPU run use one of these measured combinations.
 |---|---|---|---|
 | Galaxy A56 (SM-A566U1) | s5e8855 | 15 | AP3A.240905.015.A2 |
 | Galaxy S25 Ultra (SM-S938U1) | SM8750 | 15 | AP3A.240905.015.A2 |
+| Galaxy S26 (SM-S942U1) | SM8850 | 16 | BP4A.251205.006 |
 | Galaxy S26 Ultra (SM-S948U1) | SM8850 | 16 | BP4A.251205.006 |
 
-Build IDs can span multiple vendor updates. The worker also verifies
-the GPU at runtime. Other combinations use the CPU.
+Build IDs can span multiple vendor updates. Before opening the model,
+the Adreno worker checks for a single OpenCL platform and GPU and matches
+both the GPU name and driver version against the tested combinations in
+[adreno-driver.h](adreno-driver.h). Other combinations use the CPU,
+including the S26+.
 Install the APK, download Nano and the speaker model and switch on airplane
 mode. Keep the phone charging. Import a public recording with at least
 eight minutes of speech and transcribe it with speakers.

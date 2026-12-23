@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application>
-        <!-- Opt-in Galaxy builds only. This process can exit without interrupting recording or job storage. -->
+        <!-- Only present with the worker library. This process can exit without interrupting recording or job storage. -->
         <!-- Only galaxyEncoder() can bind to this private service. It requires API 35 before creating a worker. -->
         <service android:name=".galaxy.GalaxyEncoderService" android:process=":galaxy" android:exported="false"
             tools:targetApi="35" />

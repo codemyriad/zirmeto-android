@@ -18,7 +18,7 @@ internal fun GalaxyGpu.supports(manufacturer: String, model: String, api: Int, b
     return when (this) {
         GalaxyGpu.ADRENO ->
             (model == "SM-S938U1" && android15 && soc == "SM8750") ||
-                (model == "SM-S948U1" && android16 && soc == "SM8850")
+                ((model == "SM-S942U1" || model == "SM-S948U1") && android16 && soc == "SM8850")
         GalaxyGpu.XCLIPSE -> model == "SM-A566U1" && android15 && soc == "s5e8855"
     }
 }
