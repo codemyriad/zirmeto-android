@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * One worker at a time. If either process dies before acknowledging shutdown,
  * replay the next job on CPU. A single stale marker must not disable later jobs.
  */
-internal class EncoderAttempt(private val directory: File) {
-    private val marker = File(directory, "opencl-active")
+internal class EncoderAttempt(private val directory: File, private val gpu: GalaxyGpu) {
+    private val marker = File(directory, gpu.marker)
     private var owner = false
 
     fun start(): Boolean {
@@ -18,7 +18,7 @@ internal class EncoderAttempt(private val directory: File) {
         if (!fresh) {
             // The last process may have died while loading a cached program.
             // Evict only its disposable binaries, including any interrupted writes.
-            programCache(directory).listFiles()?.forEach { it.delete() }
+            if (gpu == GalaxyGpu.ADRENO) programCache(directory).listFiles()?.forEach { it.delete() }
             marker.delete()
         }
         return fresh

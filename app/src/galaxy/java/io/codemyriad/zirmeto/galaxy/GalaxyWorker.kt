@@ -47,7 +47,7 @@ internal class GalaxyWorker(
     private var bound = false
     private var remote: Messenger? = null
     private var issued = 0
-    private val attempt = EncoderAttempt(context.codeCacheDir)
+    private val attempt = EncoderAttempt(context.codeCacheDir, packagedGpu)
     private var answered = false
     private var failed = false
 

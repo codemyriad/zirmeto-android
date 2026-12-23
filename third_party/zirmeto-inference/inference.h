@@ -38,8 +38,9 @@ int zi_open_cohere(const char *gguf, int threads, zi_session **out);
 // legacy entry point always requests CPU. Keep the verified model file
 // available and unchanged through close for a possible CPU reload.
 //
-// The separate Android OpenCL build also accepts "opencl-encoder" for
-// verified Nano files. Each paired session owns a second model on the GPU.
+// Isolated Android builds accept only "cpu" and the configured encoder,
+// "opencl-encoder" or "vulkan-encoder", for verified Nano files. The GPU
+// encodes and the CPU decodes. Each pair owns a second model on the GPU.
 // Run it only in a disposable process. The host must retry failures and
 // partial outputs on its own CPU runtime. No in-process fallback.
 int zi_open_backend(const char *gguf, int threads, const char *backend, zi_session **out);
@@ -60,8 +61,8 @@ void zi_cancel(zi_session *session);
 void zi_clear_cancel(zi_session *session);
 
 // ZI_OK publishes a complete result. ZI_OUTPUT_TRUNCATED and ZI_OUTPUT_REPETITION
-// publish partial results on ordinary backends. The experimental OpenCL
-// pair exposes complete results only. All other statuses hide the previous result, including
+// publish partial results on ordinary backends. Paired Android encoders
+// expose complete results only. All other statuses hide the previous result, including
 // on cancellation. Text is borrowed UTF-8 until the next run or close. Language may
 // be NULL or empty when the backend cannot identify it.
 const char *zi_full_text(const zi_session *session);

@@ -6,7 +6,7 @@ import io.codemyriad.zirmeto.engine.cohere.TranscribeWords
 /** Loaded only in the worker. As with the CPU bridge, word text uses UTF-8 rather than modified UTF-8. */
 internal object GalaxyNative {
     fun open(model: String, threads: Int): Long {
-        System.loadLibrary("zirmeto_opencl")
+        System.loadLibrary(packagedGpu.library)
         val status = IntArray(1)
         val handle = nativeLoad(model, threads, status)
         check(status[0] == CohereWords.STATUS_OK && handle != 0L)
