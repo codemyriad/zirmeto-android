@@ -37,6 +37,33 @@ class WhistleResamplerTest {
     }
 
     @Test
+    fun `mixed packet sizes and a reused input keep every sample and flush boundary`() {
+        val data = FloatArray(50_003) { ((it * 1117) % 65536 - 32768) / 32768f }
+        val blocked = mutableListOf<Float>()
+        val blocks = mutableListOf<Int>()
+        val filter = WhistleResampler(48000) { samples, size ->
+            blocks += size
+            blocked.addAll(samples.take(size))
+        }
+        val packet = FloatArray(8192)
+        val sizes = intArrayOf(0, 1, 960, 48, 47, 3167, 3168, 3169, 5, 8192, 2, 3)
+        var at = 0
+        var i = 0
+        while (at < data.size) {
+            val n = minOf(data.size - at, sizes[i++ % sizes.size])
+            data.copyInto(packet, 0, at, at + n)
+            filter.accept(packet, n)
+            packet.fill(Float.NaN)
+            at += n
+            assertEquals("lookahead at $at", (at - 48).coerceAtLeast(0).let { (it + 2) / 3 }, blocked.size)
+        }
+        filter.finish()
+        assertTrue(blocks.all { it in 1..1024 })
+        assertTrue(1024 in blocks)
+        assertArrayEquals(bytes(resample(data, 1)), bytes(blocked.toFloatArray()))
+    }
+
+    @Test
     fun `published coefficient metadata stays pinned`() {
         assertEquals(
             "52423b160d7d18e1c535a0750cc615e7df27c33f9e56f0f2b6bd7f27fd204e74",

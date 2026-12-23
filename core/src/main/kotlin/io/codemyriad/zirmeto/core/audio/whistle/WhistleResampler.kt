@@ -12,10 +12,12 @@ package io.codemyriad.zirmeto.core.audio.whistle
 class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int) -> Unit) {
     init { require(rate == INPUT_RATE || rate == OUTPUT_RATE) { "Whistle requires mono 16 or 48 kHz PCM" } }
 
-    private val history = FloatArray(HISTORY_SIZE)
-    private val output = FloatArray(OUTPUT_BLOCK)
-    private var count = 0L
-    private var next = 0L
+    private val output = FloatArray(if (rate == INPUT_RATE) OUTPUT_BLOCK else 0)
+
+    // Keep the 48 samples to the left of the first centre as zeroes. A complete window consumes
+    // three input samples and leaves its remaining 94 (plus up to two pending samples) for the next one.
+    private val buffer = FloatArray(if (rate == INPUT_RATE) OUTPUT_BLOCK * DECIMATION + TAPS - 1 else 0)
+    private var buffered = HALF_TAPS
     private var used = 0
     private var finished = false
     private var failed = false
@@ -27,10 +29,13 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         if (rate == OUTPUT_RATE) {
             if (size > 0) sink(samples, size)
         } else {
-            for (i in 0 until size) {
-                history[(count and HISTORY_MASK).toInt()] = samples[i]
-                count++
-                if (next * DECIMATION + HALF_TAPS < count) emit()
+            var offset = 0
+            while (offset < size) {
+                val count = minOf(size - offset, buffer.size - buffered)
+                samples.copyInto(buffer, buffered, offset, offset + count)
+                offset += count
+                buffered += count
+                filter()
             }
             flushOutput()
         }
@@ -41,25 +46,49 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         check(!finished && !failed) { "Whistle resampler is closed" }
         finished = true
         if (rate == INPUT_RATE) {
-            val limit = (count + DECIMATION - 1) / DECIMATION
-            while (next < limit) emit()
+            buffer.fill(0f, buffered, buffered + HALF_TAPS)
+            buffered += HALF_TAPS
+            filter()
             flushOutput()
         }
     }
 
-    private fun emit() {
-        val center = next * DECIMATION + HALF_TAPS
-        var value = 0.0
-        for (n in coefficients.indices) {
-            val index = center - n
-            if (index >= 0 && index < count) {
-                val product = coefficients[n].toDouble() * history[(index and HISTORY_MASK).toInt()].toDouble()
-                value += product
+    private fun filter() {
+        if (buffered < TAPS) return
+        val block = buffer
+        val taps = coefficients
+        var end = TAPS - 1
+        // Four independent centres share each coefficient. Each sum keeps the specified tap order.
+        while (end + LAST_OFFSET < buffered && used <= OUTPUT_BLOCK - PARALLEL_OUTPUTS) {
+            var a = 0.0
+            var b = 0.0
+            var c = 0.0
+            var d = 0.0
+            for (tap in taps.indices) {
+                val weight = taps[tap]
+                val i = end - tap
+                a += weight * block[i]
+                b += weight * block[i + DECIMATION]
+                c += weight * block[i + 2 * DECIMATION]
+                d += weight * block[i + LAST_OFFSET]
             }
+            output[used++] = a.toFloat()
+            output[used++] = b.toFloat()
+            output[used++] = c.toFloat()
+            output[used++] = d.toFloat()
+            end += PARALLEL_OUTPUTS * DECIMATION
+            if (used == OUTPUT_BLOCK) flushOutput()
         }
-        output[used++] = value.toFloat()
-        next++
-        if (used == output.size) flushOutput()
+        while (end < buffered) {
+            var sum = 0.0
+            for (tap in taps.indices) sum += taps[tap] * block[end - tap]
+            output[used++] = sum.toFloat()
+            end += DECIMATION
+            if (used == OUTPUT_BLOCK) flushOutput()
+        }
+        val consumed = end - (TAPS - 1)
+        block.copyInto(block, 0, consumed, buffered)
+        buffered -= consumed
     }
 
     private fun flushOutput() {
@@ -73,9 +102,10 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         private const val INPUT_RATE = 48000
         private const val OUTPUT_RATE = 16000
         private const val DECIMATION = 3
+        private const val PARALLEL_OUTPUTS = 4
+        private const val LAST_OFFSET = (PARALLEL_OUTPUTS - 1) * DECIMATION
         private const val HALF_TAPS = 48
-        private const val HISTORY_SIZE = 128
-        private const val HISTORY_MASK = 127L
+        private const val TAPS = 2 * HALF_TAPS + 1
         private const val OUTPUT_BLOCK = 1024
 
         // Exact float32 bit patterns from the published coefficient JSON (SHA-256 52423b16...204e74).
@@ -96,6 +126,6 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
             988036575, 571785603, -1163666469, -1163808081, -1179701235, 973723268, 977298407,
             968350128, -1189377304, -1178704366, -1182901171, -1597423569, 957722229, 956507424,
             938994545, -1205448332, -1203777234, -1215253444, 917747916, 923598676,
-        ).map { Float.fromBits(it) }.toFloatArray()
+        ).map { Float.fromBits(it).toDouble() }.toDoubleArray()
     }
 }

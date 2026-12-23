@@ -40,7 +40,11 @@ class DecoderResampler(
 
     fun push(samples: FloatArray, offset: Int, count: Int) {
         if (fir != null) {
-            fir.accept(samples.copyOfRange(offset, offset + count))
+            if (offset == 0) {
+                fir.accept(samples, count)
+            } else {
+                fir.accept(samples.copyOfRange(offset, offset + count))
+            }
         } else {
             requireNotNull(legacy).push(samples, offset, count)
         }
