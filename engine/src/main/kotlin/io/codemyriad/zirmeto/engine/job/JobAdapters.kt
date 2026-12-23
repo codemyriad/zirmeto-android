@@ -162,6 +162,11 @@ private class SortformerSeam(private val stream: SortformerStream) : StreamingDi
     override fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> =
         stream.process(audio, startMs, overlapping)
 
+    override val trackSamples: Long? get() = stream.trackSamples
+
+    override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) =
+        stream.processTrack(audio, startSample, keep)
+
     override fun checkpoint(): DiarizerState = stream.checkpoint()
 
     override fun close() = stream.close()

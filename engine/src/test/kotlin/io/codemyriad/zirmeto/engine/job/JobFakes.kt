@@ -153,7 +153,16 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
         }
     }
 
-    override fun checkpoint() = DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads)
+    override var trackSamples: Long? = restored?.trackSamples
+        private set
+
+    override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) {
+        process(PcmAudio(audio.samples.copyOf(keep), audio.sampleRate), startSample * 1000 / audio.sampleRate, false)
+        trackSamples = startSample + keep
+    }
+
+    override fun checkpoint() =
+        DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads, trackSamples)
 
     override fun close() {
         closed = true

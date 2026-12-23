@@ -21,12 +21,19 @@ class CohereDecodeAhead internal constructor(
     internal val abandon: () -> Unit,
 )
 
+/** Windows decoded ahead: enough for the longest speaker call, and a bounded amount of audio (15 s each). */
+internal const val COHERE_WINDOWS_AHEAD = 4
+
+/** [value] is null when a window was not decoded ahead. [ready] tells if the next one can be. */
+private class Decoded<T>(val value: T?, val ready: Boolean)
+
 /**
- * While the caller labels and checkpoints window N, the single decoder can work on N + 1.
- * Keep every callback on the caller. A failure from the next decode is only observed after
- * the current checkpoint. Never interrupt a file read or close the native session mid-call.
+ * While the caller labels and checkpoints window N, the single decoder can work on the windows after it. One speaker
+ * call covers several windows, so one window ahead would leave the decoder idle. Each window rechecks the hardware on
+ * the decoder thread before the next one starts. Keep every callback on the caller. A failure ahead is only observed
+ * after the checkpoints of the windows before it. Never interrupt a file read or close the native session mid-call.
  */
-internal fun <T> processCohereWindows(
+internal fun <T : Any> processCohereWindows(
     indices: IntRange,
     worker: CohereDecodeAhead?,
     checkActive: () -> Unit,
@@ -44,29 +51,70 @@ internal fun <T> processCohereWindows(
         return
     }
 
-    val executor = worker.executor
-    var pending: Future<T>? = null
-    fun submit(index: Int) = executor.submit(Callable { prepare(index) })
+    val windows = WindowsAhead(worker, indices.last, prepare)
     try {
         for (index in indices) {
             checkActive()
-            val current = (pending ?: submit(index)).awaitDecoder(worker.abandon)
-            pending = null
+            val current = windows.take(index)
             requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
             // A stop while we waited must not start another passage or publish this one.
             checkActive()
-            if (worker.takeReady() && index < indices.last) pending = submit(index + 1)
-            publish(index, current)
+            if (current.ready) windows.fill(index)
+            publish(index, checkNotNull(current.value))
             checkActive()
         }
     } finally {
-        // A pause or failed callback wins over a speculative decode. Drain the queue so
-        // its PCM and model are no longer in use when the recognizer releases them.
-        if (pending != null) {
-            if (!pending.isDone) worker.abandon()
-            executor.submit {}.awaitDecoder()
+        windows.drain()
+    }
+}
+
+/** The decoder's queue. The caller owns [queue]; only the decoder thread uses [ready]. */
+private class WindowsAhead<T : Any>(
+    private val worker: CohereDecodeAhead,
+    private val last: Int,
+    private val prepare: (Int) -> T,
+) {
+    private val queue = ArrayDeque<Future<Decoded<T>>>()
+    private var ready = false
+
+    fun take(index: Int): Decoded<T> {
+        val decoded = queue.removeFirstOrNull()?.awaitDecoder(worker.abandon)
+        if (decoded?.value != null) return decoded
+        // The windows after a skipped one were skipped too.
+        queue.clear()
+        return submit(index, speculative = false).awaitDecoder(worker.abandon)
+    }
+
+    fun fill(index: Int) {
+        while (queue.size < COHERE_WINDOWS_AHEAD && index + queue.size < last) {
+            queue.addLast(submit(index + queue.size + 1, speculative = true))
         }
     }
+
+    /**
+     * A pause or failed callback wins over a speculative decode. Drain the queue so its PCM and model are no longer in
+     * use when the recognizer releases them.
+     */
+    fun drain() {
+        if (queue.isEmpty()) return
+        val busy = queue.any { !it.isDone }
+        queue.forEach { it.cancel(false) }
+        if (busy) worker.abandon()
+        worker.executor.submit {}.awaitDecoder()
+    }
+
+    private fun submit(index: Int, speculative: Boolean): Future<Decoded<T>> = worker.executor.submit(
+        Callable {
+            if (speculative && !ready) {
+                Decoded<T>(null, ready = false)
+            } else {
+                ready = false
+                val value = prepare(index)
+                ready = worker.takeReady()
+                Decoded(value, ready)
+            }
+        },
+    )
 }
 
 /** Preserve cancellation while waiting for JNI to finish. A coroutine cancellation also signals native abort. */
@@ -128,7 +176,7 @@ internal class CohereDecodeSession(
             CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-        // The decoder thread reads its own hardware status. Future.get publishes this to the caller.
+        // The decoder thread reads its own hardware status, and uses it before the next window.
         ready = accelerated?.invoke() == true && timed.complete
         return CohereDecode(timed.words.map { it.word }, timed.complete, elapsedMs)
     }

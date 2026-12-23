@@ -25,7 +25,10 @@ fun PcmAudio.source(): PcmSource = object : PcmSource {
     override fun read(start: Int, count: Int) = samples.copyOfRange(start, start + count)
 }
 
-/** Temporary float PCM; fixed IO buffers, no array sized to the recording. Owned by one job. */
+/**
+ * Temporary float PCM; fixed IO buffers, no array sized to the recording. Owned by one job, whose decoder and speaker
+ * threads can read at the same time: they share one file position and buffer, so each access is exclusive.
+ */
 class PcmFile(private val file: File, private val deleteOnClose: Boolean = true) : PcmSource, AutoCloseable {
     private val data = RandomAccessFile(file, "rw").also {
         if (it.length() % 4 != 0L || it.length() / 4 > Limits.MAX_SAMPLES) { it.close(); throw IllegalArgumentException("Invalid PCM cache length") }
@@ -36,6 +39,7 @@ class PcmFile(private val file: File, private val deleteOnClose: Boolean = true)
     override var sampleCount = (file.length() / 4).toInt()
         private set
 
+    @Synchronized
     fun append(samples: FloatArray, count: Int) {
         require(count in 0..samples.size)
         requireUser(sampleCount.toLong() + count <= Limits.MAX_SAMPLES, Failure.LONG)
@@ -69,6 +73,7 @@ class PcmFile(private val file: File, private val deleteOnClose: Boolean = true)
         require(start >= 0 && count in 0..10 * sampleRate && start.toLong() + count <= sampleCount)
     }
 
+    @Synchronized
     private fun readWindow(start: Int, count: Int, destination: FloatArray, offset: Int) {
         data.seek(start * 4L)
         var at = 0

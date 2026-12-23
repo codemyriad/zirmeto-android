@@ -447,7 +447,8 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(JobOutcome.Done, runBatchJob(batch, model, engines, preference))
         assertEquals(listOf(false, false), cold.verbatimRuns)
         assertEquals(2, cold.runs.size)
-        assertEquals(listOf(false, false), batch.script.diarizers.single().overlaps)
+        // Batch follows the whole 21 s track in one call. The recording made one call for each phrase.
+        assertEquals(listOf(false), batch.script.diarizers.single().overlaps)
         assertTrue(live.runs.single().contentEquals(cold.runs.first()))
         assertTrue(warm.runs.single().contentEquals(cold.runs.last()))
         assertEquivalentSealedOutputs(batch, pre)
@@ -457,7 +458,7 @@ class RecordingPrecomputerEquivalenceTest {
             val record = speech.getJSONObject(doc.defaultId!!)
             assertEquals("cohere-vad-final-v1", record.getString("x-recognitionProfile"))
             assertEquals(
-                "desktop Silero SpeechGate segments, persistent Sortformer speaker cache",
+                "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
                 record.getString("x-incrementalDiarization"),
             )
         }

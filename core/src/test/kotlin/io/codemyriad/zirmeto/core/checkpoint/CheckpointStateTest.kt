@@ -114,6 +114,16 @@ class CheckpointStateTest {
         assertEquals(null, DiarizerState.consistentThreads(back, 2))
     }
 
+    @Test fun theSpeakerPositionInTheTrackSurvivesAndIsAbsentInOlderCheckpoints() {
+        val state = Job().state
+        val original = checkNotNull(state.diarizer)
+        assertEquals(null, CheckpointState.decode(stored(state)).diarizer!!.trackSamples)
+        for (position in listOf(0L, 9_000_000_000L)) {
+            val ahead = DiarizerState(original.cache, original.elapsedMs, original.turns, 4, position)
+            assertEquals(position, CheckpointState.decode(stored(state.copy(diarizer = ahead))).diarizer!!.trackSamples)
+        }
+    }
+
     @Test fun decodingRestoresEveryMemberBitForBit() {
         val state = Job().state
         val back = CheckpointState.decode(stored(state))

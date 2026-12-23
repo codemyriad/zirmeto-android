@@ -27,6 +27,8 @@ class SortformerStream(
     threads: Int = 2,
 ) : AutoCloseable {
     companion object {
+        private const val MS = 1000L
+
         /** Speaker turns of a whole recording in one native call. Takes [NativeBudget] itself. */
         fun turns(audio: PcmAudio, model: String, threads: Int = 2, progress: (Int, Int) -> Unit = { _, _ -> }): List<SpeakerTurn> {
             require(threads > 0)
@@ -70,6 +72,10 @@ class SortformerStream(
     val reportedThreads = DiarizerState.consistentThreads(restored, threads)
     var elapsedMs = 0L
         private set
+
+    /** See `StreamingDiarizer.trackSamples`. */
+    var trackSamples: Long? = restored?.trackSamples
+        private set
     private val history: TurnHistory
     init {
         try {
@@ -89,13 +95,34 @@ class SortformerStream(
     fun checkpoint(): DiarizerState {
         val cache = diarizer.saveStreamingState()
         require(cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
-        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads)
+        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads, trackSamples)
     }
 
     val turns: List<SpeakerTurn> get() = history.turns
 
     fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
         require(audio.sampleRate == Limits.ASR_RATE && audio.durationMs <= 28_000)
+        val found = infer(audio)
+        history.add(found, startMs, overlapping)
+        trackSamples = null
+        return found
+    }
+
+    /** See `StreamingDiarizer.processTrack`. With look-ahead, [audio] is exactly [SpeakerBudget.TRACK_CALL_SAMPLES]. */
+    fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) {
+        val size = audio.samples.size
+        require(audio.sampleRate == Limits.ASR_RATE && size <= SpeakerBudget.TRACK_CALL_SAMPLES)
+        require(keep == size || (keep == SpeakerBudget.TRACK_KEEP_SAMPLES && size == SpeakerBudget.TRACK_CALL_SAMPLES))
+        val keepMs = keep * MS / Limits.ASR_RATE
+        val found = infer(audio).filter { it.startMs < keepMs }.map { it.copy(endMs = minOf(it.endMs, keepMs)) }
+        if (keep < size) {
+            check(diarizer.restoreStreamingState(SpeakerBudget.forgetLookAhead(diarizer.saveStreamingState())))
+        }
+        history.add(found, startSample * MS / Limits.ASR_RATE, overlapping = false)
+        trackSamples = startSample + keep
+    }
+
+    private fun infer(audio: PcmAudio): List<SpeakerTurn> {
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         val began = System.nanoTime()
         val found = diarizer.processStreamingChunk(audio.samples).filter {
@@ -106,7 +133,6 @@ class SortformerStream(
         }.filter { it.endMs > it.startMs }
         elapsedMs += (System.nanoTime() - began) / 1_000_000
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        history.add(found, startMs, overlapping)
         return found
     }
 

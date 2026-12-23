@@ -21,4 +21,29 @@ object SpeakerBudget {
      * the AAR, so it does not name this constant, and SpeakerBudgetTest fails when the two differ.
      */
     const val DIARIZER_STATE_FLOATS = 200_000
+
+    private const val FRAME_SAMPLES = 1280 // One 80 ms encoder frame.
+    private const val LOOK_AHEAD_FRAMES = 40
+
+    /** The audio of one call on a whole track that is kept: 24 s, the cache update period of the model. */
+    const val TRACK_KEEP_SAMPLES = 300 * FRAME_SAMPLES
+
+    /**
+     * That audio and its look-ahead. One 10 ms feature frame below 340 encoder frames, because the native code adds an
+     * encoder frame to whole ones and would then split the audio over two model calls.
+     */
+    const val TRACK_CALL_SAMPLES = (300 + LOOK_AHEAD_FRAMES) * FRAME_SAMPLES - 160
+
+    /**
+     * A saved streaming state (`SaveState` in scripts/streaming-diarization.patch) without its queue. After a full call
+     * the queue holds exactly the look-ahead: the older frames have moved to the speaker cache.
+     */
+    fun forgetLookAhead(state: FloatArray): FloatArray {
+        val queued = state[STATE_QUEUE].toInt()
+        check(queued == LOOK_AHEAD_FRAMES) { "Unexpected speaker queue of $queued frames" }
+        return state.copyOf(state.size - queued * state[STATE_WIDTH].toInt()).also { it[STATE_QUEUE] = 0f }
+    }
+
+    private const val STATE_WIDTH = 1
+    private const val STATE_QUEUE = 4
 }
