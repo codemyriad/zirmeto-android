@@ -14,18 +14,10 @@ import io.codemyriad.zirmeto.engine.cohere.TranscribeSession
 
 internal fun galaxyEncoder(context: Context): FinalEncoder? {
     if (!BuildConfig.GALAXY_APP || Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return null
-    val supported = qualified(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT, Build.ID, Build.SOC_MODEL)
-    return if (supported) GalaxyEncoder(context.applicationContext) else null
+    val eligible =
+        packagedGpu.supports(Build.MANUFACTURER, Build.MODEL, Build.VERSION.SDK_INT, Build.ID, Build.SOC_MODEL)
+    return if (eligible) GalaxyEncoder(context.applicationContext) else null
 }
-
-internal fun qualified(manufacturer: String, model: String, api: Int, build: String, soc: String): Boolean =
-    manufacturer.equals("samsung", ignoreCase = true) && when (model) {
-        "SM-S938U1" ->
-            api == Build.VERSION_CODES.VANILLA_ICE_CREAM &&
-                build == "AP3A.240905.015.A2" && soc == "SM8750"
-        "SM-S948U1" -> api == Build.VERSION_CODES.BAKLAVA && build == "BP4A.251205.006" && soc == "SM8850"
-        else -> false
-    }
 
 // Starting the worker on an already warm phone can mean paying for two model
 // loads if Android soon raises the thermal status and we have to switch to CPU.

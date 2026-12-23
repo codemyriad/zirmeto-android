@@ -11,7 +11,7 @@
 
 #include "inference.h"
 
-// The debug worker is linked separately. Never let its handles cross into the CPU library.
+// The GPU worker is linked separately. Never let its handles cross into the CPU library.
 #ifdef ZI_GALAXY_APP
 #    define TRANSCRIBE_JNI(name) Java_io_codemyriad_zirmeto_galaxy_GalaxyNative_##name
 #else
@@ -43,7 +43,12 @@ TRANSCRIBE_JNI(nativeLoad)(
     if (c_path == nullptr) return 0;
     zi_session * handle = nullptr;
 #ifdef ZI_GALAXY_APP
-    const int st = zi_open_backend(c_path, threads, "opencl-encoder", &handle);
+#    ifdef ZI_XCLIPSE_APP
+    const char * backend = "vulkan-encoder";
+#    else
+    const char * backend = "opencl-encoder";
+#    endif
+    const int st = zi_open_backend(c_path, threads, backend, &handle);
 #else
     const int st = zi_open_cohere(c_path, threads, &handle);
 #endif

@@ -9,10 +9,16 @@
 #endif
 #include <transcribe.h>
 
+#if defined(ZI_OPENCL_ENCODER) && defined(ZI_VULKAN_ENCODER)
+#error "Select one Android encoder"
+#elif defined(ZI_OPENCL_ENCODER) || defined(ZI_VULKAN_ENCODER)
+#define ZI_PAIRED_ENCODER
+#endif
+
 struct zi_session {
     struct transcribe_model *model;
     struct transcribe_session *decoder;
-#ifdef ZI_OPENCL_ENCODER
+#ifdef ZI_PAIRED_ENCODER
     zi_session *encoder;
     bool retired;
 #endif
@@ -82,7 +88,7 @@ static void unload(zi_session *s) {
 void zi_close(zi_session *s) {
     if (!s) return;
     unload(s);
-#ifdef ZI_OPENCL_ENCODER
+#ifdef ZI_PAIRED_ENCODER
     zi_close(s->encoder);
 #endif
     free(s->path);
@@ -152,12 +158,21 @@ static bool recoverable(int status) {
            status == TRANSCRIBE_ERR_NOT_IMPLEMENTED;
 }
 
-#ifdef ZI_OPENCL_ENCODER
-extern int zi_pair_opencl(struct transcribe_session *cpu, struct transcribe_session *gpu);
+#ifdef ZI_PAIRED_ENCODER
+extern int zi_pair_encoder(struct transcribe_session *cpu, struct transcribe_session *gpu);
 
 // This process must be isolated from the app. A driver or compiler failure may
 // terminate it. Let the caller handle any failure using its independent CPU path.
-static int open_paired(zi_session *s, const char *path) {
+static bool supported_encoder(const zi_session *gpu) {
+#ifdef ZI_VULKAN_ENCODER
+    return !strcmp(gpu->backend, "vulkan") && !strcmp(gpu->device, "Samsung Xclipse 540");
+#else
+    return !strcmp(gpu->backend, "gpu") &&
+           (!strcmp(gpu->device, "QUALCOMM Adreno(TM) 830") || !strcmp(gpu->device, "QUALCOMM Adreno(TM) 840"));
+#endif
+}
+
+static int open_paired(zi_session *s, const char *path, transcribe_backend_request request) {
     int status = load_model(s, path, TRANSCRIBE_BACKEND_CPU);
     if (status) return status;
     zi_session *gpu = calloc(1, sizeof(*gpu));
@@ -165,13 +180,11 @@ static int open_paired(zi_session *s, const char *path) {
     s->encoder = gpu;
     atomic_init(&gpu->cancelled, false);
     gpu->threads = s->threads;
-    status = load_model(gpu, path, TRANSCRIBE_BACKEND_AUTO);
+    status = load_model(gpu, path, request);
     if (status) return status;
     // A second CPU model is not a successful acceleration probe.
-    if (strcmp(gpu->backend, "gpu") ||
-        (strcmp(gpu->device, "QUALCOMM Adreno(TM) 830") && strcmp(gpu->device, "QUALCOMM Adreno(TM) 840")))
-        return TRANSCRIBE_ERR_BACKEND;
-    status = zi_pair_opencl(s->decoder, gpu->decoder);
+    if (!supported_encoder(gpu)) return TRANSCRIBE_ERR_BACKEND;
+    status = zi_pair_encoder(s->decoder, gpu->decoder);
     if (status) return status;
     transcribe_set_abort_callback(gpu->decoder, cancelled, s);
     s->backend = gpu->backend;
@@ -188,6 +201,20 @@ int zi_open_backend(const char *path, int threads, const char *backend, zi_sessi
     if (!matching_abi()) return TRANSCRIBE_ERR_BAD_STRUCT_SIZE;
     uint32_t mask = 0;
     transcribe_backend_request request = TRANSCRIBE_BACKEND_CPU;
+#ifdef ZI_PAIRED_ENCODER
+    // A worker must never select a full-GPU path or recover on its own.
+    if (strcmp(backend, "cpu")) {
+#ifdef ZI_OPENCL_ENCODER
+        if (strcmp(backend, "opencl-encoder")) return ZI_INVALID_ARGUMENT;
+        mask = TRANSCRIBE_BACKEND_MASK_OTHER;
+        request = TRANSCRIBE_BACKEND_AUTO;
+#else
+        if (strcmp(backend, "vulkan-encoder")) return ZI_INVALID_ARGUMENT;
+        mask = TRANSCRIBE_BACKEND_MASK_VULKAN;
+        request = TRANSCRIBE_BACKEND_VULKAN;
+#endif
+    }
+#else
     if (!strcmp(backend, "vulkan")) {
 #ifdef ZI_VULKAN
         mask = TRANSCRIBE_BACKEND_MASK_VULKAN;
@@ -203,11 +230,8 @@ int zi_open_backend(const char *path, int threads, const char *backend, zi_sessi
         mask = TRANSCRIBE_BACKEND_MASK_ROCM;
         request = TRANSCRIBE_BACKEND_ROCM;
 #endif
-#ifdef ZI_OPENCL_ENCODER
-    } else if (!strcmp(backend, "opencl-encoder")) {
-        mask = TRANSCRIBE_BACKEND_MASK_OTHER;
-#endif
     } else if (strcmp(backend, "cpu")) return ZI_INVALID_ARGUMENT;
+#endif
 
     int status = discover(mask);
     if (status) return status;
@@ -215,9 +239,9 @@ int zi_open_backend(const char *path, int threads, const char *backend, zi_sessi
     if (!s) return ZI_OUT_OF_MEMORY;
     atomic_init(&s->cancelled, false);
     s->threads = threads;
-#ifdef ZI_OPENCL_ENCODER
-    if (mask == TRANSCRIBE_BACKEND_MASK_OTHER) {
-        status = open_paired(s, path);
+#ifdef ZI_PAIRED_ENCODER
+    if (request != TRANSCRIBE_BACKEND_CPU) {
+        status = open_paired(s, path, request);
         if (status) zi_close(s);
         else *out = s;
         return status;
@@ -256,7 +280,7 @@ int zi_run_ex(zi_session *s, const float *pcm, int samples, const char *language
     s->words = 0;
     if (!pcm || samples <= 0) return TRANSCRIBE_ERR_INVALID_ARG;
     if (cancelled(s)) return TRANSCRIBE_ERR_ABORTED;
-#ifdef ZI_OPENCL_ENCODER
+#ifdef ZI_PAIRED_ENCODER
     if (s->retired) return TRANSCRIBE_ERR_BACKEND;
 #endif
     struct transcribe_run_params run;
@@ -272,7 +296,7 @@ int zi_run_ex(zi_session *s, const float *pcm, int samples, const char *language
     }
     if (cancelled(s)) return ZI_ABORTED;
     int status = transcribe_run(s->decoder, pcm, samples, &run);
-#ifdef ZI_OPENCL_ENCODER
+#ifdef ZI_PAIRED_ENCODER
     // Do not publish partial words or retry the same device after a failure.
     if (s->encoder && status != ZI_OK) {
         if (status != ZI_ABORTED) s->retired = true;
@@ -292,7 +316,7 @@ int zi_run_ex(zi_session *s, const float *pcm, int samples, const char *language
         const int count = word_timestamps ? transcribe_n_words(s->decoder) : 0;
         // JNI returns a pair of timestamps for each word in one signed-size array.
         if (count < 0 || count > INT_MAX / 2) {
-#ifdef ZI_OPENCL_ENCODER
+#ifdef ZI_PAIRED_ENCODER
             if (s->encoder) s->retired = true;
 #endif
             return TRANSCRIBE_ERR_BACKEND;

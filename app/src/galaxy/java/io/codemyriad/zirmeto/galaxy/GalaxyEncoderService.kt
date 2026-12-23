@@ -84,9 +84,11 @@ class GalaxyEncoderService : Service() {
 
     private fun decode(data: Bundle, audio: SharedMemory): EncoderReply? = try {
         if (handle == 0L) {
-            val directory = EncoderAttempt.programCache(codeCacheDir)
-            check(directory.mkdirs() || directory.isDirectory)
-            Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", directory.absolutePath, true)
+            if (packagedGpu == GalaxyGpu.ADRENO) {
+                val directory = EncoderAttempt.programCache(codeCacheDir)
+                check(directory.mkdirs() || directory.isDirectory)
+                Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", directory.absolutePath, true)
+            }
             handle = GalaxyNative.open(checkNotNull(data.getString(EncoderMessages.MODEL)), data.getInt(EncoderMessages.THREADS))
         }
         GalaxyNative.decode(
@@ -106,7 +108,7 @@ class GalaxyEncoderService : Service() {
         return false
     }
 
-    private fun isWorker() = BuildConfig.GALAXY_APP && Application.getProcessName() == "$packageName:opencl"
+    private fun isWorker() = BuildConfig.GALAXY_APP && Application.getProcessName() == "$packageName:galaxy"
 
     // Target only our own dedicated process. A numeric PID passed back to the host could be recycled.
     private fun finishWorker() {

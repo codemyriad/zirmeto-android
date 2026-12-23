@@ -2,8 +2,28 @@
 # Build the isolated worker's library on Linux. Only this library belongs in the test APK.
 set -euo pipefail
 
-headers=$(realpath "${1:?OpenCL-Headers v2025.07.22 archive}")
-loader=$(realpath "${2:?OpenCL-ICD-Loader v2025.07.22 archive}")
+if [[ $# -eq 1 && $1 == --xclipse ]]; then
+    worker=zirmeto_xclipse
+    driver=libvulkan.so
+    other=libOpenCL.so
+    prefix=$(realpath "${ZI_VULKAN_PREFIX:-/usr}")
+    compiler=$(command -v glslc) || { echo 'Install glslc for the build host.' >&2; exit 1; }
+    sdk=(
+        -DZI_VULKAN_ENCODER=ON -DVulkan_GLSLC_EXECUTABLE="$compiler"
+        -DSPIRV-Headers_DIR="$prefix/share/cmake/SPIRV-Headers"
+    )
+    folder=xclipse-app
+elif [[ $# -eq 2 && $1 != --xclipse ]]; then
+    worker=zirmeto_opencl
+    driver=libOpenCL.so
+    other=libvulkan.so
+    headers=$(realpath "$1")
+    loader=$(realpath "$2")
+    folder=galaxy-app
+else
+    echo 'Usage: prepare-app.sh --xclipse | OPENCL_HEADERS_ARCHIVE OPENCL_LOADER_ARCHIVE' >&2
+    exit 1
+fi
 ndk=$(realpath "${ANDROID_NDK_HOME:?Android NDK root}")
 cd "$(dirname "$0")/../.."
 . scripts/native-common.sh
@@ -17,35 +37,47 @@ root=$PWD/third_party/zirmeto-inference
 tools=$root/tools/android-opencl
 (cd "$root" && sha256sum --check --strict --quiet sources.sha256)
 
-out=$PWD/.tools/galaxy-app
+out=$PWD/.tools/$folder
 mkdir -p "$out"
 stage=$(mktemp -d "$out/build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-bash "$tools/sdk.sh" "$headers" "$loader" "$stage/sdk"
+if [[ $worker == zirmeto_opencl ]]; then
+    bash "$tools/sdk.sh" "$headers" "$loader" "$stage/sdk"
+    sdk=(-DZI_OPENCL_ENCODER=ON -DOpenCL_INCLUDE_DIR="$stage/sdk/include" -DOpenCL_LIBRARY="$stage/sdk/icd/libOpenCL.so")
+else
+    # Keep host C and C++ headers off the Android include path.
+    mkdir "$stage/include"
+    ln -s "$prefix"/include/{spirv,vulkan,vk_video} "$stage/include/"
+    sdk+=(-DVulkan_INCLUDE_DIR="$stage/include" -DGGML_VULKAN_SPIRV_INCLUDE_DIR="$stage/include")
+fi
 
 # The GPU patch changes the session layout. Keep the ordinary engine and its
 # build cache independent, including when both are being built at once.
 mkdir "$stage/src"
 tar xf "$archive" --strip-components=1 -C "$stage/src"
 for change in scripts/transcribe-mixed-script.patch scripts/transcribe-nano-only.patch \
-        "$root"/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64,ctc}.patch \
-        "$tools/encoder.patch"; do
+        "$root"/patches/{transcribe-cpu-pool,cpu-encoder-cancel,cpu,arm64,ctc,android-encoder}.patch; do
     patch --batch --forward --fuzz=0 -p1 -d "$stage/src" <"$change"
 done
-python3 -I "$tools/defer.py" "$stage/src"
+if [[ $worker == zirmeto_opencl ]]; then
+    python3 -I "$tools/defer.py" "$stage/src"
+fi
 cmake -S tools/galaxy -B "$stage/build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    -DZI_TRANSCRIBE_SOURCE="$stage/src" -DZI_OPENCL_ENCODER=ON \
-    -DOpenCL_INCLUDE_DIR="$stage/sdk/include" -DOpenCL_LIBRARY="$stage/sdk/icd/libOpenCL.so"
-cmake --build "$stage/build" --target zirmeto_opencl --parallel 1
+    -DZI_TRANSCRIBE_SOURCE="$stage/src" "${sdk[@]}"
+cmake --build "$stage/build" --target "$worker" --parallel 1
 
 bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
-lib=libzirmeto_opencl.so
+lib=lib$worker.so
 "$bin/llvm-strip" "$stage/build/$lib" -o "$stage/$lib"
 "$bin/llvm-readelf" --dynamic "$stage/$lib" >"$stage/needed"
-grep -Fq 'Shared library: [libOpenCL.so]' "$stage/needed"
+grep -Fq "Shared library: [$driver]" "$stage/needed"
+if grep -Fq "Shared library: [$other]" "$stage/needed"; then
+    echo "Unexpected dependency on $other" >&2
+    exit 1
+fi
 "$bin/llvm-nm" --defined-only --dynamic "$stage/$lib" >"$stage/exports"
 grep -q 'Java_io_codemyriad_zirmeto_galaxy_GalaxyNative_nativeRun$' "$stage/exports"
 if grep -q 'TranscribeNative_' "$stage/exports"; then

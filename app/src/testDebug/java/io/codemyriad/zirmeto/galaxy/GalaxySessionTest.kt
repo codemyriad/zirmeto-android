@@ -216,13 +216,27 @@ class GalaxySessionTest {
     fun deviceSelectionIsRestrictedToTheTestedPhonesAndReleases() {
         val s25 = "AP3A.240905.015.A2"
         val s26 = "BP4A.251205.006"
-        assertTrue(qualified("samsung", "SM-S938U1", 35, s25, "SM8750"))
-        assertTrue(qualified("Samsung", "SM-S948U1", 36, s26, "SM8850"))
-        assertFalse(qualified("samsung", "SM-S938U1", 36, s25, "SM8750"))
-        assertFalse(qualified("samsung", "SM-S948B", 36, s26, "SM8850"))
-        assertFalse(qualified("other", "SM-S948U1", 36, s26, "SM8850"))
-        assertFalse(qualified("samsung", "SM-S948U1", 36, "new", "SM8850"))
-        assertFalse(qualified("samsung", "SM-S938U1", 35, s25, "unknown"))
+        assertTrue(GalaxyGpu.ADRENO.supports("samsung", "SM-S938U1", 35, s25, "SM8750"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-S938U1", 35, s25, "SM8750"))
+        assertTrue(GalaxyGpu.ADRENO.supports("Samsung", "SM-S948U1", 36, s26, "SM8850"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("Samsung", "SM-S948U1", 36, s26, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S938U1", 36, s25, "SM8750"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S948B", 36, s26, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("other", "SM-S948U1", 36, s26, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S948U1", 36, "new", "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S938U1", 35, s25, "unknown"))
+    }
+
+    @Test
+    fun xclipseIsRestrictedToTheMeasuredA56Build() {
+        val os = "AP3A.240905.015.A2"
+        assertTrue(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A566U1", 35, os, "s5e8855"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-A566U1", 35, os, "s5e8855"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A556E", 35, os, "s5e8855"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A566U1", 35, os, "s5e8845"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A566U1", 36, os, "s5e8855"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A566U1", 35, "unknown", "s5e8855"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("other", "SM-A566U1", 35, os, "s5e8855"))
     }
 
     @Test

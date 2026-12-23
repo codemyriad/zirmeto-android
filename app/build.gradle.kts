@@ -12,7 +12,13 @@ plugins {
 // Bundle invocations use the same native inputs with ABI delivery controlled by the bundle itself.
 val abiApks = !providers.gradleProperty("zirmetoBundle").map { it.toBooleanStrict() }.getOrElse(false)
 
-val galaxyApp = providers.gradleProperty("galaxyApp").map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
+fun localEncoder(name: String) =
+    providers.gradleProperty(name).map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
+
+val openclApp = localEncoder("galaxyApp")
+val xclipseApp = localEncoder("xclipseApp")
+check(!openclApp || !xclipseApp) { "Select one Galaxy driver" }
+val galaxyApp = openclApp || xclipseApp
 
 android {
     namespace = "io.codemyriad.zirmeto"
@@ -33,6 +39,7 @@ android {
         buildConfigField("boolean", "SUMMARY_PREVIEW", "false")
         buildConfigField("boolean", "PIXEL_APP", "false")
         buildConfigField("boolean", "GALAXY_APP", galaxyApp.toString())
+        buildConfigField("boolean", "XCLIPSE_APP", xclipseApp.toString())
         versionCode = 60
         versionName = "0.4.2"
         if (!abiApks) ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -77,8 +84,8 @@ android {
         getByName("release") {
             if (galaxyApp) {
                 // A local, minified hardware test must never replace a user's installed app.
-                applicationIdSuffix = ".galaxy"
-                versionNameSuffix = "-galaxy"
+                applicationIdSuffix = if (xclipseApp) ".xclipse" else ".galaxy"
+                versionNameSuffix = if (xclipseApp) "-xclipse" else "-galaxy"
             }
             isDebuggable = false
             isMinifyEnabled = true
@@ -164,11 +171,12 @@ android {
         language { enableSplit = false }
     }
     if (galaxyApp) {
-        val jni = rootDir.resolve(".tools/galaxy-app/jni")
-        check(jni.resolve("arm64-v8a/libzirmeto_opencl.so").isFile) { "Run tools/galaxy/prepare-app.sh first" }
+        val jni = rootDir.resolve(if (xclipseApp) ".tools/xclipse-app/jni" else ".tools/galaxy-app/jni")
+        val lib = if (xclipseApp) "libzirmeto_xclipse.so" else "libzirmeto_opencl.so"
+        check(jni.resolve("arm64-v8a/$lib").isFile) { "Run tools/galaxy/prepare-app.sh for the selected GPU first" }
         sourceSets.getByName("main").jniLibs.directories.add(jni.path)
         // The device supplies its own driver. The linker input must stay out of the APK.
-        packaging.jniLibs.excludes += "**/libOpenCL.so"
+        packaging.jniLibs.excludes += setOf("**/libOpenCL.so", "**/libvulkan.so")
     }
     if (providers.gradleProperty("pixelApp").isPresent) {
         sourceSets.getByName("debug").jniLibs.srcDir(rootDir.resolve(".tools/pixel-app/jni"))
@@ -217,6 +225,7 @@ android {
 if (galaxyApp) {
     androidComponents.onVariants {
         it.sources.manifests.addStaticManifestFile("src/galaxy/AndroidManifest.xml")
+        if (openclApp) it.sources.manifests.addStaticManifestFile("src/opencl/AndroidManifest.xml")
     }
 }
 

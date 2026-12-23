@@ -21,7 +21,7 @@ class InferenceSourcesTest(unittest.TestCase):
         root = ROOT / 'third_party/zirmeto-inference'
         paths = {file.relative_to(root).as_posix() for file in sources(root)}
         required = {'CMakeLists.txt', 'inference.c', 'patches/arm64.patch', 'patches/ctc.patch',
-                    'tools/tensor/pixel.patch', 'tools/android-opencl/encoder.patch',
+                    'tools/tensor/pixel.patch', 'patches/android-encoder.patch',
                     'tools/android-opencl/defer.py', 'tools/android-opencl/deferred.h',
                     'tools/android-opencl/sdk.sh'}
         self.assertTrue(required <= paths)
