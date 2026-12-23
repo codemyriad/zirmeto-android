@@ -228,6 +228,7 @@
     <string name="ui_turn_play_from_start">Lire à partir du début du tour de parole</string>
     <string name="ui_follow_playback">Suivre la lecture</string>
     <string name="ui_follow_live">Suivre en direct</string>
+    <string name="ui_live_listening">À l’écoute…</string>
     <string name="ui_player_group">Lecture</string>
     <string name="ui_player_position">Position</string>
     <string name="ui_player_position_state">%1$s sur %2$s</string>
@@ -294,6 +295,7 @@
     <string name="ui_actions_not_readable">Indisponible pour cette transcription</string>
     <string name="ui_actions_saved_file">«\u202F%1$s\u202F» sauvegardé</string>
     <string name="ui_actions_save_failed">Impossible de sauvegarder le fichier</string>
+    <string name="ui_rename_save_failed">Impossible d’enregistrer le nouveau titre</string>
     <string name="ui_actions_share">Partager %1$s</string>
     <string name="ui_actions_share_failed">Impossible de partager le fichier</string>
     <string name="ui_actions_saving">Sauvegarde…</string>
@@ -399,6 +401,9 @@
     <string name="ui_banner_rec_mic_off_body">Activez-le dans les paramètres système. L’enregistrement démarre à votre retour.</string>
     <string name="ui_banner_rec_mic_failed_title">Le microphone a cessé de fonctionner</string>
     <string name="ui_banner_rec_mic_failed_body">Enregistrement terminé. L’audio enregistré jusqu’ici est dans votre bibliothèque.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">Enregistrement terminé avant qu’un audio soit enregistré.</string>
+    <string name="ui_banner_rec_save_failed_title">Impossible de terminer l’enregistrement</string>
+    <string name="ui_banner_rec_save_failed_body">Votre fichier audio est toujours sur cet appareil. Réessayez pour terminer la sauvegarde.</string>
     <string name="ui_banner_rec_could_not_start_title">Impossible de démarrer le microphone</string>
     <string name="ui_banner_rec_could_not_start_body">Une autre application l’utilise peut-être. Réessayez.</string>
     <plurals name="ui_banner_recovered_title">

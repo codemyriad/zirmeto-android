@@ -135,6 +135,7 @@ class LibraryViewModel(
 
     /** The note of the shown "moved to trash" snackbar, whose Undo restores it; null when Undo has nothing to do. */
     private var trashed: String? = null
+    private var failedTitleNoteId: String? = null
 
     /** [trashed] has been seen in Trash, so its absence now means it was restored or deleted for good (D-1057). */
     private var trashedSeen = false
@@ -302,6 +303,15 @@ class LibraryViewModel(
                 .catch { error -> Log.w(TAG, "Trash cannot be read", error) }
                 .collect(::onTrashChanged)
         }
+        viewModelScope.launch {
+            ports.recordingTitleSaveFailed.collect { failure ->
+                if (failure != null) {
+                    showTitleSaveFailed(failure.noteId, failure.title)
+                } else if (failedTitleNoteId != null) {
+                    clearSnackbar()
+                }
+            }
+        }
     }
 
     private data class Listing(
@@ -371,21 +381,25 @@ class LibraryViewModel(
             sections = mapped.sections,
             results = mapped.results,
             snackbar = null, // [backingState] keeps its own
-            sheet = details?.let {
-                val stopBusy = live.processing.notes[it.note.id]?.phase is JobPhase.Stopping
-                LibrarySheet.Actions(
-                    LibraryMapping.actions(
-                        it,
-                        context.activeNoteId,
-                        now,
-                        zone,
-                        live.voiceModelReady,
-                        stopBusy,
-                        sheetBytes,
-                    ),
-                )
-            },
+            sheet = details?.let { actionsSheet(it, context, live, now, zone, sheetBytes) },
             dialog = dialog,
+        )
+    }
+
+    @Suppress("LongParameterList") // Sheet inputs forwarded directly to LibraryMapping.actions.
+    private fun actionsSheet(
+        details: NoteDetails,
+        context: RowContext,
+        live: Live,
+        now: Instant,
+        zone: ZoneId,
+        sheetBytes: Long?,
+    ): LibrarySheet.Actions {
+        val stopBusy = live.processing.notes[details.note.id]?.phase is JobPhase.Stopping
+        val activeId = context.activeNoteId
+            ?: details.note.id.takeIf { details.note.audioKind == AudioKind.LIVE_CAPTURE }
+        return LibrarySheet.Actions(
+            LibraryMapping.actions(details, activeId, now, zone, live.voiceModelReady, stopBusy, sheetBytes),
         )
     }
 
@@ -436,13 +450,10 @@ class LibraryViewModel(
             LibraryEvent.KeepOnPhoneOnly -> launch { ports.keepOnPhoneOnly() }
             LibraryEvent.DismissBackupCard -> launch { ports.dismissBackupCard() }
             // The host's timer of a snackbar that has since been replaced does not end the new one.
-            is LibraryEvent.SnackbarTimeout -> if (state.value.snackbar?.id == event.id) clearSnackbar()
+            is LibraryEvent.SnackbarTimeout -> onSnackbarTimeout(event.id)
             is LibraryEvent.SheetAction -> sheetId.value?.let { id -> launch { sheetAction(id, event.action) } }
             LibraryEvent.DismissSheet -> closeSheet()
-            is LibraryEvent.RenameConfirmed -> {
-                saved[KEY_DIALOG] = null
-                launch { ports.rename(event.id, event.title) }
-            }
+            is LibraryEvent.RenameConfirmed -> confirmRename(event.id, event.title)
             is LibraryEvent.DateTimeConfirmed -> {
                 saved[KEY_DIALOG] = null
                 launch {
@@ -498,8 +509,20 @@ class LibraryViewModel(
         }
     }
 
+    private fun confirmRename(id: String, title: String) {
+        saved[KEY_DIALOG] = null
+        if (!ports.setRecordingTitle(id, title)) {
+            launch {
+                val details = ports.details(id).first()
+                if (details?.note?.audioKind == AudioKind.LIVE_CAPTURE) return@launch
+                ports.rename(id, title)
+            }
+        }
+    }
+
     private suspend fun openRename(id: String) {
-        val title = ports.details(id).first()?.note?.title ?: return
+        val recTitle = recordingTitleOf(ports.recording.value, id)?.ifBlank { null }
+        val title = recTitle ?: ports.details(id).first()?.note?.title ?: return
         saved[KEY_DIALOG_TITLE] = title
         saved[KEY_DIALOG] = dialogKey(DIALOG_RENAME, id)
     }
@@ -507,11 +530,11 @@ class LibraryViewModel(
     /** Move to trash: a running note asks first (Stop and move to trash), any other goes at once. */
     private suspend fun trash(id: String) {
         val details = ports.details(id).first() ?: return
-        if (details.job?.state == JobState.RUNNING) {
-            saved[KEY_DIALOG] = dialogKey(DIALOG_STOP_AND_TRASH, id)
-            return
+        when {
+            details.note.audioKind == AudioKind.LIVE_CAPTURE -> Unit
+            details.job?.state == JobState.RUNNING -> saved[KEY_DIALOG] = dialogKey(DIALOG_STOP_AND_TRASH, id)
+            else -> moveToTrash(id, details.note.title)
         }
-        moveToTrash(id, details.note.title)
     }
 
     private suspend fun moveToTrash(id: String, title: String) {
@@ -528,12 +551,36 @@ class LibraryViewModel(
         )
         trashed = id
         trashedSeen = trashIds?.contains(id) == true
+        failedTitleNoteId = null
         setSnackbar(spec)
         snackbarTimer?.cancel()
         snackbarTimer = viewModelScope.launch {
             delay(spec.durationMs)
             if (state.value.snackbar?.id == spec.id) clearSnackbar()
         }
+    }
+
+    private fun showTitleSaveFailed(id: String, title: String) {
+        val spec = SnackbarSpec(
+            kind = SnackbarKind.RENAME_FAILED,
+            text = title,
+            undo = true,
+            durationMs = ports.snackbarTimeoutMs(),
+            id = ++snackbarCount,
+        )
+        snackbarTimer?.cancel()
+        snackbarTimer = null
+        trashed = null
+        trashedSeen = false
+        failedTitleNoteId = id
+        setSnackbar(spec)
+    }
+
+    private fun onSnackbarTimeout(id: Long) {
+        if (state.value.snackbar?.id != id) return
+        val failedId = failedTitleNoteId.takeIf { state.value.snackbar?.kind == SnackbarKind.RENAME_FAILED }
+        clearSnackbar()
+        if (failedId != null) ports.dismissRecordingTitleFailed(failedId)
     }
 
     /** The snackbar and its Undo end together. */
@@ -543,6 +590,7 @@ class LibraryViewModel(
         setSnackbar(null)
         trashed = null
         trashedSeen = false
+        failedTitleNoteId = null
     }
 
     /** The snackbar lives in [state] itself, so it changes whether or not the screen collects [state]. */
@@ -566,10 +614,20 @@ class LibraryViewModel(
      * and the row does not come back, so nothing claims the meeting was restored.
      */
     private fun undo() {
-        val id = trashed ?: return
-        clearSnackbar()
-        launch {
-            if (!ports.restore(id)) Log.w(TAG, "Undo: the note is no longer in Trash")
+        when (state.value.snackbar?.kind) {
+            SnackbarKind.RENAME_FAILED -> {
+                val failedId = failedTitleNoteId ?: return
+                clearSnackbar()
+                ports.retryRecordingTitle(failedId)
+            }
+            SnackbarKind.MOVED_TO_TRASH -> {
+                val id = trashed ?: return
+                clearSnackbar()
+                launch {
+                    if (!ports.restore(id)) Log.w(TAG, "Undo: the note is no longer in Trash")
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -750,8 +808,16 @@ class LibraryViewModel(
     private fun kindOf(id: String): BannerKind? = BannerKind.entries.firstOrNull { it.name == id }
 
     private fun activeNoteId(state: RecordingState): String? = when (state) {
+        is RecordingState.Starting -> state.noteId
         is RecordingState.Active -> state.noteId
         is RecordingState.Finishing -> state.noteId
+        else -> null
+    }
+
+    private fun recordingTitleOf(state: RecordingState, id: String): String? = when {
+        state is RecordingState.Starting && state.noteId == id -> state.title
+        state is RecordingState.Active && state.noteId == id -> state.title
+        state is RecordingState.Finishing && state.noteId == id -> state.title
         else -> null
     }
 

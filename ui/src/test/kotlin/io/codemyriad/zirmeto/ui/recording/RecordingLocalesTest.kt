@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -31,7 +30,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.fixtures.BoardFixtures
 import io.codemyriad.zirmeto.ui.format.ProvideFixedFormat
-import io.codemyriad.zirmeto.ui.theme.DarkColors
+import io.codemyriad.zirmeto.ui.theme.LightColors
 import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -94,7 +93,7 @@ class RecordingLocalesTest {
             }
         }
 
-        assertNightGroundAndEditableTitle(resources)
+        assertLightGroundAndTitleTarget()
         exerciseActiveAndPausedControls(resources, tag) { next -> rule.runOnIdle { phase = next } }
         rule.runOnIdle {
             assertEquals(
@@ -110,13 +109,11 @@ class RecordingLocalesTest {
         }
     }
 
-    private fun assertNightGroundAndEditableTitle(resources: Resources) {
+    private fun assertLightGroundAndTitleTarget() {
         val pixels = rule.onRoot().captureToImage().toPixelMap()
-        assertEquals(DarkColors.bg, pixels[0, 0])
-        val titleLabel = resources.getString(R.string.ui_title_label)
-        rule.onNodeWithText(titleLabel).assertDoesNotExist()
-        val titleBounds = rule.onNodeWithContentDescription(titleLabel)
-            .assert(hasSetTextAction())
+        assertEquals(LightColors.bg, pixels[0, 0])
+        val titleBounds = rule.onNodeWithTag("meeting-title")
+            .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
         assertTrue(titleBounds.bottom - titleBounds.top >= 48.dp)
     }

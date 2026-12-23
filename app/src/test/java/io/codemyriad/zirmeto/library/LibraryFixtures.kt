@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.notices.TrashedNote
 import io.codemyriad.zirmeto.processing.ProcessingState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +105,7 @@ internal class FakeLibraryPorts : LibraryPorts {
     val detailsById = MutableStateFlow<Map<String, NoteDetails>>(emptyMap())
     override val processing = MutableStateFlow(ProcessingState(loading = false))
     override val recording: MutableStateFlow<RecordingState> = MutableStateFlow(RecordingState.Idle)
+    override val recordingTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
     override val notices = MutableStateFlow(NoticeFacts())
     override val voiceModelReady = MutableStateFlow(true)
 
@@ -199,6 +201,28 @@ internal class FakeLibraryPorts : LibraryPorts {
     override suspend fun rename(id: String, title: String): RenameOutcome {
         actions += "rename $id $title"
         return RenameOutcome.Renamed
+    }
+
+    var acceptRecordingTitle = true
+
+    override fun setRecordingTitle(noteId: String, title: String): Boolean {
+        val current = recording.value
+        val owned = (current is RecordingState.Starting && current.noteId == noteId) ||
+            (current is RecordingState.Active && current.noteId == noteId) ||
+            (current is RecordingState.Finishing && current.noteId == noteId)
+        if (!acceptRecordingTitle || !owned) return false
+        actions += "recordingTitle $title"
+        return true
+    }
+
+    override fun retryRecordingTitle(noteId: String) {
+        actions += "retryRecordingTitle $noteId"
+        recordingTitleSaveFailed.value = null
+    }
+
+    override fun dismissRecordingTitleFailed(noteId: String) {
+        actions += "dismissRecordingTitleFailed $noteId"
+        recordingTitleSaveFailed.value = null
     }
 
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean {

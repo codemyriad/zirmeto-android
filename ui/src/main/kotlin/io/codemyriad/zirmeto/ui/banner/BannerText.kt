@@ -29,6 +29,9 @@ object BannerText {
                 if (args.fileLimit) R.string.ui_banner_rec_file_low_title else kind.title,
                 Durations.atLeastOneMinute(res, args.ms1),
             )
+            BannerKind.REC_MIC_FAILED -> res.getString(
+                if (args.saveFailed) R.string.ui_banner_rec_save_failed_title else kind.title,
+            )
             BannerKind.RECOVERED, BannerKind.TX_QUEUE_HELD -> Counts.plural(res, kind.title, args.count, format)
             BannerKind.TX_PAUSED -> res.getString(kind.title, Durations.clock(args.ms1), Durations.clock(args.ms2))
             BannerKind.DL_DOWNLOADING -> (args.part ?: ModelPartUi.SPEECH).downloading(res, downloadPercent(args))
@@ -54,7 +57,7 @@ object BannerText {
             BannerKind.DL_NO_SPACE -> res.getString(kind.body, Sizes.megabytes(res, args.bytes, format))
             BannerKind.IMPORT_NO_SPACE -> res.getString(kind.body, Sizes.storage(res, args.bytes, format))
             BannerKind.NO_ENCODER, BannerKind.DL_STOPPED, BannerKind.TX_PAUSED, BannerKind.TX_PAUSED_EARLY,
-            BannerKind.REC_STORAGE_LOW,
+            BannerKind.REC_STORAGE_LOW, BannerKind.REC_MIC_FAILED,
             -> res.getString(variantBody(kind, args))
             else -> if (kind.body == 0) null else res.getString(kind.body)
         }
@@ -65,12 +68,17 @@ object BannerText {
      * room left in an AAC file.
      */
     @StringRes
-    private fun variantBody(kind: BannerKind, args: BannerArgs): Int = when {
-        kind == BannerKind.NO_ENCODER && !args.m4a -> R.string.ui_banner_no_encoder_body
-        kind == BannerKind.DL_STOPPED && args.bySystem -> R.string.ui_banner_dl_stopped_system_body
-        kind == BannerKind.REC_STORAGE_LOW && args.fileLimit -> R.string.ui_banner_rec_file_low_body
-        (kind == BannerKind.TX_PAUSED || kind == BannerKind.TX_PAUSED_EARLY) && args.bySystem ->
-            R.string.ui_banner_tx_paused_system_body
+    private fun variantBody(kind: BannerKind, args: BannerArgs): Int = when (kind) {
+        BannerKind.NO_ENCODER -> if (!args.m4a) R.string.ui_banner_no_encoder_body else kind.body
+        BannerKind.DL_STOPPED -> if (args.bySystem) R.string.ui_banner_dl_stopped_system_body else kind.body
+        BannerKind.REC_STORAGE_LOW -> if (args.fileLimit) R.string.ui_banner_rec_file_low_body else kind.body
+        BannerKind.REC_MIC_FAILED -> when {
+            args.saveFailed -> R.string.ui_banner_rec_save_failed_body
+            args.noAudioSaved -> R.string.ui_banner_rec_mic_failed_empty_body
+            else -> kind.body
+        }
+        BannerKind.TX_PAUSED, BannerKind.TX_PAUSED_EARLY ->
+            if (args.bySystem) R.string.ui_banner_tx_paused_system_body else kind.body
         else -> kind.body
     }
 

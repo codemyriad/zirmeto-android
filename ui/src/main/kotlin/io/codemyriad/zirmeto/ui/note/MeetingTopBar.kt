@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.codemyriad.zirmeto.ui.R
 import io.codemyriad.zirmeto.ui.components.DISABLED_ALPHA
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import io.codemyriad.zirmeto.ui.theme.Glyph
 import io.codemyriad.zirmeto.ui.theme.ZirmetoIcon
 import io.codemyriad.zirmeto.ui.theme.ZirmetoSpacing
@@ -47,25 +48,28 @@ internal fun MeetingTopBar(
     showDivider: Boolean = true,
 ) {
     val c = ZirmetoTheme.colors
+    val recording = (state.mode as? NoteMode.Recording)?.recording
     val canSearch = state.turns.isNotEmpty() || state.mode == NoteMode.Reading
-    val shareLabelRes = when (val kind = state.documentKind) {
-        DocumentKindUi.Document -> R.string.ui_export_zirmeto_file
-        is DocumentKindUi.Plain -> if (kind.imported) {
-            R.string.ui_export_original_audio
-        } else {
-            R.string.ui_actions_audio_file
-        }
-    }
+    val showMore = recording == null || (
+        state.noteId.isNotEmpty() &&
+            (recording.phase == RecordingPhase.Recording || recording.phase == RecordingPhase.Paused)
+        )
     Column {
         TopAppBar(
             modifier = Modifier.testTag("meeting-app-bar"),
             title = {
                 if (scrolled) {
-                    MeetingPinnedTitle(state.title, onEvent)
+                    MeetingPinnedTitle(
+                        state.title.ifBlank { stringResource(R.string.ui_recording_title_placeholder) },
+                        onEvent,
+                    )
                 }
             },
             navigationIcon = {
-                MeetingIcon(Glyph.Back, stringResource(R.string.ui_back_to_library)) { onEvent(NoteEvent.Back) }
+                val backLabel = stringResource(
+                    if (recording != null) R.string.ui_recording_minimise else R.string.ui_back_to_library,
+                )
+                MeetingIcon(Glyph.Back, backLabel) { onEvent(NoteEvent.Back) }
             },
             actions = {
                 MeetingIcon(
@@ -75,13 +79,17 @@ internal fun MeetingTopBar(
                 ) {
                     onEvent(NoteEvent.OpenSearch)
                 }
-                MeetingIcon(
-                    Glyph.Share,
-                    stringResource(R.string.ui_actions_share, stringResource(shareLabelRes)),
-                ) {
-                    onEvent(NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
+                if (recording == null) {
+                    MeetingIcon(
+                        Glyph.Share,
+                        stringResource(R.string.ui_actions_share, stringResource(shareLabelRes(state.documentKind))),
+                    ) {
+                        onEvent(NoteEvent.SheetAction(NoteAction.SHARE_DOCUMENT))
+                    }
                 }
-                MeetingIcon(Glyph.More, stringResource(R.string.ui_note_more_actions)) { onEvent(NoteEvent.More) }
+                if (showMore) {
+                    MeetingIcon(Glyph.More, stringResource(R.string.ui_note_more_actions)) { onEvent(NoteEvent.More) }
+                }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = if (scrolled) c.meetingSurface else c.bg),
             windowInsets = WindowInsets(0, 0, 0, 0),
@@ -89,6 +97,15 @@ internal fun MeetingTopBar(
         if (scrolled && showDivider) {
             HorizontalDivider(color = c.line, modifier = Modifier.testTag("meeting-scrolled-edge"))
         }
+    }
+}
+
+private fun shareLabelRes(kind: DocumentKindUi): Int = when (kind) {
+    DocumentKindUi.Document -> R.string.ui_export_zirmeto_file
+    is DocumentKindUi.Plain -> if (kind.imported) {
+        R.string.ui_export_original_audio
+    } else {
+        R.string.ui_actions_audio_file
     }
 }
 

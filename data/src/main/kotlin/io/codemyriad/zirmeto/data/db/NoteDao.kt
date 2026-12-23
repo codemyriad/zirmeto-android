@@ -230,6 +230,34 @@ abstract class NoteDao {
         return true
     }
 
+    @Query(
+        "UPDATE notes SET title = :title, title_dirty = :titleDirty, updated_at = :now " +
+            "WHERE id = :id AND title = :expectedTitle",
+    )
+    protected abstract suspend fun updateTitleIfUnchanged(
+        id: String,
+        expectedTitle: String,
+        title: String,
+        titleDirty: Boolean,
+        now: Long,
+    ): Int
+
+    /** Atomically renames [id] only when its stored title is still [expectedTitle]. */
+    @Transaction
+    open suspend fun renameIfUnchanged(
+        id: String,
+        expectedTitle: String,
+        title: String,
+        titleDirty: Boolean,
+        now: Long,
+    ): Boolean {
+        if (updateTitleIfUnchanged(id, expectedTitle, title, titleDirty, now) == 0) return false
+        protectNewTitle(id)
+        protectTitle(id)
+        if (updateTextTitle(id, title) == 0) insertText(NoteTextEntity(noteId = id, title = title, body = ""))
+        return true
+    }
+
     /** D112: stores the start a person set and orders the note by it (`created_at`). False without a row. */
     @Query("UPDATE notes SET started_at = :startedAt, created_at = :orderAt, updated_at = :now WHERE id = :id")
     protected abstract suspend fun updateStartedAt(id: String, startedAt: String, orderAt: Long, now: Long): Int

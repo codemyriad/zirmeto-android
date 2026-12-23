@@ -26,10 +26,12 @@ import io.codemyriad.zirmeto.notices.TrashedNote
 import io.codemyriad.zirmeto.processing.ProcessingState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.settings.ModelStatusUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -65,6 +67,7 @@ interface LibraryPorts {
 
     val processing: Flow<ProcessingState>
     val recording: StateFlow<RecordingState>
+    val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = MutableStateFlow(null)
     val notices: Flow<NoticeFacts>
 
     /** The voiceprint model is installed: speaker names can carry over to a new version. */
@@ -93,6 +96,13 @@ interface LibraryPorts {
     fun trashedIds(): Flow<Set<String>>
 
     suspend fun rename(id: String, title: String): RenameOutcome
+
+    /** Updates [noteId]'s title through [RecordingController] if still owned; returns false to fall back to Room. */
+    fun setRecordingTitle(noteId: String, title: String): Boolean = false
+
+    fun retryRecordingTitle(noteId: String) = Unit
+
+    fun dismissRecordingTitleFailed(noteId: String) = Unit
 
     /** "Set date and time" (D112): [startedAt] is RFC 3339 with the person's offset. False when not stored. */
     suspend fun setStartedAt(id: String, startedAt: String): Boolean
@@ -242,6 +252,7 @@ class GraphLibraryPorts(private val graph: AppGraph, context: Context) : Library
 
     override val processing: Flow<ProcessingState> get() = graph.processing.state
     override val recording: StateFlow<RecordingState> get() = graph.recording.state
+    override val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = graph.recording.titleSaveFailed
     override val notices: Flow<NoticeFacts> get() = graph.notices.facts
 
     override val voiceModelReady: Flow<Boolean>
@@ -278,6 +289,13 @@ class GraphLibraryPorts(private val graph: AppGraph, context: Context) : Library
 
     override suspend fun rename(id: String, title: String): RenameOutcome =
         graph.awaitCatalogue().notes.rename(id, title)
+
+    override fun setRecordingTitle(noteId: String, title: String): Boolean =
+        graph.recording.setTitle(title, expectedNoteId = noteId)
+
+    override fun retryRecordingTitle(noteId: String) = graph.recording.retryFailedTitle(noteId)
+
+    override fun dismissRecordingTitleFailed(noteId: String) = graph.recording.dismissTitleSaveFailed(noteId)
 
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean =
         graph.awaitCatalogue().notes.setStartedAt(id, startedAt)

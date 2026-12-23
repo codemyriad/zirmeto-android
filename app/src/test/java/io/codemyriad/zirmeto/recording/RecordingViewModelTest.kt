@@ -175,6 +175,29 @@ class RecordingViewModelTest {
     }
 
     @Test
+    fun renameWhilePermissionDeniedIsPreservedWhenPermissionIsGranted() = runTest(dispatcher) {
+        ports.asked = true
+        val viewModel = viewModel(sdkInt = 34)
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = false, notificationsGranted = false)
+            advanceUntilIdle()
+            assertEquals(RecordingEffect.RequestPermissions(listOf(RecordingViewModel.RECORD_AUDIO)), awaitItem())
+        }
+        viewModel.onPermissionResult(micGranted = false, askedNotifications = false)
+        advanceUntilIdle()
+        assertEquals(RecordingPhase.NeedsPermission, viewModel.state.value.phase)
+
+        viewModel.onEvent(RecordingEvent.Title("Planned sync"))
+        advanceUntilIdle()
+        assertEquals("Planned sync", viewModel.state.value.title)
+        assertTrue(ports.actions.isEmpty())
+
+        viewModel.onResume(micGranted = true)
+        advanceUntilIdle()
+        assertEquals(listOf("dismissEnded", "start Planned sync"), ports.actions)
+    }
+
+    @Test
     fun belowApi33OnlyTheMicrophoneIsAsked() = runTest(dispatcher) {
         val viewModel = viewModel(sdkInt = 32)
         viewModel.effects.test {
@@ -339,6 +362,42 @@ class RecordingViewModelTest {
             assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("rec"))), awaitItem())
         }
         assertEquals(listOf("dismissEnded"), ports.actions)
+    }
+
+    @Test
+    fun handOffToNoteReplacesRecordingWithNoteAsSoonAsCaptureStarts() = runTest(dispatcher) {
+        val viewModel = RecordingViewModel(saved, ports, sdkInt = 34, returnOnly = false, handOffToNote = true)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = true, notificationsGranted = true)
+            advanceUntilIdle()
+            ports.state.value = active(title = "Weekly sync")
+            assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("n1"))), awaitItem())
+        }
+    }
+
+    @Test
+    fun endedAfterHandOffToNoteDoesNotDismissOutcomeBeforeMeetingMounts() = runTest(dispatcher) {
+        val viewModel = RecordingViewModel(saved, ports, sdkInt = 34, returnOnly = false, handOffToNote = true)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = true, notificationsGranted = true)
+            advanceUntilIdle()
+            ports.state.value = active(title = "Weekly sync")
+            assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("n1"))), awaitItem())
+            ports.actions.clear()
+
+            // Capture ends before NoteViewModel mounts: outgoing RecordingViewModel must leave Ended untouched.
+            val ended = RecordingState.Ended("n1", RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
+            ports.state.value = ended
+            advanceUntilIdle()
+
+            expectNoEvents()
+            assertEquals(ended, ports.state.value)
+            assertTrue(ports.actions.isEmpty())
+        }
     }
 
     @Test

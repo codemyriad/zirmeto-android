@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import io.codemyriad.zirmeto.ui.components.TurnUi
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -149,7 +150,9 @@ internal fun findRestoredTurnIndex(turns: List<TurnUi>, anchor: DraftScrollAncho
  */
 @Composable
 internal fun DraftScrollContinuity(state: NoteUiState, listState: LazyListState) {
-    val holder = remember(state.noteId) { DraftAnchorHolder(state.showsDraftList()) }
+    val holder = remember(state.noteId) {
+        DraftAnchorHolder(state.showsDraftList(), state.mode is NoteMode.Recording)
+    }
     val isDraft = state.showsDraftList()
     syncDraftTransition(holder, state, isDraft)
     TrackDraftScrollAnchor(listState, state, isDraft, holder)
@@ -157,13 +160,21 @@ internal fun DraftScrollContinuity(state: NoteUiState, listState: LazyListState)
 }
 
 private fun syncDraftTransition(holder: DraftAnchorHolder, state: NoteUiState, isDraft: Boolean) {
-    val canRestore = state.mode == NoteMode.Reading && state.search == null && !state.noWords
-    if (holder.wasDraft && !isDraft) {
-        holder.pending = if (canRestore) holder.lastDraft else null
-        holder.lastDraft = null
+    val isRecording = state.mode is NoteMode.Recording
+    val canRestoreReading = state.mode == NoteMode.Reading && state.search == null && !state.noWords
+    val canRestoreDraft = isDraft && !isRecording && state.search == null
+    when {
+        holder.wasRecording && !isRecording && (canRestoreDraft || canRestoreReading) -> {
+            holder.pending = holder.lastDraft
+        }
+        holder.wasDraft && !isDraft -> {
+            holder.pending = if (canRestoreReading) holder.lastDraft else null
+            holder.lastDraft = null
+        }
     }
+    holder.wasRecording = isRecording
     holder.wasDraft = isDraft
-    if (!canRestore) {
+    if (!canRestoreReading && !canRestoreDraft) {
         holder.pending = null
     }
 }
@@ -210,10 +221,14 @@ private fun RestoreDraftScrollAnchor(
 ) {
     val pending = holder.pending
     LaunchedEffect(pending, state.turns, state.mode, state.search) {
-        if (pending == null || state.mode != NoteMode.Reading || state.search != null) return@LaunchedEffect
+        if (pending == null || state.search != null) return@LaunchedEffect
+        val readyReading = state.mode == NoteMode.Reading
+        val replacedTurns = state.turns.isNotEmpty() && state.turns.none { it.id == pending.turnId }
+        val readyReplacement = state.mode is NoteMode.Processing && replacedTurns
+        if (!readyReading && !readyReplacement) return@LaunchedEffect
         val target = findRestoredTurnIndex(state.turns, pending) ?: return@LaunchedEffect
         try {
-            // Reading mode with search == null always places MeetingHeader at index 0.
+            // Reading and Processing with search == null always place MeetingHeader at index 0.
             listState.scrollToItem(target + 1, pending.offset)
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive) throw cancelled
@@ -223,7 +238,33 @@ private fun RestoreDraftScrollAnchor(
     }
 }
 
-private class DraftAnchorHolder(var wasDraft: Boolean) {
+private class DraftAnchorHolder(var wasDraft: Boolean, var wasRecording: Boolean = false) {
     var lastDraft: DraftScrollAnchor? = null
     var pending: DraftScrollAnchor? by mutableStateOf(null)
+}
+
+internal fun draftMomentAction(
+    withoutPlayback: Boolean,
+    timeIndex: TurnTimeIndex,
+    headerItems: Int,
+    onScrollToTurn: (Int) -> Unit,
+): ((MarkedMomentUi) -> (() -> Unit)?)? = if (withoutPlayback) {
+    { moment ->
+        timeIndex.coveredTurnIndex(moment.atMs)?.let { turnIndex ->
+            {
+                onScrollToTurn(turnIndex + headerItems)
+            }
+        }
+    }
+} else {
+    null
+}
+
+internal fun NoteUiState.hasPinnedStatusStrip(): Boolean =
+    mode is NoteMode.Processing || mode is NoteMode.Recording
+
+internal fun NoteUiState.showsListeningPlaceholder(): Boolean {
+    val phase = (mode as? NoteMode.Recording)?.recording?.phase
+    return turns.isEmpty() && search == null &&
+        (phase == RecordingPhase.Recording || phase == RecordingPhase.Paused)
 }

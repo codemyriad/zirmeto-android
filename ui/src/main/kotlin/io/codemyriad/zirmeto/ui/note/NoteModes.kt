@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -80,17 +79,18 @@ private val TopItemPadding = Modifier.padding(start = 16.dp, top = 8.dp, end = 1
  * between them (Stop, Resume, a failure, or transcription completing) keep the scroll position seamlessly.
  */
 @Composable
-@Suppress("LongParameterList") // State, shared list/scroll state, draft follow controls and events.
+@Suppress("LongParameterList") // State, shared list/scroll state, draft follow controls, compact flag and events.
 internal fun ColumnScope.NoteModeBody(
     state: NoteUiState,
     listState: LazyListState,
     scrolled: Boolean,
     draftFollow: MutableState<Boolean>,
     followLiveRequest: Int,
+    compactRecording: Boolean,
     onEvent: (NoteEvent) -> Unit,
 ) {
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = if (state.playback == null) navigationBar else 0.dp
+    val bottom = if (state.playback == null && state.mode !is NoteMode.Recording) navigationBar else 0.dp
     if (state.showsDraftList()) {
         DraftList(
             state = state,
@@ -98,6 +98,7 @@ internal fun ColumnScope.NoteModeBody(
             scrolled = scrolled,
             follow = draftFollow,
             followLiveRequest = followLiveRequest,
+            compactRecording = compactRecording,
             bottom = bottom,
             onEvent = onEvent,
         )
@@ -168,13 +169,14 @@ private fun ColumnScope.DocumentBelow(
  * the user is at the end and not searching; opening details or stopping/resuming does not move the draft.
  */
 @Composable
-@Suppress("LongParameterList") // State, shared list/scroll state, draft follow controls, inset and events.
+@Suppress("LongParameterList") // State, list/scroll state, follow controls, compact flag, inset and events.
 private fun ColumnScope.DraftList(
     state: NoteUiState,
     listState: LazyListState,
     scrolled: Boolean,
     follow: MutableState<Boolean>,
     followLiveRequest: Int,
+    compactRecording: Boolean,
     bottom: Dp,
     onEvent: (NoteEvent) -> Unit,
 ) {
@@ -186,27 +188,20 @@ private fun ColumnScope.DraftList(
     LaunchedEffect(card != null) {
         if (card == null) detailsOpen = false
     }
+    val pinnedRecordingBanners = pinRecordingBanners(state, compactRecording)
     Column(Modifier.weight(1f).fillMaxWidth()) {
         val queued = state.mode as? NoteMode.Queued
         if (queued != null) {
             QueuedCard(queued.ahead, onRemove = { onEvent(NoteEvent.RemoveFromQueue) }, modifier = TopItemPadding)
         }
-        if (card != null) {
-            val surface = if (scrolled || state.search != null) {
-                ZirmetoTheme.colors.meetingSurface
-            } else {
-                ZirmetoTheme.colors.bg
-            }
-            TranscribingStatus(
-                progress = card,
-                stopBusy = state.mode.stopBusy, // card != null: the mode is Processing
-                onDetails = { detailsOpen = true },
-                onStop = { onEvent(NoteEvent.Stop) },
-                modifier = Modifier.background(surface),
-            )
-            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
-        }
-        DraftItems(state, listState, bottom, onEvent) { index ->
+        DraftStatusStrip(
+            state = state,
+            scrolled = scrolled,
+            compactRecording = compactRecording,
+            onDetails = { detailsOpen = true },
+            onEvent = onEvent,
+        )
+        DraftItems(state, listState, bottom, !pinnedRecordingBanners, onEvent) { index ->
             follow.value = false
             momentScroll = MomentScrollRequest(++momentScrollSeq, index)
         }
@@ -307,10 +302,12 @@ private suspend fun LazyListState.scrollDraftToEnd(): Boolean = try {
 
 /** The scrolling [MeetingHeader] and keyed draft turns on [ZirmetoTheme.colors.meetingSurface]. */
 @Composable
+@Suppress("LongParameterList") // State, list state, inset, banner placement, events, and moment scroll callback.
 private fun ColumnScope.DraftItems(
     state: NoteUiState,
     listState: LazyListState,
     bottom: Dp,
+    showHeaderBanners: Boolean,
     onEvent: (NoteEvent) -> Unit,
     onScrollToTurn: (Int) -> Unit,
 ) {
@@ -323,17 +320,8 @@ private fun ColumnScope.DraftItems(
     val onMatchLine = remember { { top: Float -> match.top = top } }
     val onMatchPlaced = remember { { coordinates: LayoutCoordinates -> match.paragraph = coordinates } }
     val timeIndex = remember(turns) { TurnTimeIndex.build(turns) }
-    val momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = if (state.playback == null) {
-        { moment ->
-            timeIndex.coveredTurnIndex(moment.atMs)?.let { turnIndex ->
-                {
-                    onScrollToTurn(turnIndex + headerItems)
-                }
-            }
-        }
-    } else {
-        null
-    }
+    val momentAction = draftMomentAction(state.playback == null, timeIndex, headerItems, onScrollToTurn)
+    val showTopDivider = !scrollingHeader && !state.hasPinnedStatusStrip()
     SearchScroll(turns, state.search, listState, headerItems, match)
     LazyColumn(
         modifier = Modifier
@@ -341,11 +329,7 @@ private fun ColumnScope.DraftItems(
             .fillMaxWidth()
             .testTag("transcribing-draft")
             .background(c.meetingSurface)
-            .drawBehind {
-                if (!scrollingHeader && state.mode !is NoteMode.Processing) {
-                    drawRect(c.line, Offset.Zero, Size(size.width, 1.dp.toPx()))
-                }
-            }
+            .drawBehind { if (showTopDivider) drawRect(c.line, Offset.Zero, Size(size.width, 1.dp.toPx())) }
             .onGloballyPositioned {
                 match.list = it
                 match.height = it.size.height
@@ -355,7 +339,12 @@ private fun ColumnScope.DraftItems(
     ) {
         if (scrollingHeader) {
             item(key = Int.MIN_VALUE, contentType = "meeting-header") {
-                MeetingHeader(state, onEvent, momentAction = momentAction)
+                MeetingHeader(state, onEvent, momentAction = momentAction, showBanners = showHeaderBanners)
+            }
+        }
+        if (state.showsListeningPlaceholder()) {
+            item(key = "recording-listening", contentType = "recording-listening") {
+                RecordingListeningPlaceholder()
             }
         }
         items(turns, key = { it.id }, contentType = { "turn" }) { turn ->

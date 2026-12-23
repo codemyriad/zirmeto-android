@@ -15,13 +15,22 @@ import io.codemyriad.zirmeto.ui.components.NoteBounds
  * the stack). On a phone only the Library is in the stack while it shows; beside a meeting on a wide window
  * ([ListDetailSceneStrategy]), the new screen takes the right pane's place, as on iPad, instead of stacking on it.
  */
-internal fun libraryNavigator(backStack: NavBackStack<NavKey>) = object : LibraryNavigator {
+internal fun libraryNavigator(
+    backStack: NavBackStack<NavKey>,
+    activeRecordingNoteId: () -> String? = { null },
+) = object : LibraryNavigator {
     override fun open(key: NavKey) {
         if (backStack.lastOrNull() != key) backStack.replaceWith(backStack.take(1) + key)
     }
 
-    override fun openRecording(returnOnly: Boolean) =
-        backStack.replaceWith(DeepLinks.recording(backStack, returnOnly = returnOnly))
+    override fun openRecording(returnOnly: Boolean) {
+        val activeId = if (returnOnly) activeRecordingNoteId() else null
+        if (activeId != null) {
+            open(NoteKey(activeId))
+        } else {
+            backStack.replaceWith(DeepLinks.recording(backStack, returnOnly = returnOnly))
+        }
+    }
 }
 
 /** The Note screen's navigation: back pops it; after Move to trash only the Library stays. */

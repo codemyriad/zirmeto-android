@@ -70,7 +70,6 @@
     <string name="ui_tx_details">Detalles de la transcripción</string>
     <string name="ui_tx_stop">Detener</string>
     <string name="ui_tx_stop_keep">Detener y conservar el progreso</string>
-    <string name="ui_tx_transcript">Transcripción hasta ahora</string>
     <string name="ui_tx_reading">Lectura</string>
     <string name="ui_tx_preparing">Preparación</string>
     <string name="ui_tx_words">Palabras</string>

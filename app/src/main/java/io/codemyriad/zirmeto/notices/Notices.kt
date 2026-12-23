@@ -168,6 +168,14 @@ object Notices {
                 notices += Notice(BannerSpec(BannerKind.REC_STOPPED_FILE_LIMIT, announce = true))
             RecordingOutcome.MicrophoneFailed ->
                 notices += Notice(BannerSpec(BannerKind.REC_MIC_FAILED, announce = true))
+            is RecordingOutcome.SaveFailed -> notices += Notice(
+                BannerSpec(
+                    BannerKind.REC_MIC_FAILED,
+                    BannerArgs(saveFailed = true),
+                    actions = persistentListOf(BannerAction.RETRY_FINALIZE),
+                    announce = true,
+                ),
+            )
             RecordingOutcome.CouldNotStart ->
                 notices += Notice(BannerSpec(BannerKind.REC_COULD_NOT_START, announce = true))
             is RecordingOutcome.Saved, null -> Unit

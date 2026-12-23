@@ -48,14 +48,20 @@ import io.codemyriad.zirmeto.playback.PlaybackState
 import io.codemyriad.zirmeto.processing.DraftOutcome
 import io.codemyriad.zirmeto.processing.ProcessingState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
+import io.codemyriad.zirmeto.recording.AfterFinish
+import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
+import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.stringRes
 import io.codemyriad.zirmeto.ui.banner.BannerKind
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.format.Counts
 import io.codemyriad.zirmeto.ui.format.Dates
 import io.codemyriad.zirmeto.ui.format.Durations
 import io.codemyriad.zirmeto.ui.format.FormatSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -122,7 +128,37 @@ interface NotePorts {
 
     val processing: Flow<ProcessingState>
     val recording: StateFlow<RecordingState>
+    val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = MutableStateFlow(null)
+    val recordingFailedFinalizations: StateFlow<Map<String, RecordingOutcome.SaveFailed>>
+        get() = MutableStateFlow(emptyMap())
+    val recordingLevels: Flow<WaveformLevels> get() = flow { emit(WaveformLevels.Empty) }
+    val liveTranscript: Flow<RecordingLiveTranscript?> get() = flow { emit(null) }
     val notices: Flow<NoticeFacts>
+
+    fun setRecordingTitle(noteId: String, title: String): Boolean = false
+
+    fun retryRecordingTitle(noteId: String) = Unit
+
+    suspend fun retryRecordingFinalize(noteId: String): AfterFinish? = null
+
+    fun dismissRecordingTitleFailed(noteId: String) = Unit
+
+    fun pauseRecording() = Unit
+
+    fun resumeRecording() = Unit
+
+    fun finishRecording(title: String?) = Unit
+
+    fun markRecordingMoment() = Unit
+
+    fun dismissRecordingEnded() = Unit
+
+    suspend fun modelsMissingForRecording(): Boolean = false
+
+    /** Fresh repository read: whether [id] currently has a queued/running job or sealed document. */
+    suspend fun hasTranscriptionHandoff(id: String): Boolean = note(id).first().let {
+        it?.job != null || it?.note?.audioKind == AudioKind.DOCUMENT
+    }
 
     fun draftNames(id: String): Flow<DraftNamesState>
 
@@ -590,6 +626,37 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
     override fun dismissParakeetSuggestion() = graph.notices.dismiss(BannerKind.PARAKEET_RECOMMENDED)
 
     override fun snackbarTimeoutMs(): Long = library.snackbarTimeoutMs()
+
+    // Active recording controls on the unified Meeting screen (D130). ---------------------------------------------
+
+    override val recordingLevels: Flow<WaveformLevels> = flow { emitAll(graph.recording.levels) }
+    override val liveTranscript: Flow<RecordingLiveTranscript?> get() = graph.recordingLiveBoard.state
+    override val recordingTitleSaveFailed: StateFlow<TitleSaveFailure?> get() = graph.recording.titleSaveFailed
+    override val recordingFailedFinalizations: StateFlow<Map<String, RecordingOutcome.SaveFailed>>
+        get() = graph.recording.failedFinalizations
+
+    override fun setRecordingTitle(noteId: String, title: String): Boolean =
+        graph.recording.setTitle(title, expectedNoteId = noteId)
+
+    override fun retryRecordingTitle(noteId: String) = graph.recording.retryFailedTitle(noteId)
+
+    override suspend fun retryRecordingFinalize(noteId: String): AfterFinish? = graph.recording.retryFinalize(noteId)
+
+    override fun dismissRecordingTitleFailed(noteId: String) = graph.recording.dismissTitleSaveFailed(noteId)
+
+    override fun pauseRecording() = graph.recording.pause()
+
+    override fun resumeRecording() = graph.recording.resume()
+
+    override fun finishRecording(title: String?) = graph.recording.finish(title)
+
+    override fun markRecordingMoment() = graph.recording.markMoment()
+
+    override fun dismissRecordingEnded() = graph.recording.dismissEnded()
+
+    override suspend fun modelsMissingForRecording(): Boolean = withContext(graph.dispatchers.io) {
+        !graph.transcriptionConsented()
+    }
 
     private companion object {
         const val SEPARATOR = " · "

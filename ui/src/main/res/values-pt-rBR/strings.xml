@@ -228,6 +228,7 @@
     <string name="ui_turn_play_from_start">Reproduzir do início da fala</string>
     <string name="ui_follow_playback">Acompanhar a reprodução</string>
     <string name="ui_follow_live">Acompanhar ao vivo</string>
+    <string name="ui_live_listening">Ouvindo…</string>
     <string name="ui_player_group">Reprodução</string>
     <string name="ui_player_position">Posição</string>
     <string name="ui_player_position_state">%1$s de %2$s</string>
@@ -294,6 +295,7 @@
     <string name="ui_actions_not_readable">Indisponível para esta transcrição</string>
     <string name="ui_actions_saved_file">“%1$s” salvo</string>
     <string name="ui_actions_save_failed">Não foi possível salvar o arquivo</string>
+    <string name="ui_rename_save_failed">Não foi possível salvar o novo título</string>
     <string name="ui_actions_share">Compartilhar %1$s</string>
     <string name="ui_actions_share_failed">Não foi possível compartilhar o arquivo</string>
     <string name="ui_actions_saving">Salvando…</string>
@@ -399,6 +401,9 @@
     <string name="ui_banner_rec_mic_off_body">Ative-o nas configurações do sistema. A gravação começa quando você voltar.</string>
     <string name="ui_banner_rec_mic_failed_title">O microfone parou de funcionar</string>
     <string name="ui_banner_rec_mic_failed_body">A gravação terminou. O áudio até agora está na sua biblioteca.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">A gravação terminou antes que qualquer áudio fosse salvo.</string>
+    <string name="ui_banner_rec_save_failed_title">Não foi possível concluir o salvamento da gravação</string>
+    <string name="ui_banner_rec_save_failed_body">Seu arquivo de áudio ainda está neste dispositivo. Tente novamente para concluir o salvamento.</string>
     <string name="ui_banner_rec_could_not_start_title">Não foi possível iniciar o microfone</string>
     <string name="ui_banner_rec_could_not_start_body">Outro app pode estar usando o microfone. Tente novamente.</string>
     <plurals name="ui_banner_recovered_title">

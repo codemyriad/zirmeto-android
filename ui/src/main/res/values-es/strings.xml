@@ -228,6 +228,7 @@
     <string name="ui_turn_play_from_start">Reproducir desde el inicio del turno</string>
     <string name="ui_follow_playback">Seguir la reproducción</string>
     <string name="ui_follow_live">Seguir en directo</string>
+    <string name="ui_live_listening">Escuchando…</string>
     <string name="ui_player_group">Reproducción</string>
     <string name="ui_player_position">Posición</string>
     <string name="ui_player_position_state">%1$s de %2$s</string>
@@ -293,6 +294,7 @@
     <string name="ui_actions_not_readable">No disponible para esta transcripción</string>
     <string name="ui_actions_saved_file">Se guardó “%1$s”</string>
     <string name="ui_actions_save_failed">No se pudo guardar el archivo</string>
+    <string name="ui_rename_save_failed">No se pudo guardar el nuevo título</string>
     <string name="ui_actions_share">Compartir %1$s</string>
     <string name="ui_actions_share_failed">No se pudo compartir el archivo</string>
     <string name="ui_actions_saving">Guardando…</string>
@@ -398,6 +400,9 @@
     <string name="ui_banner_rec_mic_off_body">Actívalo en los ajustes del sistema. La grabación empieza cuando vuelvas.</string>
     <string name="ui_banner_rec_mic_failed_title">El micrófono dejó de funcionar</string>
     <string name="ui_banner_rec_mic_failed_body">La grabación terminó. Lo grabado hasta ahora está en tu biblioteca.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">La grabación terminó antes de que se guardara audio.</string>
+    <string name="ui_banner_rec_save_failed_title">No se pudo terminar de guardar la grabación</string>
+    <string name="ui_banner_rec_save_failed_body">Tu archivo de audio sigue en este dispositivo. Inténtalo de nuevo para terminar de guardarlo.</string>
     <string name="ui_banner_rec_could_not_start_title">No se pudo iniciar el micrófono</string>
     <string name="ui_banner_rec_could_not_start_body">Puede que otra app lo esté usando. Inténtalo de nuevo.</string>
     <plurals name="ui_banner_recovered_title">

@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -118,16 +119,22 @@ internal class NoteMorph {
  * slide of [push]. Every other push is the standard horizontal [push].
  */
 internal fun <S : Scene<*>> AnimatedContentTransitionScope<S>.appPush(morph: NoteMorph): ContentTransform {
-    val noteId = targetState.noteIdOrNull()?.takeIf { initialState.isLibraryScene() }
-    morph.noteId = noteId
-    if (noteId == null) return push()
-    val hold = tween<Float>(MORPH_MS, easing = FastOutSlowInEasing)
-    // No fadeIn: noteContainerTransition already starts the note at alpha 0. A fadeIn draws the first frame of the
-    // whole screen at alpha 0 through a full-size offscreen buffer, which stalled that frame by about 100 ms.
-    return (
-        EnterTransition.None togetherWith fadeOut(hold, targetAlpha = 1f)
-        ).apply {
-        targetContentZIndex = 1f
+    val fromRecording = initialState.entries.lastOrNull()?.contentKey?.toString()?.startsWith("RecordingKey") == true
+    val targetNote = targetState.noteIdOrNull()
+    val noteId = targetNote?.takeIf { initialState.isLibraryScene() }
+    morph.noteId = if (fromRecording && targetNote != null) null else noteId
+    return when {
+        fromRecording && targetNote != null ->
+            (EnterTransition.None togetherWith ExitTransition.None).apply { targetContentZIndex = 1f }
+        noteId == null -> push()
+        else -> {
+            val hold = tween<Float>(MORPH_MS, easing = FastOutSlowInEasing)
+            // No fadeIn: noteContainerTransition already starts the note at alpha 0. A fadeIn draws the first frame of
+            // the whole screen at alpha 0 through a full-size offscreen buffer, which stalled that frame by ~100 ms.
+            (EnterTransition.None togetherWith fadeOut(hold, targetAlpha = 1f)).apply {
+                targetContentZIndex = 1f
+            }
+        }
     }
 }
 

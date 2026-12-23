@@ -123,14 +123,16 @@ private fun ActionRows(ui: NoteActionsUi, document: Boolean, onAction: (NoteActi
         onClick = { onAction(NoteAction.SET_DATE_TIME) },
         modifier = Modifier.testTag("actions-set-date-time"),
     )
-    TranscribeRows(ui.transcribeRow, stopBusy = ui.busyRow == NoteAction.STOP, onAction = onAction)
-    SheetActionRow(
-        label = stringResource(R.string.ui_actions_export),
-        glyph = Glyph.Share,
-        onClick = onExport,
-        subtitle = stringResource(R.string.ui_actions_export_body),
-        modifier = Modifier.testTag("actions-export"),
-    )
+    if (!ui.recording) {
+        TranscribeRows(ui.transcribeRow, stopBusy = ui.busyRow == NoteAction.STOP, onAction = onAction)
+        SheetActionRow(
+            label = stringResource(R.string.ui_actions_export),
+            glyph = Glyph.Share,
+            onClick = onExport,
+            subtitle = stringResource(R.string.ui_actions_export_body),
+            modifier = Modifier.testTag("actions-export"),
+        )
+    }
     if (document) {
         SheetActionRow(
             label = stringResource(R.string.ui_actions_document_info),

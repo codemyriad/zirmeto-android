@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.ui.screens
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import io.codemyriad.zirmeto.ui.BoardTest
@@ -31,7 +32,7 @@ class Phase1RecordingAdaptiveScreenshotTest : BoardTest() {
         val directory = if (dark) "adaptive-dark" else "adaptive"
         capture(directory, "recording-short-large-banner")
         rule.mainClock.autoAdvance = true
-        rule.onNodeWithText("Saving the recording…").performScrollTo()
+        rule.onNodeWithText("Saving the recording…").assertIsDisplayed()
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
         rule.mainClock.advanceTimeBy(1_000)

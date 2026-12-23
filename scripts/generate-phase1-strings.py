@@ -66,7 +66,6 @@ LABELS = {
     'tx_details': ('transcribing.details.a11y', None),
     'tx_stop': ('common.stop', None),
     'tx_stop_keep': ('transcribing.stopAndKeepProgress', None),
-    'tx_transcript': ('transcribing.transcriptSoFar', None),
     'tx_reading': ('transcribing.step.reading', None),
     'tx_preparing': ('transcribing.step.preparing', None),
     'tx_words': ('transcribing.step.words', None),

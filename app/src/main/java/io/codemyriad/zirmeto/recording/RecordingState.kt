@@ -60,6 +60,9 @@ sealed interface RecordingOutcome {
     /** The capture failed: the audio so far is saved (when there is any) and nothing is queued. */
     data object MicrophoneFailed : RecordingOutcome
 
+    /** The audio file exists, but finalising the row failed; retrying finalisation moves it out of LIVE_CAPTURE. */
+    data class SaveFailed(val elapsedMs: Long, val transcribe: Boolean) : RecordingOutcome
+
     /** The service or the microphone did not start: the row and the directory were removed. */
     data object CouldNotStart : RecordingOutcome
 }
@@ -69,7 +72,7 @@ sealed interface RecordingState {
     data object Idle : RecordingState
 
     /** [start][RecordingController.start] was called; the service and the microphone are starting. */
-    data class Starting(val title: String) : RecordingState
+    data class Starting(val title: String, val noteId: String? = null) : RecordingState
 
     /**
      * The microphone records into [noteId]'s capture file. [title] is what the user typed (written to the row 500 ms
@@ -99,9 +102,19 @@ sealed interface RecordingState {
         val titleFinal: Boolean = false,
     ) : RecordingState
 
-    /** The recording ended. [noteId] is null when no note was kept (it could not start, or nothing was captured). */
-    data class Ended(val noteId: String?, val outcome: RecordingOutcome) : RecordingState
+    /**
+     * The recording ended. [noteId] is null when no note was kept (it could not start, or nothing was captured);
+     * [failedNoteId] preserves the discarded note's id so an open Meeting screen can still surface the failure.
+     */
+    data class Ended(
+        val noteId: String?,
+        val outcome: RecordingOutcome,
+        val failedNoteId: String? = noteId,
+    ) : RecordingState
 }
+
+/** A final recording rename that exhausted automatic retries and can be retried from the UI. */
+data class TitleSaveFailure(val noteId: String, val title: String, val expectedTitle: String)
 
 /** Starting, Active or Finishing: a microphone service is (or must be) in the foreground. */
 val RecordingState.inProgress: Boolean

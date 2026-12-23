@@ -12,6 +12,8 @@ import androidx.compose.ui.test.hasImeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -125,7 +127,9 @@ class TextLimitBehaviourTest {
                 }
             })
         }
+        rule.onNodeWithTag("meeting-title").performClick()
         fillPastTheLimit(TITLE_MAX_LENGTH)
+        rule.onNodeWithText("Save").performClick()
         rule.runOnIdle { assertEquals(listOf("a".repeat(TITLE_MAX_LENGTH)), titles) }
     }
 }

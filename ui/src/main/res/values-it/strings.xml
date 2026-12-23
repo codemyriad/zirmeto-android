@@ -226,6 +226,7 @@
     <string name="ui_turn_play_from_start">Riproduci dall’inizio del turno</string>
     <string name="ui_follow_playback">Segui la riproduzione</string>
     <string name="ui_follow_live">Segui in diretta</string>
+    <string name="ui_live_listening">In ascolto…</string>
     <string name="ui_player_group">Riproduzione</string>
     <string name="ui_player_position">Posizione</string>
     <string name="ui_player_position_state">%1$s di %2$s</string>
@@ -287,6 +288,7 @@
     <string name="ui_actions_not_readable">Non disponibile per questa trascrizione</string>
     <string name="ui_actions_saved_file">Salvato “%1$s”</string>
     <string name="ui_actions_save_failed">Impossibile salvare il file</string>
+    <string name="ui_rename_save_failed">Impossibile salvare il nuovo titolo</string>
     <string name="ui_actions_share">Condividi %1$s</string>
     <string name="ui_actions_share_failed">Impossibile condividere il file</string>
     <string name="ui_actions_saving">Salvataggio…</string>
@@ -390,6 +392,9 @@
     <string name="ui_banner_rec_mic_off_body">Attivalo nelle impostazioni di sistema. La registrazione parte quando torni.</string>
     <string name="ui_banner_rec_mic_failed_title">Il microfono ha smesso di funzionare</string>
     <string name="ui_banner_rec_mic_failed_body">La registrazione è terminata. L’audio fin qui è nella Libreria.</string>
+    <string name="ui_banner_rec_mic_failed_empty_body">La registrazione è terminata prima che venisse salvato dell’audio.</string>
+    <string name="ui_banner_rec_save_failed_title">Impossibile completare il salvataggio della registrazione</string>
+    <string name="ui_banner_rec_save_failed_body">Il file audio è ancora su questo dispositivo. Riprova per completare il salvataggio.</string>
     <string name="ui_banner_rec_could_not_start_title">Impossibile avviare il microfono</string>
     <string name="ui_banner_rec_could_not_start_body">Forse lo sta usando un’altra app. Riprova.</string>
     <plurals name="ui_banner_recovered_title">

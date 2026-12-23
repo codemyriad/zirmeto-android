@@ -39,10 +39,7 @@ def validate_manifest(rows, expected_files=None):
         dark = path.startswith("dark/") or path.split("/")[0].endswith("-dark") or path.endswith("-dark.png")
         assert row["scheme"] == ("dark" if dark else "light"), path
         groups.setdefault(shots.screen_id(row), []).append(row)
-        fixed = path.endswith("/01-recording.png") or path.startswith(
-            ("variants/recording-", "adaptive/recording-", "adaptive-dark/recording-")
-        )
-        rendered = "dark" if fixed else row["scheme"]
+        rendered = row["scheme"]
         assert row.get("rendered_scheme", row["scheme"]) == rendered, path
         with Image.open(GOLDENS / path) as image:
             red, green, blue, alpha = image.convert("RGBA").getpixel((0, 0))
