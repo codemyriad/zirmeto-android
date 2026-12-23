@@ -236,7 +236,8 @@ class NoteRepository(
         val isDocument = row?.audioKind == AudioKind.DOCUMENT
         val updated = row != null &&
             notes.renameIfUnchanged(id, expectedTitle, clean, titleDirty = isDocument, now = clock())
-        if (updated && isDocument && row.documentState == DocumentState.OK && jobs.job(id) == null) {
+        val retitleDocument = updated && isDocument && row.documentState == DocumentState.OK
+        if (retitleDocument && jobs.job(id) == null) {
             background.launch(dispatchers.io) { documents.retitle(id) }
         }
         return updated

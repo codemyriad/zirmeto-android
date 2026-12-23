@@ -87,39 +87,42 @@ fun ZirmetoSnackbarHost(
     modifier: Modifier = Modifier,
     onUndo: () -> Unit = {},
 ) {
-    val message = spec?.let {
-        when (it.kind) {
-            SnackbarKind.MOVED_TO_TRASH -> stringResource(R.string.ui_library_moved_to_trash, it.text.orEmpty())
-            SnackbarKind.SAVED_FILE -> stringResource(R.string.ui_actions_saved_file, it.text.orEmpty())
-            SnackbarKind.SAVE_FAILED -> stringResource(R.string.ui_actions_save_failed)
-            SnackbarKind.SHARE_FAILED -> stringResource(R.string.ui_actions_share_failed)
-            SnackbarKind.PLAYBACK_FAILED -> stringResource(R.string.ui_status_unplayable)
-            SnackbarKind.BACKGROUND_VOICE -> stringResource(R.string.ui_bg_toast_single, it.text.orEmpty())
-            SnackbarKind.BACKGROUND_VOICES -> Counts.plural(R.plurals.ui_bg_toast_count, it.count)
-            SnackbarKind.NAMED_AND_BACKGROUND ->
-                pluralStringResource(
-                    R.plurals.ui_bg_toast_named,
-                    it.count,
-                    it.text.orEmpty(),
-                    Counts.number(it.count.toLong()),
-                )
-            SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_rename_save_failed)
-        }
-    }
     ZirmetoSnackbarHost(
-        message = message,
+        message = spec?.let { snackbarMessage(it) },
         durationMs = spec?.durationMs ?: 0L,
         // Captures this composition's spec: the timer of a replaced spec reports the spec it was started for.
         onTimeout = { spec?.let(onTimeout) },
         modifier = modifier,
-        actionLabel = when {
-            spec?.kind == SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_action_try_again)
-            spec?.undo == true -> stringResource(R.string.ui_action_undo)
-            else -> null
-        },
+        actionLabel = snackbarActionLabel(spec),
         onAction = onUndo,
         key = spec,
     )
+}
+
+@Composable
+private fun snackbarMessage(spec: SnackbarSpec): String = when (spec.kind) {
+    SnackbarKind.MOVED_TO_TRASH -> stringResource(R.string.ui_library_moved_to_trash, spec.text.orEmpty())
+    SnackbarKind.SAVED_FILE -> stringResource(R.string.ui_actions_saved_file, spec.text.orEmpty())
+    SnackbarKind.SAVE_FAILED -> stringResource(R.string.ui_actions_save_failed)
+    SnackbarKind.SHARE_FAILED -> stringResource(R.string.ui_actions_share_failed)
+    SnackbarKind.PLAYBACK_FAILED -> stringResource(R.string.ui_status_unplayable)
+    SnackbarKind.BACKGROUND_VOICE -> stringResource(R.string.ui_bg_toast_single, spec.text.orEmpty())
+    SnackbarKind.BACKGROUND_VOICES -> Counts.plural(R.plurals.ui_bg_toast_count, spec.count)
+    SnackbarKind.NAMED_AND_BACKGROUND ->
+        pluralStringResource(
+            R.plurals.ui_bg_toast_named,
+            spec.count,
+            spec.text.orEmpty(),
+            Counts.number(spec.count.toLong()),
+        )
+    SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_rename_save_failed)
+}
+
+@Composable
+private fun snackbarActionLabel(spec: SnackbarSpec?): String? = when {
+    spec?.kind == SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_action_try_again)
+    spec?.undo == true -> stringResource(R.string.ui_action_undo)
+    else -> null
 }
 
 /**

@@ -420,13 +420,13 @@ class RecordingUnifiedMeetingTest {
         }
         rule.onNodeWithText("Recording").assertDoesNotExist()
         rule.onNodeWithContentDescription("Recording status").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Microphone permission is off"),
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Microphone access is off"),
         )
 
         rule.runOnIdle { phase = RecordingPhase.Starting }
         rule.waitForIdle()
         rule.onNodeWithText("Recording").assertDoesNotExist()
-        rule.onNodeWithText("Starting…").assertIsDisplayed()
+        rule.onNodeWithText("Starting the microphone…").assertIsDisplayed()
 
         rule.runOnIdle { phase = RecordingPhase.Stopping }
         rule.waitForIdle()
