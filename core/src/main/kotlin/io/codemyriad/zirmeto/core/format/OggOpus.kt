@@ -206,6 +206,7 @@ object OggOpus {
             pending?.let { writer.packet(it, 0, granule) }
             pending = packet; granule += samples
         }
+
         /**
          * [capturedSamples] counts microphone input at 48 kHz, excluding the silent frame used to drain
          * the encoder. Some codecs also pad on end of stream. Keep the packet covering the last sample

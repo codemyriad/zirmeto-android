@@ -140,8 +140,11 @@ internal class OpusCapture(
             val buffer = codec.getOutputBuffer(index)!!
             buffer.position(info.offset); buffer.limit(info.offset + info.size)
             val bytes = ByteArray(info.size); buffer.get(bytes)
-            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) config(bytes)
-            else if (bytes.isNotEmpty()) (muxer ?: error("No OpusHead from platform encoder")).addCaptured(bytes, samples)
+            if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                config(bytes)
+            } else if (bytes.isNotEmpty()) {
+                (muxer ?: error("No OpusHead from platform encoder")).addCaptured(bytes, samples)
+            }
             codec.releaseOutputBuffer(index, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return true
         }
