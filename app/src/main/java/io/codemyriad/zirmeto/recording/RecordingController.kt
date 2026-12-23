@@ -312,20 +312,25 @@ class RecordingController(private val parts: Parts) {
             silence = parts.platform.watchSilence(mic) { silenced ->
                 work { if (capture === mic) onSilence(silenced) }
             }
-            val typed = (mutableState.value as? RecordingState.Starting)?.title ?: title
             val usable = parts.platform.usableBytes(notes.directory(id))
-            mutableState.value = RecordingState.Active(
-                noteId = id,
-                title = typed,
-                defaultTitle = fallbackTitle,
-                format = format,
-                sampleRateHz = format.sampleRateHz,
-                elapsedMs = mic.elapsedMs,
-                pause = null,
-                space = space(mic, format, usable, format.nominalBytesPerSecond),
-                warning = null,
-            )
-            if (typed != title) scheduleTitle()
+            val initialSpace = space(mic, format, usable, format.nominalBytesPerSecond)
+            var activeTitle = title
+            mutableState.update { current ->
+                val latest = (current as? RecordingState.Starting)?.title ?: title
+                activeTitle = latest
+                RecordingState.Active(
+                    noteId = id,
+                    title = latest,
+                    defaultTitle = fallbackTitle,
+                    format = format,
+                    sampleRateHz = format.sampleRateHz,
+                    elapsedMs = mic.elapsedMs,
+                    pause = null,
+                    space = initialSpace,
+                    warning = null,
+                )
+            }
+            if (activeTitle != title) scheduleTitle()
             policy = parts.scope.launch(parts.dispatcher) { policyLoop(id) }
         } catch (error: CancellationException) {
             // The application scope ends (tests only): recovery repairs the row at the next start.

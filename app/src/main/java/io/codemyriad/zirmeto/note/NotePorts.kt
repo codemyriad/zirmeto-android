@@ -142,6 +142,11 @@ interface NotePorts {
 
     suspend fun modelsMissingForRecording(): Boolean = false
 
+    /** Fresh repository read: whether [id] currently has a queued/running job or sealed document. */
+    suspend fun hasTranscriptionHandoff(id: String): Boolean = note(id).first().let {
+        it?.job != null || it?.note?.audioKind == AudioKind.DOCUMENT
+    }
+
     fun draftNames(id: String): Flow<DraftNamesState>
 
     suspend fun loadDraft(id: String): DraftTranscript?

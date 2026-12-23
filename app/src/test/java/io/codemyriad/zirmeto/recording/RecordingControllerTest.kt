@@ -655,7 +655,11 @@ class FakePlatform : RecordingPlatform {
         wakeLockHeld = false
     }
 
+    /** When set, invoked synchronously inside [usableBytes] on the recorder thread (deterministic test hook). */
+    @Volatile var onUsableBytes: (() -> Unit)? = null
+
     override fun usableBytes(directory: File): Long {
+        onUsableBytes?.invoke()
         hold?.let {
             hold = null
             it.entered.countDown()

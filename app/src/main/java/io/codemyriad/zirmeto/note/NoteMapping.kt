@@ -91,9 +91,15 @@ object NoteMapping {
         }
     }
 
-    /** Active or stopping recording mode for [noteId] on the unified Meeting screen (D130), else null. */
+    /** Starting, active, or stopping recording mode for [noteId] on the unified Meeting screen (D130), else null. */
     fun recordingMode(recording: RecordingState, noteId: String, levels: WaveformLevels): NoteMode.Recording? =
         when {
+            recording is RecordingState.Starting && recording.noteId == noteId -> NoteMode.Recording(
+                RecordingBarUi(
+                    phase = RecordingPhase.Starting,
+                    elapsedMs = 0L,
+                ),
+            )
             recording is RecordingState.Active && recording.noteId == noteId -> NoteMode.Recording(
                 RecordingBarUi(
                     phase = if (recording.pause != null) RecordingPhase.Paused else RecordingPhase.Recording,

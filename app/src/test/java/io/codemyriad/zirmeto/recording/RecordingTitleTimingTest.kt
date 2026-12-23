@@ -209,6 +209,46 @@ class RecordingTitleTimingTest {
         collector.cancel()
     }
 
+    @Test fun renameDuringStorageCheckIsPreservedOnTransitionToActive() = runTest {
+        val notes = TitleNotes(folder.newFolder())
+        val platform = FakePlatform()
+        val controller = RecordingController(
+            RecordingController.Parts(
+                scope = backgroundScope,
+                dispatcher = StandardTestDispatcher(testScheduler),
+                ready = {},
+                notes = { notes },
+                capture = FakeCaptureSource(),
+                platform = platform,
+                handoff = TranscriptionHandoff { true },
+                consent = FakeConsent(),
+                defaultTitle = { "Voice note" },
+                clock = { 0L },
+            ),
+        )
+        platform.controller = { controller }
+        var acceptedDuringStorageCheck = false
+        platform.onUsableBytes = {
+            platform.onUsableBytes = null
+            val starting = controller.state.value as RecordingState.Starting
+            acceptedDuringStorageCheck = controller.setTitle(
+                "Renamed during storage check",
+                expectedNoteId = starting.noteId,
+            )
+        }
+
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        assertTrue(acceptedDuringStorageCheck)
+        val active = controller.state.value as RecordingState.Active
+        assertEquals("Renamed during storage check", active.title)
+
+        advanceTimeBy(RecordingController.Timing().titleDebounceMs)
+        runCurrent()
+        assertEquals(listOf("Renamed during storage check"), notes.written)
+    }
+
     private fun TestScope.recorder(
         notes: TitleNotes,
         handoff: TranscriptionHandoff = TranscriptionHandoff { true },

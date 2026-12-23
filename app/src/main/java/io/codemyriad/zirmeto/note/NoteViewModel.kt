@@ -1353,6 +1353,7 @@ class NoteViewModel(
 
     /** Transcribe, Transcribe again and Resume: POST_NOTIFICATIONS once first, then the queue. */
     private suspend fun transcribe(kind: JobKind, newVersionOf: NoteDetails? = null) {
+        if (details.value?.details?.note?.audioKind == AudioKind.LIVE_CAPTURE) return
         if (ports.shouldAskNotifications()) {
             ports.markNotificationsAsked()
             emit(NoteEffect.RequestNotifications)
@@ -1394,10 +1395,10 @@ class NoteViewModel(
 
     /** Move to trash: a running job asks first; then the note goes, and the Library offers Undo. */
     private suspend fun trash(details: NoteDetails) {
-        if (details.job?.state == JobState.RUNNING) {
-            local.update { it.copy(dialog = NoteDialog.StopAndTrash) }
-        } else {
-            moveToTrash()
+        when {
+            details.note.audioKind == AudioKind.LIVE_CAPTURE -> Unit
+            details.job?.state == JobState.RUNNING -> local.update { it.copy(dialog = NoteDialog.StopAndTrash) }
+            else -> moveToTrash()
         }
     }
 
@@ -2209,12 +2210,14 @@ class NoteViewModel(
     private fun word(entity: WordEntity) = Word(entity.speaker, entity.startMs, entity.endMs, entity.text)
 
     private fun activeNoteId(state: RecordingState): String? = when (state) {
+        is RecordingState.Starting -> state.noteId
         is RecordingState.Active -> state.noteId
         is RecordingState.Finishing -> state.noteId
         else -> null
     }
 
     private fun recordingTitleOf(state: RecordingState, id: String): String? = when {
+        state is RecordingState.Starting && state.noteId == id -> state.title
         state is RecordingState.Active && state.noteId == id -> state.title
         state is RecordingState.Finishing && state.noteId == id -> state.title
         else -> null
@@ -2327,12 +2330,16 @@ class NoteViewModel(
                     val alreadyHandedOff = detail?.job != null ||
                         detail?.note?.audioKind == AudioKind.DOCUMENT ||
                         local.value.observedHandoff
+                    val hold = observedActive && !alreadyHandedOff
                     local.update {
                         it.copy(
-                            awaitingTranscription = observedActive && !alreadyHandedOff,
+                            awaitingTranscription = hold,
                             observedHandoff = false,
-                            lastElapsedMs = if (observedActive && !alreadyHandedOff) elapsedMs else it.lastElapsedMs,
+                            lastElapsedMs = if (hold) elapsedMs else it.lastElapsedMs,
                         )
+                    }
+                    if (hold && !runCatching { ports.hasTranscriptionHandoff(noteId) }.getOrDefault(false)) {
+                        local.update { it.copy(awaitingTranscription = false) }
                     }
                 } else if (outcome.next == AfterFinish.ASK_CONSENT &&
                     runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)

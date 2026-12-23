@@ -21,6 +21,7 @@ import io.codemyriad.zirmeto.recording.RecordingPause
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
+import io.codemyriad.zirmeto.ui.note.NoteAction
 import io.codemyriad.zirmeto.ui.note.NoteEvent
 import io.codemyriad.zirmeto.ui.note.NoteMode
 import io.codemyriad.zirmeto.ui.recording.RecordingPhase
@@ -271,6 +272,7 @@ class NoteViewModelRecordingTest {
         assertEquals(1, viewModel.state.value.turns.size)
 
         // Reverse order: Ended(Saved(TRANSCRIBE)) arrives BEFORE Room publishes the queued/processing job.
+        ports.transcriptionHandoffPending = true
         ports.details.value = ports.details.value?.copy(
             note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
         )
@@ -486,20 +488,63 @@ class NoteViewModelRecordingTest {
         assertTrue("dismissRecordingEnded" in ports.recordingCalls)
     }
 
+    @Test
+    fun openingNoteDuringStartingShowsStartingModeAndBlocksDestructiveActions() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote(title = "Voice note")
+            recording.value = RecordingState.Starting(title = "Starting title", noteId = NOTE)
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        val mode = viewModel.state.value.mode as NoteMode.Recording
+        assertEquals(RecordingPhase.Starting, mode.recording.phase)
+        assertEquals("Starting title", viewModel.state.value.title)
+
+        // Destructive actions must be ignored on a LIVE_CAPTURE row during startup.
+        viewModel.onEvent(NoteEvent.SheetAction(NoteAction.TRASH))
+        viewModel.onEvent(NoteEvent.SheetAction(NoteAction.TRANSCRIBE))
+        advanceUntilIdle()
+        assertTrue(ports.calls.none { it.startsWith("trash") || it.startsWith("transcribe") })
+    }
+
+    @Test
+    fun reopeningDuringFinishingAfterDequeueThenEndedShowsAudioOnlyNotSaving() = runTest(dispatcher) {
+        // Job was already dequeued from sidebar while controller is still Finishing; user reopens Meeting screen.
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+            recording.value = RecordingState.Finishing(NOTE, "Weekly sync", elapsedMs = 20_000L, titleFinal = true)
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.mode is NoteMode.Recording)
+
+        // Ended(TRANSCRIBE) arrives; fresh repository check sees no job -> clears awaitingTranscription -> AudioOnly.
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+
+        assertEquals(NoteMode.AudioOnly, viewModel.state.value.mode)
+    }
+
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
         val recordingCalls = mutableListOf<String>()
         var missingModels = false
         var acceptRecordingTitle = true
+        var transcriptionHandoffPending: Boolean? = null
 
         override fun setRecordingTitle(noteId: String, title: String): Boolean {
             val current = recording.value
-            val owned = (current is RecordingState.Active && current.noteId == noteId) ||
+            val owned = (current is RecordingState.Starting && current.noteId == noteId) ||
+                (current is RecordingState.Active && current.noteId == noteId) ||
                 (current is RecordingState.Finishing && current.noteId == noteId)
             if (!acceptRecordingTitle || !owned) return false
             recordingCalls += "setRecordingTitle:$title"
             return true
         }
+
+        override suspend fun hasTranscriptionHandoff(id: String): Boolean =
+            transcriptionHandoffPending ?: super.hasTranscriptionHandoff(id)
 
         override fun pauseRecording() {
             recordingCalls += "pauseRecording"
