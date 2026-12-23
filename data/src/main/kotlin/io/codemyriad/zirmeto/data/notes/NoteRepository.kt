@@ -229,6 +229,19 @@ class NoteRepository(
         }
     }
 
+    /** Atomically renames [id] to [title] only if its stored title is still [expectedTitle]. */
+    suspend fun renameIfUnchanged(id: String, expectedTitle: String, title: String): Boolean {
+        val clean = NoteTitles.clean(title) ?: return false
+        val row = notes.note(id)
+        val isDocument = row?.audioKind == AudioKind.DOCUMENT
+        val updated = row != null &&
+            notes.renameIfUnchanged(id, expectedTitle, clean, titleDirty = isDocument, now = clock())
+        if (updated && isDocument && row.documentState == DocumentState.OK && jobs.job(id) == null) {
+            background.launch(dispatchers.io) { documents.retitle(id) }
+        }
+        return updated
+    }
+
     /**
      * D112 (L-87, "Set date and time"): stores [startedAt] (RFC 3339 with the person's offset, `StartedAt`) as the
      * meeting's start in `notes.started_at`, which wins over every other start, and orders the note by it

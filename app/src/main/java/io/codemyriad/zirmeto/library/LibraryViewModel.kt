@@ -135,6 +135,7 @@ class LibraryViewModel(
 
     /** The note of the shown "moved to trash" snackbar, whose Undo restores it; null when Undo has nothing to do. */
     private var trashed: String? = null
+    private var failedTitleNoteId: String? = null
 
     /** [trashed] has been seen in Trash, so its absence now means it was restored or deleted for good (D-1057). */
     private var trashedSeen = false
@@ -301,6 +302,15 @@ class LibraryViewModel(
                 .distinctUntilChanged()
                 .catch { error -> Log.w(TAG, "Trash cannot be read", error) }
                 .collect(::onTrashChanged)
+        }
+        viewModelScope.launch {
+            ports.recordingTitleSaveFailed.collect { failure ->
+                if (failure != null) {
+                    showTitleSaveFailed(failure.noteId, failure.title)
+                } else if (failedTitleNoteId != null) {
+                    clearSnackbar()
+                }
+            }
         }
     }
 
@@ -549,6 +559,28 @@ class LibraryViewModel(
         }
     }
 
+    private fun showTitleSaveFailed(id: String, title: String) {
+        val spec = SnackbarSpec(
+            kind = SnackbarKind.RENAME_FAILED,
+            text = title,
+            undo = true,
+            durationMs = ports.snackbarTimeoutMs(),
+            id = ++snackbarCount,
+        )
+        trashed = null
+        trashedSeen = false
+        failedTitleNoteId = id
+        setSnackbar(spec)
+        snackbarTimer?.cancel()
+        snackbarTimer = viewModelScope.launch {
+            delay(spec.durationMs)
+            if (state.value.snackbar?.id == spec.id) {
+                ports.dismissRecordingTitleFailed(id)
+                clearSnackbar()
+            }
+        }
+    }
+
     /** The snackbar and its Undo end together. */
     private fun clearSnackbar() {
         snackbarTimer?.cancel()
@@ -556,6 +588,7 @@ class LibraryViewModel(
         setSnackbar(null)
         trashed = null
         trashedSeen = false
+        failedTitleNoteId = null
     }
 
     /** The snackbar lives in [state] itself, so it changes whether or not the screen collects [state]. */
@@ -579,6 +612,12 @@ class LibraryViewModel(
      * and the row does not come back, so nothing claims the meeting was restored.
      */
     private fun undo() {
+        val failedId = failedTitleNoteId
+        if (failedId != null) {
+            clearSnackbar()
+            ports.retryRecordingTitle(failedId)
+            return
+        }
         val id = trashed ?: return
         clearSnackbar()
         launch {

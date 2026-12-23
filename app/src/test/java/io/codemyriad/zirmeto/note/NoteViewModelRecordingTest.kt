@@ -24,8 +24,10 @@ import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
 import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingPause
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
+import io.codemyriad.zirmeto.ui.components.SnackbarKind
 import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.note.NoteAction
 import io.codemyriad.zirmeto.ui.note.NoteEvent
@@ -634,6 +636,25 @@ class NoteViewModelRecordingTest {
         assertEquals("Levels stay off for another note's Active recording", 0, ports.levelSubscribers)
     }
 
+    @Test
+    fun failedRecordingTitleSurfacesSnackbarAndRetryActionRecovers() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+            recordingTitleSaveFailed.value = TitleSaveFailure(NOTE, "Final title", "Voice note")
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        val snackbar = viewModel.state.value.snackbar
+        assertEquals(SnackbarKind.RENAME_FAILED, snackbar?.kind)
+        assertTrue(snackbar?.undo == true)
+
+        viewModel.onEvent(NoteEvent.SnackbarUndo)
+        advanceUntilIdle()
+
+        assertTrue("retryRecordingTitle:$NOTE" in ports.recordingCalls)
+    }
+
     private fun progress() = RunningProgress(
         headline = EngineHeadline.FINDING_WORDS,
         rangeStartMs = 0,
@@ -651,6 +672,7 @@ class NoteViewModelRecordingTest {
 
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
+        override val recordingTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
         val levelFlow = MutableStateFlow(WaveformLevels.Empty)
         var levelSubscribers = 0
         override val recordingLevels: Flow<WaveformLevels> = levelFlow
@@ -692,6 +714,16 @@ class NoteViewModelRecordingTest {
 
         override fun dismissRecordingEnded() {
             recordingCalls += "dismissRecordingEnded"
+        }
+
+        override fun retryRecordingTitle(noteId: String) {
+            recordingCalls += "retryRecordingTitle:$noteId"
+            recordingTitleSaveFailed.value = null
+        }
+
+        override fun dismissRecordingTitleFailed(noteId: String) {
+            recordingCalls += "dismissRecordingTitleFailed:$noteId"
+            recordingTitleSaveFailed.value = null
         }
 
         override suspend fun modelsMissingForRecording(): Boolean = missingModels

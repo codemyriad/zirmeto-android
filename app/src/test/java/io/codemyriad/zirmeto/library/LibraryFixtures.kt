@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.notices.TrashedNote
 import io.codemyriad.zirmeto.processing.ProcessingState
 import io.codemyriad.zirmeto.processing.TranscribeOutcome
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
 import io.codemyriad.zirmeto.ui.banner.BannerKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +105,7 @@ internal class FakeLibraryPorts : LibraryPorts {
     val detailsById = MutableStateFlow<Map<String, NoteDetails>>(emptyMap())
     override val processing = MutableStateFlow(ProcessingState(loading = false))
     override val recording: MutableStateFlow<RecordingState> = MutableStateFlow(RecordingState.Idle)
+    override val recordingTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
     override val notices = MutableStateFlow(NoticeFacts())
     override val voiceModelReady = MutableStateFlow(true)
 
@@ -211,6 +213,16 @@ internal class FakeLibraryPorts : LibraryPorts {
         if (!acceptRecordingTitle || !owned) return false
         actions += "recordingTitle $title"
         return true
+    }
+
+    override fun retryRecordingTitle(noteId: String) {
+        actions += "retryRecordingTitle $noteId"
+        recordingTitleSaveFailed.value = null
+    }
+
+    override fun dismissRecordingTitleFailed(noteId: String) {
+        actions += "dismissRecordingTitleFailed $noteId"
+        recordingTitleSaveFailed.value = null
     }
 
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean {

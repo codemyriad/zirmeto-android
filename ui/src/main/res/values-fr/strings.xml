@@ -295,6 +295,7 @@
     <string name="ui_actions_not_readable">Indisponible pour cette transcription</string>
     <string name="ui_actions_saved_file">«\u202F%1$s\u202F» sauvegardé</string>
     <string name="ui_actions_save_failed">Impossible de sauvegarder le fichier</string>
+    <string name="ui_rename_save_failed">Impossible d’enregistrer le nouveau titre</string>
     <string name="ui_actions_share">Partager %1$s</string>
     <string name="ui_actions_share_failed">Impossible de partager le fichier</string>
     <string name="ui_actions_saving">Sauvegarde…</string>

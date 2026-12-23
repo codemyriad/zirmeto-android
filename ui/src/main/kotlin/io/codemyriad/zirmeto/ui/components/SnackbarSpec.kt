@@ -27,6 +27,8 @@ enum class SnackbarKind {
 
     /** "Named Marta · 4 background voices", with Undo; [SnackbarSpec.text] the name, [SnackbarSpec.count] (D112). */
     NAMED_AND_BACKGROUND,
+    /** "Couldn't save the new title", with Try again when a final recording rename exhausted automatic retries. */
+    RENAME_FAILED,
 }
 
 /**

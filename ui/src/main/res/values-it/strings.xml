@@ -288,6 +288,7 @@
     <string name="ui_actions_not_readable">Non disponibile per questa trascrizione</string>
     <string name="ui_actions_saved_file">Salvato “%1$s”</string>
     <string name="ui_actions_save_failed">Impossibile salvare il file</string>
+    <string name="ui_rename_save_failed">Impossibile salvare il nuovo titolo</string>
     <string name="ui_actions_share">Condividi %1$s</string>
     <string name="ui_actions_share_failed">Impossibile condividere il file</string>
     <string name="ui_actions_saving">Salvataggio…</string>

@@ -93,7 +93,7 @@ class RecordingController(private val parts: Parts) {
 
     private val timing = parts.timing
     private val mutableState = MutableStateFlow<RecordingState>(RecordingState.Idle)
-    private val mutableTitleSaveFailed = MutableStateFlow<String?>(null)
+    private val mutableTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
     private val active = MutableStateFlow<String?>(null)
     private val service = MutableStateFlow(Service.IDLE)
 
@@ -112,11 +112,12 @@ class RecordingController(private val parts: Parts) {
     /** The OTHER_APP pause that waits for [Timing.silenceConfirmMs]; a "not silenced" report cancels it. */
     private var silenceCheck: Job? = null
     private var fallbackTitle = ""
+    private var lastStoredTitle = ""
 
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
 
-    /** The note id of a final rename whose retries were exhausted, surfaced instead of silently dropped. */
-    val titleSaveFailed: StateFlow<String?> = mutableTitleSaveFailed.asStateFlow()
+    /** A final rename whose automatic retries were exhausted, surfaced for UI retry/dismissal. */
+    val titleSaveFailed: StateFlow<TitleSaveFailure?> = mutableTitleSaveFailed.asStateFlow()
 
     /** The note that records now; the startup work leaves it alone (`AppGraph.bindActiveRecording`). */
     val activeNoteId: StateFlow<String?> = active.asStateFlow()
@@ -262,8 +263,29 @@ class RecordingController(private val parts: Parts) {
 
     /** The UI has handled [RecordingState.Ended]. */
     fun dismissEnded() {
-        mutableTitleSaveFailed.value = null
         mutableState.update { if (it is RecordingState.Ended) RecordingState.Idle else it }
+    }
+
+    /** Retries a failed final rename for [noteId] conditionally against its last known stored title. */
+    fun retryFailedTitle(noteId: String) {
+        val failure = mutableTitleSaveFailed.value?.takeIf { it.noteId == noteId } ?: return
+        mutableTitleSaveFailed.compareAndSet(failure, null)
+        work {
+            var succeeded = false
+            guarded("retry failed recording title") {
+                val clean = NoteTitles.clean(failure.title) ?: fallbackTitle
+                parts.notes().renameIfUnchanged(failure.noteId, failure.expectedTitle, clean)
+                succeeded = true
+            }
+            if (!succeeded) mutableTitleSaveFailed.value = failure
+        }
+    }
+
+    /** Dismisses a surfaced final-title failure for [noteId] (or any note when null). */
+    fun dismissTitleSaveFailed(noteId: String? = null) {
+        mutableTitleSaveFailed.update { current ->
+            if (noteId == null || current?.noteId == noteId) null else current
+        }
     }
 
     /** Set by `RecordingService` right after its `startForeground` returned. */
@@ -297,6 +319,7 @@ class RecordingController(private val parts: Parts) {
             fallbackTitle = parts.defaultTitle(createdAt)
             val format = parts.capture.format()
             val name = NoteTitles.clean(title)
+            lastStoredTitle = name ?: fallbackTitle
             val id = if (name == null || name == fallbackTitle) {
                 notes.create(fallbackTitle, createdAt, format)
             } else {
@@ -467,7 +490,12 @@ class RecordingController(private val parts: Parts) {
             val typed = (mutableState.value as? RecordingState.Active)?.title ?: return@launch
             val name = NoteTitles.clean(typed) ?: return@launch
             guarded("write the title") {
-                if (name == fallbackTitle) parts.notes().defaultName(noteId, name) else parts.notes().rename(noteId, name)
+                if (name == fallbackTitle) {
+                    parts.notes().defaultName(noteId, name)
+                } else {
+                    parts.notes().rename(noteId, name)
+                }
+                lastStoredTitle = name
             }
         }
     }
@@ -598,17 +626,19 @@ class RecordingController(private val parts: Parts) {
         pendingTitle: String,
         expectedTitle: String?,
     ) {
+        val expectedClean = expectedTitle?.let { NoteTitles.clean(it) ?: fallbackTitle }
+            ?: lastStoredTitle.ifEmpty { fallbackTitle }
+        val targetClean = NoteTitles.clean(pendingTitle) ?: fallbackTitle
         parts.scope.launch(parts.dispatcher) {
             delay(timing.titleDebounceMs)
             var succeeded = false
             guarded("retry saving the final title") {
-                val currentDbTitle = notes.currentTitle(noteId)
-                val expectedClean = expectedTitle?.let { NoteTitles.clean(it) ?: fallbackTitle }
-                val overwritten = currentDbTitle != null && expectedClean != null && currentDbTitle != expectedClean
-                if (!overwritten) writeTitle(notes, noteId, pendingTitle)
+                notes.renameIfUnchanged(noteId, expectedClean, targetClean)
                 succeeded = true
             }
-            if (!succeeded) mutableTitleSaveFailed.value = noteId
+            if (!succeeded) {
+                mutableTitleSaveFailed.value = TitleSaveFailure(noteId, targetClean, expectedClean)
+            }
         }
     }
 
@@ -616,8 +646,10 @@ class RecordingController(private val parts: Parts) {
         val name = NoteTitles.clean(rawTitle)
         if (name == null || name == fallbackTitle) {
             notes.defaultName(noteId, fallbackTitle)
+            lastStoredTitle = fallbackTitle
         } else {
             notes.rename(noteId, name)
+            lastStoredTitle = name
         }
     }
 
@@ -629,12 +661,7 @@ class RecordingController(private val parts: Parts) {
         while (true) {
             val latest = latestFinishingTitle(noteId, initial)
             if (written != null && latest == written) return written
-            val name = NoteTitles.clean(latest)
-            if (name == null || name == fallbackTitle) {
-                notes.defaultName(noteId, fallbackTitle)
-            } else {
-                notes.rename(noteId, name)
-            }
+            writeTitle(notes, noteId, latest)
             written = latest
         }
     }

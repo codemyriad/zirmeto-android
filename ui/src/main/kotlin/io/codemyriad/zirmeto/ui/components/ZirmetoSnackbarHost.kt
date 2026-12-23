@@ -103,6 +103,7 @@ fun ZirmetoSnackbarHost(
                     it.text.orEmpty(),
                     Counts.number(it.count.toLong()),
                 )
+            SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_rename_save_failed)
         }
     }
     ZirmetoSnackbarHost(
@@ -111,7 +112,11 @@ fun ZirmetoSnackbarHost(
         // Captures this composition's spec: the timer of a replaced spec reports the spec it was started for.
         onTimeout = { spec?.let(onTimeout) },
         modifier = modifier,
-        actionLabel = if (spec?.undo == true) stringResource(R.string.ui_action_undo) else null,
+        actionLabel = when {
+            spec?.kind == SnackbarKind.RENAME_FAILED -> stringResource(R.string.ui_action_try_again)
+            spec?.undo == true -> stringResource(R.string.ui_action_undo)
+            else -> null
+        },
         onAction = onUndo,
         key = spec,
     )

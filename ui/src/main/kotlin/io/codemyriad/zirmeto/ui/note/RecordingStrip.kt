@@ -137,9 +137,13 @@ private fun RecordingStripStatus(
 ) {
     val c = ZirmetoTheme.colors
     val live = phase == RecordingPhase.Recording
-    val showStateText = live || phase == RecordingPhase.Paused || phase == RecordingPhase.Failed
+    val capturing = live || phase == RecordingPhase.Paused
     val label = stringResource(R.string.ui_recording_status_label)
     val state = stringResource(recordingStatusState(phase))
+    if (!capturing) {
+        NonCaptureStripStatus(phase, state, label, modifier, compact)
+        return
+    }
     Row(
         modifier = modifier.clearAndSetSemantics {
             contentDescription = label
@@ -156,7 +160,7 @@ private fun RecordingStripStatus(
         }
         Box(dotModifier)
         Text(
-            text = if (showStateText) state else stringResource(R.string.ui_recording_status_recording),
+            text = state,
             style = ZirmetoTheme.type.label14,
             color = if (live) c.recordInk else c.text2,
             maxLines = 1,
@@ -166,10 +170,40 @@ private fun RecordingStripStatus(
     }
 }
 
+@Composable
+private fun NonCaptureStripStatus(
+    phase: RecordingPhase,
+    state: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    if (phase == RecordingPhase.NeedsPermission) {
+        Box(
+            modifier.clearAndSetSemantics {
+                contentDescription = label
+                stateDescription = state
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    } else {
+        Text(
+            text = state,
+            style = ZirmetoTheme.type.label14,
+            color = ZirmetoTheme.colors.text2,
+            maxLines = 1,
+            softWrap = false,
+            overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip,
+            modifier = modifier,
+        )
+    }
+}
+
 @StringRes
 private fun recordingStatusState(phase: RecordingPhase): Int = when (phase) {
     RecordingPhase.Recording -> R.string.ui_recording_status_recording
-    RecordingPhase.Paused, RecordingPhase.NeedsPermission -> R.string.ui_recording_status_paused
+    RecordingPhase.Paused -> R.string.ui_recording_status_paused
+    RecordingPhase.NeedsPermission -> R.string.ui_banner_rec_mic_off_title
     RecordingPhase.Starting -> R.string.ui_recording_starting
     RecordingPhase.Stopping -> R.string.ui_recording_stopping
     RecordingPhase.Failed -> R.string.ui_banner_rec_mic_failed_title
@@ -252,9 +286,11 @@ private fun DrawScope.drawCompactBars(
 
 @Composable
 private fun recordingCaption(recording: RecordingBarUi): String? = when (recording.phase) {
-    RecordingPhase.NeedsPermission, RecordingPhase.Failed -> null
-    RecordingPhase.Starting -> stringResource(R.string.ui_recording_starting)
-    RecordingPhase.Stopping -> stringResource(R.string.ui_recording_stopping)
+    RecordingPhase.NeedsPermission,
+    RecordingPhase.Starting,
+    RecordingPhase.Stopping,
+    RecordingPhase.Failed,
+    -> null
     RecordingPhase.Recording, RecordingPhase.Paused -> when (val hint = recording.hint) {
         is RecordingHint.Space -> Durations.spaceHint(hint.ms)
         null -> stringResource(R.string.ui_recording_hint)

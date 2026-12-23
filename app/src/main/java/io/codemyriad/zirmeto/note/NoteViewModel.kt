@@ -388,6 +388,7 @@ class NoteViewModel(
         launch { ports.refreshIfStale(noteId) }
         launch { closeWhenGone() }
         launch { followRecordingEnded() }
+        launch { followRecordingTitleFailure() }
         launch {
             combine(
                 details,
@@ -931,10 +932,20 @@ class NoteViewModel(
             NoteEvent.DismissSheet -> dismissSheet()
             NoteEvent.DismissDialog -> local.update { it.copy(dialog = null) }
             NoteEvent.SnackbarTimeout -> {
+                if (local.value.snackbar?.kind == SnackbarKind.RENAME_FAILED) {
+                    ports.dismissRecordingTitleFailed(noteId)
+                }
                 pendingUndo = null
                 local.update { it.copy(snackbar = null) }
             }
-            NoteEvent.SnackbarUndo -> undoSpeakers()
+            NoteEvent.SnackbarUndo -> {
+                if (local.value.snackbar?.kind == SnackbarKind.RENAME_FAILED) {
+                    local.update { it.copy(snackbar = null) }
+                    ports.retryRecordingTitle(noteId)
+                } else {
+                    undoSpeakers()
+                }
+            }
             NoteEvent.RecordingPauseResume -> toggleRecordingPause()
             NoteEvent.RecordingFinish -> finishActiveRecording()
             NoteEvent.RecordingMarkMoment -> ports.markRecordingMoment()
@@ -2389,6 +2400,23 @@ class NoteViewModel(
                 }
             }
             else -> local.update { it.copy(recordingEnded = outcome, observedHandoff = false) }
+        }
+    }
+
+    private suspend fun followRecordingTitleFailure() {
+        ports.recordingTitleSaveFailed.collect { failure ->
+            if (failure?.noteId == noteId) {
+                val spec = SnackbarSpec(
+                    kind = SnackbarKind.RENAME_FAILED,
+                    text = failure.title,
+                    undo = true,
+                    durationMs = ports.snackbarTimeoutMs(),
+                    id = ++snackbarCount,
+                )
+                local.update { it.copy(snackbar = spec) }
+            } else if (local.value.snackbar?.kind == SnackbarKind.RENAME_FAILED) {
+                local.update { it.copy(snackbar = null) }
+            }
         }
     }
 

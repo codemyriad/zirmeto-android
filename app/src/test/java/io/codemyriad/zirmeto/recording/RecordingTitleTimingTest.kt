@@ -371,13 +371,42 @@ class RecordingTitleTimingTest {
         assertNull(controller.titleSaveFailed.value)
     }
 
-    @Test fun exhaustedDelayedRetrySurfacesTitleSaveFailure() = runTest {
+    @Test fun delayedRetryAfterInitialWriteFailureStillGuardedAgainstNewerRename() = runTest {
+        var failWrites = true
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, _ ->
+                if (failWrites) throw IOException("db locked")
+            },
+        )
+        val controller = recorder(notes)
+        assertTrue(controller.start(""))
+        runCurrent()
+
+        controller.finish("Initial failed title")
+        runCurrent()
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertTrue(notes.written.isEmpty())
+
+        // Newer rename arrives from Library/Meeting while DB recovers; atomic guard must preserve it.
+        failWrites = false
+        notes.currentDbTitle = "Newer Library rename"
+        advanceTimeBy(RecordingController.Timing().titleDebounceMs)
+        runCurrent()
+
+        assertEquals("Newer Library rename", notes.currentDbTitle)
+        assertTrue(notes.written.isEmpty())
+        assertNull(controller.titleSaveFailed.value)
+    }
+
+    @Test fun exhaustedDelayedRetrySurfacesTitleSaveFailureAndManualRetryRecovers() = runTest {
         val handoffEntered = CompletableDeferred<Unit>()
         val releaseHandoff = CompletableDeferred<Unit>()
+        var failTarget = true
         val notes = TitleNotes(
             root = folder.newFolder(),
             onRename = { _, title ->
-                if (title == "Always fails") throw IOException("disk full")
+                if (title == "Always fails" && failTarget) throw IOException("disk full")
             },
         )
         val controller = recorder(
@@ -404,7 +433,18 @@ class RecordingTitleTimingTest {
         advanceTimeBy(RecordingController.Timing().titleDebounceMs)
         runCurrent()
 
-        assertEquals(active.noteId, controller.titleSaveFailed.value)
+        assertEquals(
+            TitleSaveFailure(active.noteId, "Always fails", "Initial title"),
+            controller.titleSaveFailed.value,
+        )
+
+        // Manual retry after DB recovers persists the pending title and clears the failure state.
+        failTarget = false
+        controller.retryFailedTitle(active.noteId)
+        runCurrent()
+
+        assertNull(controller.titleSaveFailed.value)
+        assertEquals(listOf("Initial title", "Always fails"), notes.written)
     }
 
     private fun TestScope.recorder(
@@ -439,7 +479,10 @@ class RecordingTitleTimingTest {
         var currentDbTitle: String? = null
         var finishes = 0
 
-        override suspend fun create(title: String, createdAt: Long, format: CaptureFormat): String = "note"
+        override suspend fun create(title: String, createdAt: Long, format: CaptureFormat): String {
+            currentDbTitle = title
+            return "note"
+        }
 
         override fun directory(noteId: String): File = root
 
@@ -449,7 +492,11 @@ class RecordingTitleTimingTest {
             written += title
         }
 
-        override suspend fun currentTitle(noteId: String): String? = currentDbTitle
+        override suspend fun renameIfUnchanged(noteId: String, expectedTitle: String, title: String): Boolean {
+            if (currentDbTitle != expectedTitle) return false
+            rename(noteId, title)
+            return true
+        }
 
         override suspend fun finish(noteId: String, durationMs: Long) {
             onFinish()

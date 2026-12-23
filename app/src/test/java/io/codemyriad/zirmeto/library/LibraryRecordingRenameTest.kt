@@ -5,6 +5,8 @@ import io.codemyriad.zirmeto.core.audio.RecordingSpace
 import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.recording.CaptureFormat
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.recording.TitleSaveFailure
+import io.codemyriad.zirmeto.ui.components.SnackbarKind
 import io.codemyriad.zirmeto.ui.library.LibraryDialog
 import io.codemyriad.zirmeto.ui.library.LibraryEvent
 import kotlinx.coroutines.Dispatchers
@@ -114,5 +116,22 @@ class LibraryRecordingRenameTest {
 
         assertTrue(ports.actions.none { it.startsWith("trash ") })
         assertTrue(ports.actions.none { it.startsWith("rename starting-1 ") })
+    }
+
+    @Test
+    fun failedRecordingTitleSurfacesSnackbarAndRetryActionInLibrary() = runTest(dispatcher) {
+        val ports = FakeLibraryPorts().apply {
+            recordingTitleSaveFailed.value = TitleSaveFailure("rec-1", "Final title", "Voice note")
+        }
+        val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
+        backgroundScope.launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(SnackbarKind.RENAME_FAILED, viewModel.state.value.snackbar?.kind)
+
+        viewModel.onEvent(LibraryEvent.Undo)
+        advanceUntilIdle()
+
+        assertTrue("retryRecordingTitle rec-1" in ports.actions)
     }
 }

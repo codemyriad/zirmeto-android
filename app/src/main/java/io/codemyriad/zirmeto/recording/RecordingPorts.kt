@@ -195,8 +195,11 @@ interface RecordingNotes {
     suspend fun defaultName(noteId: String, title: String) = rename(noteId, title)
     suspend fun rename(noteId: String, title: String)
 
-    /** Returns the row's current title in storage, or null if unknown / not found. */
-    suspend fun currentTitle(noteId: String): String? = null
+    /** Atomically renames [noteId] to [title] only if its stored title is still [expectedTitle]. */
+    suspend fun renameIfUnchanged(noteId: String, expectedTitle: String, title: String): Boolean {
+        rename(noteId, title)
+        return true
+    }
 
     /** The row becomes PLAIN with [durationMs]. */
     suspend fun finish(noteId: String, durationMs: Long)
@@ -226,7 +229,8 @@ class RepositoryRecordingNotes(private val notes: NoteRepository, private val di
         notes.rename(noteId, title)
     }
 
-    override suspend fun currentTitle(noteId: String): String? = notes.note(noteId).first()?.note?.title
+    override suspend fun renameIfUnchanged(noteId: String, expectedTitle: String, title: String): Boolean =
+        notes.renameIfUnchanged(noteId, expectedTitle, title)
 
     override suspend fun finish(noteId: String, durationMs: Long) {
         notes.finishRecording(noteId, durationMs)

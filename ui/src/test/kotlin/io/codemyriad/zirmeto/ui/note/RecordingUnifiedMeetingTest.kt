@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -399,6 +401,37 @@ class RecordingUnifiedMeetingTest {
         rule.runOnIdle {
             assertEquals(listOf(NoteEvent.SpeakerTap("s1")), events)
         }
+    }
+
+    @Test
+    fun nonCapturePhasesDoNotReportRecordingOrPausedStatus() {
+        var phase by mutableStateOf(RecordingPhase.NeedsPermission)
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(
+                        state = recordingState(turns = persistentListOf()).copy(
+                            mode = NoteMode.Recording(RecordingBarUi(phase = phase, elapsedMs = 0L)),
+                        ),
+                        onEvent = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Recording").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Recording status").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Microphone permission is off"),
+        )
+
+        rule.runOnIdle { phase = RecordingPhase.Starting }
+        rule.waitForIdle()
+        rule.onNodeWithText("Recording").assertDoesNotExist()
+        rule.onNodeWithText("Starting…").assertIsDisplayed()
+
+        rule.runOnIdle { phase = RecordingPhase.Stopping }
+        rule.waitForIdle()
+        rule.onNodeWithText("Recording").assertDoesNotExist()
+        rule.onNodeWithText("Saving the recording…").assertIsDisplayed()
     }
 
     private fun meterHasColor(target: Color): Boolean {

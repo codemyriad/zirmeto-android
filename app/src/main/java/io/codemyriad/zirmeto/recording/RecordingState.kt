@@ -110,6 +110,9 @@ sealed interface RecordingState {
     ) : RecordingState
 }
 
+/** A final recording rename that exhausted automatic retries and can be retried from the UI. */
+data class TitleSaveFailure(val noteId: String, val title: String, val expectedTitle: String)
+
 /** Starting, Active or Finishing: a microphone service is (or must be) in the foreground. */
 val RecordingState.inProgress: Boolean
     get() = this is RecordingState.Starting || this is RecordingState.Active || this is RecordingState.Finishing
