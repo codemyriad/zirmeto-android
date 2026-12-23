@@ -214,11 +214,38 @@ class GalaxySessionTest {
 
     @Test
     fun deviceSelectionIsRestrictedToTheTestedPhonesAndReleases() {
-        assertTrue(qualified("samsung", "SM-S938U1", 35))
-        assertTrue(qualified("Samsung", "SM-S948U1", 36))
-        assertFalse(qualified("samsung", "SM-S938U1", 36))
-        assertFalse(qualified("samsung", "SM-S948B", 36))
-        assertFalse(qualified("other", "SM-S948U1", 36))
+        val s25 = "AP3A.240905.015.A2"
+        val s26 = "BP4A.251205.006"
+        assertTrue(qualified("samsung", "SM-S938U1", 35, s25, "SM8750"))
+        assertTrue(qualified("Samsung", "SM-S948U1", 36, s26, "SM8850"))
+        assertFalse(qualified("samsung", "SM-S938U1", 36, s25, "SM8750"))
+        assertFalse(qualified("samsung", "SM-S948B", 36, s26, "SM8850"))
+        assertFalse(qualified("other", "SM-S948U1", 36, s26, "SM8850"))
+        assertFalse(qualified("samsung", "SM-S948U1", 36, "new", "SM8850"))
+        assertFalse(qualified("samsung", "SM-S938U1", 35, s25, "unknown"))
+    }
+
+    @Test
+    fun onlyChargingCoolPhonesMayStartOnTheGpu() {
+        assertTrue(galaxyPowerReady(true, false, 0))
+        assertFalse(galaxyPowerReady(true, false, 1))
+        assertFalse(galaxyPowerReady(false, false, 0))
+        assertFalse(galaxyPowerReady(true, true, 0))
+        assertFalse(galaxyPowerReady(true, false, 2))
+        assertFalse(galaxyPowerReady(true, false, -1))
+        assertFalse(galaxyPowerReady(null, false, 0))
+        assertFalse(galaxyPowerReady(true, null, 0))
+        assertFalse(galaxyPowerReady(true, false, null))
+    }
+
+    @Test
+    fun aRunningWorkerCanFinishUnderLightThermalPressureWhileCharging() {
+        assertTrue(galaxyPowerReady(true, false, 0, starting = false))
+        assertTrue(galaxyPowerReady(true, false, 1, starting = false))
+        assertFalse(galaxyPowerReady(true, false, 2, starting = false))
+        assertFalse(galaxyPowerReady(true, false, null, starting = false))
+        assertFalse(galaxyPowerReady(false, false, 0, starting = false))
+        assertFalse(galaxyPowerReady(true, true, 0, starting = false))
     }
 
     private class Worker : EncoderWorker {

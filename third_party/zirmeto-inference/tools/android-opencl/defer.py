@@ -14,8 +14,17 @@ from collections import Counter
 from pathlib import Path
 
 PIN = "22d8e740d74e1f7b033a744a4b8d0440f11038f85cac559bc6b9a99fc37ae852"
+EMBED_PIN = "6d251d56b50405e40f071fd68441ed6fa7c94ad3c46b810b2bc16ee1df4d392e"
 LOADER = Path("ggml/src/ggml-opencl/ggml-opencl.cpp")
 BLOCK = re.compile(r"^    (?:if [^;\n{}]+?)?\{\n(.*?)^    \}\s*?$", re.M | re.S)
+EMBED = re.compile(
+    r'^#ifdef GGML_OPENCL_EMBED_KERNELS\n'
+    r'        const std::string kernel_src \{\n'
+    r'            #include "([^"]+\.cl)\.h"\n'
+    r'        \};\n#else\n'
+    r'        const std::string kernel_src = read_file\("\1"\);\n'
+    r'#endif\n', re.M
+)
 FIELDS = re.compile(r"^    cl_kernel ((?:kernel_\w+[, ]*)+)(?: = nullptr)?;", re.M)
 BUILD = re.compile(
     r"^        (backend_ctx->(program_\w+)|(?:cl_program )?prog)\s*=\s*"
@@ -102,12 +111,22 @@ def transform(source):
         remaining = remaining.replace("CL_CHECK(clReleaseProgram(prog));", "").replace('GGML_LOG_CONT(".");', "")
         if re.sub(r"//[^\n]*", "", remaining).strip() or setup.count("{") != setup.count("}"):
             return unchanged
+        # Leave compiler options and device checks at startup. Move just the
+        # self-contained source declaration so unused programs stay compressed.
+        declaration = EMBED.search(setup)
+        if not declaration:
+            return unchanged
+        setup = setup[:declaration.start()] + setup[declaration.end():]
+        if "kernel_src" in setup:
+            return unchanged
         if slots.intersection(fields):
             raise ValueError("two initializers for one kernel")
         slots.update(fields)
         groups += 1
-        # Take ownership of all strings. The loader's locals will have gone
-        # out of scope by the time the GPU first needs a kernel.
+        # The loader's other locals are gone at first use. Own the flags
+        # and, for quantized operations, a copy of the input codebook.
+        grid = re.match(r"\((iq\w+_grid_src)", first[3])
+        capture = f"{grid[1]}, " if grid else ""
         flags = ", ".join(f"flags{i} = std::string({b[4]})" for i, b in enumerate(builds))
         indices = iter(range(len(builds)))
         work = CREATE.sub(lambda m: m[0].replace("->" + m[1], "->" + m[1] + ".value"), work)
@@ -117,7 +136,9 @@ def transform(source):
         )
         delayed = (
             "        auto pending = std::make_shared<zi_opencl::Program>("
-            f"[backend_ctx, source = {first[3]}, {flags}] {{\n"
+            f"[backend_ctx, {capture}{flags}] {{\n"
+            f"{deferred_body(declaration[0])}"
+            f"            const auto & source = {first[3]};\n"
             f"            cl_int err;\n{deferred_body(work)}        }});\n"
         )
         delayed += "".join(f"        backend_ctx->{field}.bind(pending);\n" for field in fields)
@@ -148,7 +169,13 @@ def prepare(root):
     source = path.read_bytes()
     if hashlib.sha256(source).hexdigest() != PIN:
         raise ValueError("Expected the unmodified OpenCL source at the pinned revision")
-    path.write_bytes(transform(source.decode("utf-8")).encode("utf-8"))
+    generator = path.parent / "kernels/embed_kernel.py"
+    if hashlib.sha256(generator.read_bytes()).hexdigest() != EMBED_PIN:
+        raise ValueError("Expected the unmodified OpenCL kernel generator")
+    loader = transform(source.decode("utf-8")).encode("utf-8")
+    embed = Path(__file__).with_name("embed.py").read_bytes()
+    path.write_bytes(loader)
+    generator.write_bytes(embed)
 
 
 if __name__ == "__main__":
