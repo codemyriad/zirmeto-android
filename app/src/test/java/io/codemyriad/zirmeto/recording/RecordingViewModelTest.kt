@@ -356,7 +356,9 @@ class RecordingViewModelTest {
 
     @Test
     fun endedAfterHandOffToNoteDoesNotDismissOutcomeBeforeMeetingMounts() = runTest(dispatcher) {
-        val viewModel = viewModel(handOffToNote = true)
+        val viewModel = RecordingViewModel(saved, ports, sdkInt = 34, returnOnly = false, handOffToNote = true)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
         viewModel.effects.test {
             viewModel.onEnter(micGranted = true, notificationsGranted = true)
             advanceUntilIdle()
