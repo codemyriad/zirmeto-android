@@ -66,7 +66,10 @@ internal fun MeetingTopBar(
                 }
             },
             navigationIcon = {
-                MeetingIcon(Glyph.Back, stringResource(R.string.ui_back_to_library)) { onEvent(NoteEvent.Back) }
+                val backLabel = stringResource(
+                    if (recording != null) R.string.ui_recording_minimise else R.string.ui_back_to_library,
+                )
+                MeetingIcon(Glyph.Back, backLabel) { onEvent(NoteEvent.Back) }
             },
             actions = {
                 MeetingIcon(

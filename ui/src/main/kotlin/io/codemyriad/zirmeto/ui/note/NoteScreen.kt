@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -78,7 +79,7 @@ fun NoteScreen(
     val canScrollForward by remember { derivedStateOf { listState.canScrollForward } }
     val followLive = (state.mode is NoteMode.Processing || state.mode is NoteMode.Recording) &&
         search == null && state.turns.isNotEmpty() && !draftFollow.value && canScrollForward
-    Column(
+    BoxWithConstraints(
         modifier
             .fillMaxSize()
             .background(ZirmetoTheme.colors.bg)
@@ -87,26 +88,29 @@ fun NoteScreen(
             .then(if (search != null) Modifier.imePadding() else Modifier)
             .screenContentWidth(),
     ) {
-        NoteHeader(state, scrolled, onEvent)
-        if (state.showSummary()) summary()
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize()) {
-                when (state.mode) {
-                    NoteMode.Reading -> ReadAndListenBody(state, listState, onEvent)
-                    else -> NoteModeBody(state, listState, scrolled, draftFollow, followLiveRequest, onEvent)
+        val compactRecording = state.mode is NoteMode.Recording && maxHeight < CompactRecordingHeight
+        Column(Modifier.fillMaxSize()) {
+            if (!compactRecording || search != null) NoteHeader(state, scrolled, onEvent)
+            if (state.showSummary()) summary()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize()) {
+                    when (state.mode) {
+                        NoteMode.Reading -> ReadAndListenBody(state, listState, onEvent)
+                        else -> NoteModeBody(state, listState, scrolled, draftFollow, followLiveRequest, onEvent)
+                    }
                 }
+                NoteFloating(
+                    state = state,
+                    followLive = followLive,
+                    onFollowLive = {
+                        draftFollow.value = true
+                        followLiveRequest++
+                    },
+                    onEvent = onEvent,
+                )
             }
-            NoteFloating(
-                state = state,
-                followLive = followLive,
-                onFollowLive = {
-                    draftFollow.value = true
-                    followLiveRequest++
-                },
-                onEvent = onEvent,
-            )
+            NoteBottomDock(state, compactRecording, onEvent)
         }
-        NoteBottomDock(state, onEvent)
     }
     // Predictive Back previews the note before Settings has popped. A sheet or dialog
     // would take window focus and cancel the gesture. The ViewModel keeps the edit.
@@ -115,10 +119,12 @@ fun NoteScreen(
 
 private fun LazyListState.pastTop(): Boolean = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
 
+private val CompactRecordingHeight = 420.dp
+
 /** The bottom dock: recording controls while recording, or the player when playback is available. */
 @OptIn(ExperimentalLayoutApi::class) // WindowInsets.isImeVisible
 @Composable
-private fun NoteBottomDock(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
+private fun NoteBottomDock(state: NoteUiState, compactRecording: Boolean, onEvent: (NoteEvent) -> Unit) {
     if (state.search != null && WindowInsets.isImeVisible) return
     val recording = (state.mode as? NoteMode.Recording)?.recording
     val playback = state.playback
@@ -127,6 +133,7 @@ private fun NoteBottomDock(state: NoteUiState, onEvent: (NoteEvent) -> Unit) {
             recording = recording,
             momentCount = state.moments.size,
             onEvent = onEvent,
+            compact = compactRecording,
         )
         playback != null -> PlaybackBar(
             positionMs = playback.positionMs,

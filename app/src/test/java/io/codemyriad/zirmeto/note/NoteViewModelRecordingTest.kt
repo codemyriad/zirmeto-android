@@ -104,7 +104,7 @@ class NoteViewModelRecordingTest {
         val ports = RecordingNotePorts().apply {
             details.value = liveNote(
                 moments = listOf(
-                    NoteMomentEntity(noteId = NOTE, id = "m1", atMs = 1_500L, label = null),
+                    NoteMomentEntity(noteId = NOTE, id = "m1", atMs = 500L, label = null),
                     NoteMomentEntity(noteId = NOTE, id = "m2", atMs = 25_000L, label = "Decision"),
                     NoteMomentEntity(noteId = NOTE, id = "m3", atMs = 28_000L, label = null),
                 ),

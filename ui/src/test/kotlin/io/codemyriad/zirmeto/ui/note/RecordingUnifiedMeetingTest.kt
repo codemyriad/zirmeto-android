@@ -75,9 +75,10 @@ class RecordingUnifiedMeetingTest {
         rule.onNodeWithTag("recording-status-strip").assertIsDisplayed()
         rule.onNodeWithTag("recording-dock").assertIsDisplayed()
 
-        // Scroll mid-transcript during Recording.
+        // Scroll mid-transcript during Recording (pinned top bar switches to meetingSurface).
         rule.onNodeWithTag("transcribing-draft").performScrollToNode(hasTestTag("transcript-turn-t12"))
         rule.onNodeWithTag("transcript-turn-t12").assertIsDisplayed()
+        assertEquals(LightColors.meetingSurface, rule.onRoot().captureToImage().toPixelMap()[0, 0])
 
         // Transition directly into Transcribing on the same NoteScreen.
         rule.runOnIdle {
@@ -85,7 +86,7 @@ class RecordingUnifiedMeetingTest {
         }
         rule.waitForIdle()
 
-        assertEquals(LightColors.bg, rule.onRoot().captureToImage().toPixelMap()[0, 0])
+        assertEquals(LightColors.meetingSurface, rule.onRoot().captureToImage().toPixelMap()[0, 0])
         rule.onNodeWithTag("transcribing-status").assertIsDisplayed()
         rule.onAllNodesWithTag("recording-dock").assertCountEquals(0)
         // Reader's scroll position is preserved across Recording -> Transcribing.

@@ -244,9 +244,11 @@ internal fun RecordingDock(
     momentCount: Int,
     onEvent: (NoteEvent) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val c = ZirmetoTheme.colors
     val capturing = recording.phase == RecordingPhase.Recording || recording.phase == RecordingPhase.Paused
+    val verticalPadding = if (compact) 6.dp else 12.dp
     Column(
         modifier
             .fillMaxWidth()
@@ -258,16 +260,18 @@ internal fun RecordingDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
+                .padding(start = 16.dp, top = verticalPadding, end = 16.dp, bottom = verticalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
         ) {
-            MarkMomentPill(
-                enabled = capturing,
-                elapsedMs = recording.elapsedMs,
-                momentCount = momentCount,
-                onClick = { onEvent(NoteEvent.RecordingMarkMoment) },
-            )
+            if (!compact) {
+                MarkMomentPill(
+                    enabled = capturing,
+                    elapsedMs = recording.elapsedMs,
+                    momentCount = momentCount,
+                    onClick = { onEvent(NoteEvent.RecordingMarkMoment) },
+                )
+            }
             RecordingControls(
                 paused = recording.phase == RecordingPhase.Paused,
                 onLibrary = { onEvent(NoteEvent.RecordingOpenLibrary) },

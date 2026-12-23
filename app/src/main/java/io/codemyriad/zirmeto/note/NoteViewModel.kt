@@ -334,17 +334,17 @@ class NoteViewModel(
         .flatMapLatest { active -> if (active) ports.recordingLevels else flowOf(WaveformLevels.Empty) }
         .onStart { emit(WaveformLevels.Empty) }
 
-    private val peopleAndRecording: Flow<Pair<SavedVoices, RecordingCore>> = combine(
-        people,
+    private val draftsAndRecording: Flow<Pair<DraftShown?, RecordingCore>> = combine(
+        draftTranscript,
         ownRecording,
         recordingLive,
-    ) { savedPeople, recording, liveTranscript ->
-        savedPeople to RecordingCore(recording, liveTranscript)
+    ) { draft, recording, liveTranscript ->
+        draft to RecordingCore(recording, liveTranscript)
     }
 
     private val core: StateFlow<Core?> =
-        combine(details, job, sealedTranscript, draftTranscript, peopleAndRecording) {
-                loaded, job, sealed, draft, (people, recording) ->
+        combine(details, job, sealedTranscript, draftsAndRecording, people) {
+                loaded, job, sealed, (draft, recording), people ->
             Core(loaded, job, sealed, draft, people, recording)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 

@@ -66,7 +66,6 @@
     <string name="ui_tx_details">Transcribing details</string>
     <string name="ui_tx_stop">Stop</string>
     <string name="ui_tx_stop_keep">Stop and keep progress</string>
-    <string name="ui_tx_transcript">Transcript so far</string>
     <string name="ui_tx_reading">Reading</string>
     <string name="ui_tx_preparing">Preparing</string>
     <string name="ui_tx_words">Words</string>
