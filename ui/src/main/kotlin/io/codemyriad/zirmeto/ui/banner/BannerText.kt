@@ -68,14 +68,17 @@ object BannerText {
      * room left in an AAC file.
      */
     @StringRes
-    private fun variantBody(kind: BannerKind, args: BannerArgs): Int = when {
-        kind == BannerKind.NO_ENCODER && !args.m4a -> R.string.ui_banner_no_encoder_body
-        kind == BannerKind.DL_STOPPED && args.bySystem -> R.string.ui_banner_dl_stopped_system_body
-        kind == BannerKind.REC_STORAGE_LOW && args.fileLimit -> R.string.ui_banner_rec_file_low_body
-        kind == BannerKind.REC_MIC_FAILED && args.saveFailed -> R.string.ui_banner_rec_save_failed_body
-        kind == BannerKind.REC_MIC_FAILED && args.noAudioSaved -> R.string.ui_banner_rec_mic_failed_empty_body
-        (kind == BannerKind.TX_PAUSED || kind == BannerKind.TX_PAUSED_EARLY) && args.bySystem ->
-            R.string.ui_banner_tx_paused_system_body
+    private fun variantBody(kind: BannerKind, args: BannerArgs): Int = when (kind) {
+        BannerKind.NO_ENCODER -> if (!args.m4a) R.string.ui_banner_no_encoder_body else kind.body
+        BannerKind.DL_STOPPED -> if (args.bySystem) R.string.ui_banner_dl_stopped_system_body else kind.body
+        BannerKind.REC_STORAGE_LOW -> if (args.fileLimit) R.string.ui_banner_rec_file_low_body else kind.body
+        BannerKind.REC_MIC_FAILED -> when {
+            args.saveFailed -> R.string.ui_banner_rec_save_failed_body
+            args.noAudioSaved -> R.string.ui_banner_rec_mic_failed_empty_body
+            else -> kind.body
+        }
+        BannerKind.TX_PAUSED, BannerKind.TX_PAUSED_EARLY ->
+            if (args.bySystem) R.string.ui_banner_tx_paused_system_body else kind.body
         else -> kind.body
     }
 

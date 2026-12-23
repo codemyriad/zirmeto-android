@@ -87,10 +87,6 @@ class RecordingController(private val parts: Parts) {
         val silenceConfirmMs: Long = 250,
     )
 
-    private enum class Stop { USER, SPACE, FILE_LIMIT, MICROPHONE }
-
-    private enum class Service { IDLE, WAITING, FOREGROUND, REFUSED }
-
     private val timing = parts.timing
     private val mutableState = MutableStateFlow<RecordingState>(RecordingState.Idle)
     private val mutableTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
@@ -115,14 +111,6 @@ class RecordingController(private val parts: Parts) {
     private var lastStoredTitle = ""
     private var pendingFinalization: PendingFinalization? = null
 
-    private data class PendingFinalization(
-        val noteId: String,
-        val elapsedMs: Long,
-        val transcribe: Boolean,
-        val title: String,
-        val persistedTitle: String?,
-    )
-
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
 
     /** A final rename whose automatic retries were exhausted, surfaced for UI retry/dismissal. */
@@ -139,7 +127,7 @@ class RecordingController(private val parts: Parts) {
      */
     val levels: StateFlow<WaveformLevels> = flow {
         while (true) {
-            sampleLevel()?.let { emit(it) }
+            levelSampler.sample(capture)?.let { emit(it) }
             delay(timing.levelSampleMs)
         }
     }.distinctUntilChanged().stateIn(
@@ -149,9 +137,7 @@ class RecordingController(private val parts: Parts) {
     )
 
     // The waveform's bars, kept across subscriptions; only the one sampler of [levels] touches them.
-    private val bars = FloatArray(BARS)
-    private var barSource: MicrophoneCapture? = null
-    private var lastBar = 0L
+    private val levelSampler = RecordingLevelSampler()
 
     /** The captured time now (the notification's chronometer); 0 without a capture. */
     val elapsedNowMs: Long get() = capture?.elapsedMs ?: 0L
@@ -196,24 +182,6 @@ class RecordingController(private val parts: Parts) {
         }
         if (schedule) work { scheduleTitle() }
         return accepted
-    }
-
-    private fun updatedTitleState(
-        current: RecordingState,
-        title: String,
-        expectedNoteId: String?,
-    ): RecordingState? = when (current) {
-        is RecordingState.Starting ->
-            if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
-        is RecordingState.Active ->
-            if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
-        is RecordingState.Finishing ->
-            if (expectedNoteId == null || current.noteId == expectedNoteId) {
-                current.copy(title = title, titleFinal = true)
-            } else {
-                null
-            }
-        else -> null
     }
 
     fun pause() = controlCapture { mic ->
@@ -623,20 +591,11 @@ class RecordingController(private val parts: Parts) {
         return RecordingOutcome.SaveFailed(elapsedMs, transcribe)
     }
 
-    private fun initialOutcome(stop: Stop): RecordingOutcome = when (stop) {
-        Stop.SPACE -> RecordingOutcome.StoppedForSpace
-        Stop.FILE_LIMIT -> RecordingOutcome.StoppedAtFileLimit
-        Stop.MICROPHONE -> RecordingOutcome.MicrophoneFailed
-        Stop.USER -> RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY)
-    }
-
     private fun releaseEndingResources() {
         parts.platform.releaseWakeLock()
         active.value = null
         service.value = Service.IDLE
     }
-
-    private data class SaveResult(val persistedTitle: String?, val finished: Boolean)
 
     private suspend fun saveRecording(
         notes: RecordingNotes,
@@ -761,20 +720,6 @@ class RecordingController(private val parts: Parts) {
         }
     }
 
-    /** Stops [mic] and returns its file, or null when nothing was captured. */
-    @Suppress("TooGenericExceptionCaught") // whatever the capture throws, the audio written so far is kept
-    private suspend fun stopCapture(mic: MicrophoneCapture): File? {
-        val file = try {
-            mic.stop()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w(TAG, "The capture did not stop cleanly; the audio so far is kept", error)
-            mic.file
-        }
-        return file.takeIf { it.isFile && it.length() > 0 }
-    }
-
     /**
      * After a saved recording: the hand-off with consent, else the consent question or Audio only. A recording longer
      * than one transcription takes ([Limits.MAX_TRANSCRIBE_MS]) stays Audio only, and the Note screen tells why.
@@ -796,9 +741,98 @@ class RecordingController(private val parts: Parts) {
 
     // Helpers. ----------------------------------------------------------------------------------------------------
 
-    /** One 100 ms amplitude sample into the bar of its captured time, with that time; null without a capture. */
-    private fun sampleLevel(): WaveformLevels? {
-        val mic = capture ?: return null
+    private fun work(block: suspend () -> Unit) {
+        parts.scope.launch(parts.dispatcher) { block() }
+    }
+
+    private fun update(change: (RecordingState.Active) -> RecordingState.Active) {
+        mutableState.update { current -> if (current is RecordingState.Active) change(current) else current }
+    }
+
+    companion object {
+        /** How long the wake lock lasts without a renewal; the policy loop renews it each [Timing.wakeLockRenewMs]. */
+        const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
+    }
+}
+
+private const val TAG = "RecordingController"
+private const val FINAL_TITLE_ATTEMPTS = 2
+private const val MAX_AMPLITUDE = 32_767
+private const val MEASURE_AFTER_MS = 10_000L
+private const val MS_PER_SECOND = 1_000L
+
+private enum class Stop { USER, SPACE, FILE_LIMIT, MICROPHONE }
+
+private enum class Service { IDLE, WAITING, FOREGROUND, REFUSED }
+
+private data class SaveResult(val persistedTitle: String?, val finished: Boolean)
+
+private data class PendingFinalization(
+    val noteId: String,
+    val elapsedMs: Long,
+    val transcribe: Boolean,
+    val title: String,
+    val persistedTitle: String?,
+)
+
+private fun initialOutcome(stop: Stop): RecordingOutcome = when (stop) {
+    Stop.SPACE -> RecordingOutcome.StoppedForSpace
+    Stop.FILE_LIMIT -> RecordingOutcome.StoppedAtFileLimit
+    Stop.MICROPHONE -> RecordingOutcome.MicrophoneFailed
+    Stop.USER -> RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY)
+}
+
+private fun updatedTitleState(
+    current: RecordingState,
+    title: String,
+    expectedNoteId: String?,
+): RecordingState? = when (current) {
+    is RecordingState.Starting ->
+        if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
+    is RecordingState.Active ->
+        if (expectedNoteId == null || current.noteId == expectedNoteId) current.copy(title = title) else null
+    is RecordingState.Finishing ->
+        if (expectedNoteId == null || current.noteId == expectedNoteId) {
+            current.copy(title = title, titleFinal = true)
+        } else {
+            null
+        }
+    else -> null
+}
+
+/** Stops [mic] and returns its file, or null when nothing was captured. */
+@Suppress("TooGenericExceptionCaught") // whatever the capture throws, the audio written so far is kept
+private suspend fun stopCapture(mic: MicrophoneCapture): File? {
+    val file = try {
+        mic.stop()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "The capture did not stop cleanly; the audio so far is kept", error)
+        mic.file
+    }
+    return file.takeIf { it.isFile && it.length() > 0 }
+}
+
+@Suppress("TooGenericExceptionCaught") // best effort: logged, and recovery repairs the row at the next start
+private suspend fun guarded(what: String, block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "Could not $what", error)
+    }
+}
+
+/** One 100 ms amplitude sample into the bar of its captured time, with that time; null without a capture. */
+private class RecordingLevelSampler {
+    private val bars = FloatArray(BARS)
+    private var barSource: MicrophoneCapture? = null
+    private var lastBar = 0L
+
+    fun sample(mic: MicrophoneCapture?): WaveformLevels? {
+        if (mic == null) return null
         val capturedMs = mic.elapsedMs
         val bar = capturedMs / BAR_MS
         if (mic !== barSource) {
@@ -815,35 +849,5 @@ class RecordingController(private val parts: Parts) {
         val level = mic.amplitude.coerceIn(0, MAX_AMPLITUDE) / MAX_AMPLITUDE.toFloat()
         bars[BARS - 1] = maxOf(bars[BARS - 1], level)
         return WaveformLevels(bars.asList().toImmutableList(), capturedMs)
-    }
-
-    private fun work(block: suspend () -> Unit) {
-        parts.scope.launch(parts.dispatcher) { block() }
-    }
-
-    private fun update(change: (RecordingState.Active) -> RecordingState.Active) {
-        mutableState.update { current -> if (current is RecordingState.Active) change(current) else current }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // best effort: logged, and recovery repairs the row at the next start
-    private suspend fun guarded(what: String, block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not $what", error)
-        }
-    }
-
-    companion object {
-        /** How long the wake lock lasts without a renewal; the policy loop renews it each [Timing.wakeLockRenewMs]. */
-        const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
-
-        private const val TAG = "RecordingController"
-        private const val FINAL_TITLE_ATTEMPTS = 2
-        private const val MAX_AMPLITUDE = 32_767
-        private const val MEASURE_AFTER_MS = 10_000L
-        private const val MS_PER_SECOND = 1_000L
     }
 }
