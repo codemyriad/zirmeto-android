@@ -674,7 +674,7 @@ class NoteViewModelRecordingTest {
 
         val failedState = viewModel.state.value
         assertTrue(failedState.mode is NoteMode.Recording)
-        assertEquals(RecordingPhase.Failed, (failedState.mode as NoteMode.Recording).bar.phase)
+        assertEquals(RecordingPhase.Failed, (failedState.mode as NoteMode.Recording).recording.phase)
         val banner = failedState.banners.single()
         assertEquals(BannerKind.REC_MIC_FAILED, banner.kind)
         assertTrue(banner.args.saveFailed)
