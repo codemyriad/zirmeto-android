@@ -13,6 +13,7 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
     init { require(rate == INPUT_RATE || rate == OUTPUT_RATE) { "Whistle requires mono 16 or 48 kHz PCM" } }
 
     private val output = FloatArray(if (rate == INPUT_RATE) OUTPUT_BLOCK else 0)
+
     // Keep the 48 samples to the left of the first centre as zeroes. A complete window consumes
     // three input samples and leaves its remaining 94 (plus up to two pending samples) for the next one.
     private val buffer = FloatArray(if (rate == INPUT_RATE) OUTPUT_BLOCK * DECIMATION + TAPS - 1 else 0)
@@ -58,7 +59,7 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         val taps = coefficients
         var end = TAPS - 1
         // Four independent centres share each coefficient. Each sum keeps the specified tap order.
-        while (end + 3 * DECIMATION < buffered && used <= OUTPUT_BLOCK - 4) {
+        while (end + LAST_OFFSET < buffered && used <= OUTPUT_BLOCK - PARALLEL_OUTPUTS) {
             var a = 0.0
             var b = 0.0
             var c = 0.0
@@ -69,13 +70,13 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
                 a += weight * block[i]
                 b += weight * block[i + DECIMATION]
                 c += weight * block[i + 2 * DECIMATION]
-                d += weight * block[i + 3 * DECIMATION]
+                d += weight * block[i + LAST_OFFSET]
             }
             output[used++] = a.toFloat()
             output[used++] = b.toFloat()
             output[used++] = c.toFloat()
             output[used++] = d.toFloat()
-            end += 4 * DECIMATION
+            end += PARALLEL_OUTPUTS * DECIMATION
             if (used == OUTPUT_BLOCK) flushOutput()
         }
         while (end < buffered) {
@@ -101,6 +102,8 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         private const val INPUT_RATE = 48000
         private const val OUTPUT_RATE = 16000
         private const val DECIMATION = 3
+        private const val PARALLEL_OUTPUTS = 4
+        private const val LAST_OFFSET = (PARALLEL_OUTPUTS - 1) * DECIMATION
         private const val HALF_TAPS = 48
         private const val TAPS = 2 * HALF_TAPS + 1
         private const val OUTPUT_BLOCK = 1024
