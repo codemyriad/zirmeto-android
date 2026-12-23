@@ -62,7 +62,7 @@ class ZirmetoApplication : Application() {
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
         backupDirectory = noBackupFilesDir
         if (BuildConfig.PIXEL_APP) {
-            PixelEncoderPack.active(noBackupFilesDir, android.os.Build.MODEL)?.let { pack ->
+            PixelEncoderPack.active(noBackupFilesDir, android.os.Build.MODEL, android.os.Build.FINGERPRINT)?.let { pack ->
                 Os.setenv("ZIRMETO_PIXEL_DISPATCH", applicationInfo.nativeLibraryDir, true)
                 Os.setenv("ZIRMETO_PIXEL_ENCODER", pack.absolutePath, true)
             }

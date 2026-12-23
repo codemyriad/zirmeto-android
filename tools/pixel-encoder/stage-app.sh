@@ -11,6 +11,16 @@ case "$(phone shell getprop ro.product.model)" in
     "Pixel 10"|"Pixel 10 Pro") ;;
     *) echo "Use a Pixel 10 or Pixel 10 Pro" >&2; exit 1 ;;
 esac
+# Checking the phone only at install time could accept a cache from an older OS.
+build=$(phone shell getprop ro.build.fingerprint)
+compiled=$(phone shell "if [ -f $cache/compile-build ]; then cat $cache/compile-build; fi")
+if [[ -z "$build" || "$build" == unknown || "$build" != "$compiled" ]]; then
+    echo "Compile in a fresh directory on this Android build before staging." >&2
+    exit 1
+fi
+build_sum=$(phone shell "printf %s \"\$(cat $cache/compile-build)\" | sha256sum")
+build_id=${build_sum%% *}
+[[ $build_id =~ ^[a-f0-9]{64}$ ]]
 require_stopped() {
     phone shell "if pidof $app >/dev/null; then echo 'Close the debug app first' >&2; exit 1; fi"
 }
@@ -18,6 +28,9 @@ require_stopped
 next=$(phone shell "run-as $app sh -c 'mkdir -p $pack && mktemp -d $pack/tmp.XXXXXX'")
 [[ $next =~ ^no_backup/tensor-g5-192/tmp\.[[:alnum:]]{6}$ ]]
 trap 'phone shell "run-as $app rm -rf $next" || true' EXIT
+# Include the build in the immutable pack ID and the recognition cache key.
+phone shell "run-as $app sh -c 'printf %s $build_id > $next/build.sha256 &&
+    cd $next && sha256sum build.sha256 > sums'"
 for name in pre {0..23} boundary; do
     # LiteRT 2.5.0 stores each compiled model below one cache key.
     phone shell "cd $cache && set -- $name/*/*.tflite &&
@@ -42,6 +55,7 @@ phone shell "run-as $app sh -c '
     printf %s $id > $pack/$id/selected
     mv -f $pack/$id/selected $pack/ready'"
 if [[ $old =~ ^[a-f0-9]{64}$ && $old != "$id" ]]; then
-    phone shell "run-as $app rm -rf $pack/$old"
+    # The app may have started while verification was running and still use the old pack.
+    phone shell "if ! pidof $app >/dev/null; then run-as $app rm -rf $pack/$old; fi"
 fi
 echo "Start the debug app to load the pack. Remove $pack/ready and restart to use CPU."

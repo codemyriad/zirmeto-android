@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto
 
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 /** Only the opt-in debug build can activate these device-compiled graphs. */
 internal object PixelEncoderPack {
@@ -10,28 +11,29 @@ internal object PixelEncoderPack {
     private const val SHA256_LENGTH = 64
     private val digest = Regex("[a-f0-9]{$SHA256_LENGTH}")
 
-    fun active(root: File, model: String): File? {
-        if (model != "Pixel 10" && model != "Pixel 10 Pro") return null
+    fun active(root: File, model: String, fingerprint: String): File? {
+        val supported = model == "Pixel 10" || model == "Pixel 10 Pro"
+        if (!supported || fingerprint.isBlank() || fingerprint == "unknown") return null
         val directory = File(root, DIRECTORY)
-        val pack = selectedPack(directory)
-        // LiteRT also checks tensor dimensions and full delegation as it loads each stage.
+        val pack = readDigest(File(directory, "ready"))?.let { File(directory, it) }
         return pack?.takeIf { folder ->
+            // Copied stages bypass LiteRT's compiler cache. Check the build before loading a
+            // driver or looking up recognition results. LiteRT checks dimensions and delegation.
+            val build = MessageDigest.getInstance("SHA-256").digest(fingerprint.encodeToByteArray()).toHexString()
             fun present(name: String): Boolean = File(folder, "$name.tflite").let { it.isFile && it.length() > 0 }
-            present("pre") && present("boundary") && (0 until BLOCKS).all { present(it.toString()) }
+            readDigest(File(folder, "build.sha256")) == build &&
+                present("pre") && present("boundary") && (0 until BLOCKS).all { present(it.toString()) }
         }
     }
 
-    private fun selectedPack(directory: File): File? {
-        val marker = File(directory, "ready")
-        return try {
-            if (marker.isFile && marker.length() == SHA256_LENGTH.toLong()) {
-                marker.readText().takeIf(digest::matches)?.let { File(directory, it) }
-            } else {
-                null
-            }
-        } catch (_: IOException) {
+    private fun readDigest(file: File): String? = try {
+        if (file.isFile && file.length() == SHA256_LENGTH.toLong()) {
+            file.readText().takeIf(digest::matches)
+        } else {
             null
         }
+    } catch (_: IOException) {
+        null
     }
 
     /** Only an active, immutable pack can enable the decoder worker. Check actual execution on that worker. */
