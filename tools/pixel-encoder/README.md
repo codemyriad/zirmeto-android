@@ -51,7 +51,14 @@ compilation succeeded but LiteRT could not load `subgraph_0_fn`. The app
 finished on CPU. Some Android 16 factory images rejected compilation on
 Pixel 10 and Pixel 10 Pro. A successful timing run must show
 `Tensor G5 encoder completed` and use a fresh recording with no saved
-recognition results. Check the compiler and driver again after OS updates.
+recognition results.
+
+[LiteRT compilation caching](https://developers.google.com/edge/litert/next/npu)
+depends on the Android build fingerprint. This debug app loads compiled
+stages directly. It checks the build before using the pack or its cached
+transcripts. After an OS change, or with a pack that lacks the build mark,
+the app uses CPU. Repeat step 2 in a fresh directory on the updated phone.
+Do not reuse the previous compiler cache.
 
 1. Run the normal project setup. Set `ANDROID_NDK_HOME` to NDK 28.2.13676358,
    `SDK` to the extracted LiteRT 2.5.0 directory and `SERIAL` to the Pixel.
@@ -85,7 +92,9 @@ recognition results. Check the compiler and driver again after OS updates.
    phone push "$GGUF" "$dir/nano.gguf"
    phone push mobile/bin/transcribe-cli libpixel.so "$TC/samples/jfk.wav" \
      graphs/{pre,{0..23},boundary}.tflite android_arm64/{libLiteRt.so,libLiteRtCompilerPlugin_google_tensor.so,libLiteRtDispatch_GoogleTensor.so} "$dir/"
-   phone shell "cd $dir && chmod +x transcribe-cli && LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir \
+   phone shell "cd $dir && chmod +x transcribe-cli && [ ! -e compile-build ] && \
+     getprop ro.build.fingerprint > compile-build && \
+     LD_LIBRARY_PATH=$dir ZIRMETO_PIXEL_ENCODER=$dir \
      ZIRMETO_COMPACT=1 ZIRMETO_MEETING_WINDOW=1 ./transcribe-cli --timestamps word --threads 4 -m nano.gguf jfk.wav"
    "$ANDROID_REPO/tools/pixel-encoder/stage-app.sh" "$SERIAL" "$dir"
    ```
@@ -94,9 +103,10 @@ recognition results. Check the compiler and driver again after OS updates.
    `adb -s "$SERIAL" logcat -s ZirmetoPixel:I` for a completed encoder.
    The compiled pack lives in the debug app's private no-backup directory.
    Each pack has a directory named for the SHA-256 digest of its list of
-   stage checksums. The app only reuses saved recognition results from
-   that pack. The activation marker selects the complete directory in one
-   rename. To switch back to CPU, remove the marker and restart the app.
+   checksums for the build mark and the 26 stages. The app only reuses
+   saved recognition results from that pack. The activation marker selects
+   the complete directory in one rename. To switch back to CPU, remove the
+   marker and restart the app.
 
    ```bash
    adb -s "$SERIAL" shell run-as io.codemyriad.zirmeto.debug rm -f no_backup/tensor-g5-192/ready

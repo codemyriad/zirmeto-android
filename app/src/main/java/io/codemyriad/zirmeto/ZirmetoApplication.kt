@@ -1,6 +1,7 @@
 package io.codemyriad.zirmeto
 
 import android.app.Application
+import android.os.Build
 import android.os.StrictMode
 import android.system.Os
 import android.util.Log
@@ -55,14 +56,14 @@ class ZirmetoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Never start the graph, database, job queue or reporters in the disposable driver process.
-        if (BuildConfig.GALAXY_APP && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        if (BuildConfig.GALAXY_APP && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (getProcessName() == "$packageName:opencl") return
         }
         // Set before graph/sherpa initialization can load ORT.
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true)
         backupDirectory = noBackupFilesDir
         if (BuildConfig.PIXEL_APP) {
-            PixelEncoderPack.active(noBackupFilesDir, android.os.Build.MODEL)?.let { pack ->
+            PixelEncoderPack.active(noBackupFilesDir, Build.MODEL, Build.FINGERPRINT)?.let { pack ->
                 Os.setenv("ZIRMETO_PIXEL_DISPATCH", applicationInfo.nativeLibraryDir, true)
                 Os.setenv("ZIRMETO_PIXEL_ENCODER", pack.absolutePath, true)
             }
