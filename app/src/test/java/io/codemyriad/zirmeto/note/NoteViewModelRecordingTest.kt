@@ -570,7 +570,7 @@ class NoteViewModelRecordingTest {
             labels = emptyMap(),
             automatic = emptySet(),
             suggestions = emptyList(),
-            tentativeFromMs = null,
+            tentativeFromMs = 0L,
             namingOpen = true,
         )
         ports.setJob(runningJob, phase = JobPhase.Transcribing(progress(), processedDraft))
@@ -584,7 +584,7 @@ class NoteViewModelRecordingTest {
             labels = emptyMap(),
             automatic = emptySet(),
             suggestions = emptyList(),
-            tentativeFromMs = null,
+            tentativeFromMs = 0L,
             namingOpen = true,
         )
         ports.setJob(runningJob, phase = JobPhase.Transcribing(progress(), emptyDraft))
