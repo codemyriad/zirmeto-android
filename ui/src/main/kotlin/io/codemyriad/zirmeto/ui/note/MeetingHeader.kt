@@ -59,6 +59,7 @@ internal fun MeetingHeader(
     state: NoteUiState,
     onEvent: (NoteEvent) -> Unit,
     momentAction: ((MarkedMomentUi) -> (() -> Unit)?)? = null,
+    showBanners: Boolean = true,
 ) {
     val c = ZirmetoTheme.colors
     val speakers = remember(state.meetingSpeakers, state.turns) {
@@ -109,7 +110,7 @@ internal fun MeetingHeader(
         state.chips?.let {
             NoteChipsRow(it, onEvent, showSpeakerCount = !state.usesMeetingLayout() || speakers.isEmpty())
         }
-        MeetingBanners(state, onEvent)
+        if (showBanners) MeetingBanners(state, onEvent)
         MarkedMomentsCard(
             moments = state.moments,
             onEvent = onEvent,

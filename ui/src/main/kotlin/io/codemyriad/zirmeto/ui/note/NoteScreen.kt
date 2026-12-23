@@ -95,7 +95,15 @@ fun NoteScreen(
                 Column(Modifier.fillMaxSize()) {
                     when (state.mode) {
                         NoteMode.Reading -> ReadAndListenBody(state, listState, onEvent)
-                        else -> NoteModeBody(state, listState, scrolled, draftFollow, followLiveRequest, onEvent)
+                        else -> NoteModeBody(
+                            state,
+                            listState,
+                            scrolled,
+                            draftFollow,
+                            followLiveRequest,
+                            compactRecording,
+                            onEvent,
+                        )
                     }
                 }
                 NoteFloating(

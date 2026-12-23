@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import io.codemyriad.zirmeto.ui.banner.BannerKind
+import io.codemyriad.zirmeto.ui.banner.BannerSpec
 import io.codemyriad.zirmeto.ui.components.ProcessingCardUi
 import io.codemyriad.zirmeto.ui.components.SpeakerNameUi
 import io.codemyriad.zirmeto.ui.components.TurnUi
@@ -187,6 +189,71 @@ class RecordingUnifiedMeetingTest {
         rule.onNode(hasText("Share", substring = true)).assertDoesNotExist()
     }
 
+    @Test
+    fun recordingToTranscribingRestoresAnchorWhenTurnsReplaceWithNewIds() {
+        var state by mutableStateOf(recordingState(turns = makeTurns(count = 24, prefix = "live-")))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        rule.onNodeWithTag("transcribing-draft").performScrollToNode(hasTestTag("transcript-turn-live-12"))
+        rule.onNodeWithTag("transcript-turn-live-12").assertIsDisplayed()
+
+        // Replacement processing draft arrives with new turn IDs at matching timestamps.
+        rule.runOnIdle {
+            state = state.copy(
+                mode = NoteMode.Processing(processingCard()),
+                turns = makeTurns(count = 24, prefix = "proc-"),
+            )
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("transcript-turn-proc-12").assertIsDisplayed()
+    }
+
+    @Test
+    fun recordingWarningBannerStaysVisibleDuringInMeetingSearch() {
+        val state = recordingState(turns = makeTurns(count = 10)).copy(
+            banners = persistentListOf(BannerSpec(BannerKind.REC_STORAGE_LOW)),
+            search = TranscriptSearchUi(query = "Turn"),
+        )
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = {})
+                }
+            }
+        }
+        rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w780dp-h360dp-xhdpi")
+    fun compactHeightKeepsMarkMomentSearchAndMoreReachable() {
+        val events = mutableListOf<NoteEvent>()
+        val state = recordingState(turns = makeTurns(count = 4))
+        rule.setContent {
+            ZirmetoTheme(darkTheme = false) {
+                ProvideFixedFormat(locale = Locale.ENGLISH, is24Hour = true, zone = FIXED_ZONE) {
+                    NoteScreen(state = state, onEvent = events::add)
+                }
+            }
+        }
+        rule.onNodeWithTag("recording-mark-moment").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("Search in transcript").assertIsDisplayed().assertIsEnabled().performClick()
+        rule.onNodeWithContentDescription("More actions").assertIsDisplayed().assertIsEnabled().performClick()
+
+        rule.runOnIdle {
+            assertEquals(
+                listOf(NoteEvent.RecordingMarkMoment, NoteEvent.OpenSearch, NoteEvent.More),
+                events,
+            )
+        }
+    }
+
     private fun recordingState(
         turns: ImmutableList<TurnUi>,
         moments: ImmutableList<MarkedMomentUi> = persistentListOf(),
@@ -203,10 +270,10 @@ class RecordingUnifiedMeetingTest {
         moments = moments,
     )
 
-    private fun makeTurns(count: Int): ImmutableList<TurnUi> = (0 until count).map { i ->
+    private fun makeTurns(count: Int, prefix: String = "t"): ImmutableList<TurnUi> = (0 until count).map { i ->
         val start = i * 2_000L
         TurnUi(
-            id = "t$i",
+            id = "$prefix$i",
             speakerId = "s1",
             name = SpeakerNameUi.Placeholder(1, "Speaker 1"),
             tone = SpeakerTone.One,

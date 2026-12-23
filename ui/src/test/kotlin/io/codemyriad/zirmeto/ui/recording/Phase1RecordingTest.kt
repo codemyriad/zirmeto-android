@@ -295,6 +295,38 @@ class Phase1RecordingTest {
         field.assertTextContains("Quarterly sync")
     }
 
+    @Test fun warningBannerStaysPinnedInViewWhileFollowingLiveTranscript() {
+        val turns = (1..25).map { i ->
+            TurnUi(
+                id = "live-banner-$i",
+                speakerId = "speaker_0",
+                name = SpeakerNameUi.Placeholder(1, "Speaker 1"),
+                tone = SpeakerTone.One,
+                startMs = i * 2_000L,
+                words = persistentListOf(
+                    WordUi("Turn", i * 2_000L),
+                    WordUi("$i", i * 2_000L + 300L),
+                ),
+            )
+        }.toPersistentList()
+        val storageBanner = requireNotNull(VariantFixtures.recording.getValue("recording-storage-low").banner)
+        var state by mutableStateOf(BoardFixtures.recording.copy(liveTurns = turns))
+        rule.setContent {
+            ZirmetoTheme {
+                ProvideFixedFormat(locale = Locale.ENGLISH) {
+                    RecordingScreen(state, onEvent = {}, modifier = Modifier.testTag("recording-viewport"))
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Appear mid-recording while the transcript is scrolled to the bottom.
+        rule.runOnIdle { state = state.copy(banner = storageBanner) }
+        rule.waitForIdle()
+
+        rule.onNode(hasText("Storage almost full", substring = true)).assertIsDisplayed()
+    }
+
     private fun themedGround(dark: Boolean) {
         show(dark = dark, phase = RecordingPhase.Paused)
         val pixels = rule.onRoot().captureToImage().toPixelMap()

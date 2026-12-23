@@ -99,8 +99,15 @@ sealed interface RecordingState {
         val titleFinal: Boolean = false,
     ) : RecordingState
 
-    /** The recording ended. [noteId] is null when no note was kept (it could not start, or nothing was captured). */
-    data class Ended(val noteId: String?, val outcome: RecordingOutcome) : RecordingState
+    /**
+     * The recording ended. [noteId] is null when no note was kept (it could not start, or nothing was captured);
+     * [failedNoteId] preserves the discarded note's id so an open Meeting screen can still surface the failure.
+     */
+    data class Ended(
+        val noteId: String?,
+        val outcome: RecordingOutcome,
+        val failedNoteId: String? = noteId,
+    ) : RecordingState
 }
 
 /** Starting, Active or Finishing: a microphone service is (or must be) in the foreground. */

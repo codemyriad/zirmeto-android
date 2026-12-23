@@ -441,7 +441,11 @@ class LibraryViewModel(
             LibraryEvent.DismissSheet -> closeSheet()
             is LibraryEvent.RenameConfirmed -> {
                 saved[KEY_DIALOG] = null
-                launch { ports.rename(event.id, event.title) }
+                if (activeNoteId(ports.recording.value) == event.id) {
+                    ports.setRecordingTitle(event.title)
+                } else {
+                    launch { ports.rename(event.id, event.title) }
+                }
             }
             is LibraryEvent.DateTimeConfirmed -> {
                 saved[KEY_DIALOG] = null
@@ -499,7 +503,8 @@ class LibraryViewModel(
     }
 
     private suspend fun openRename(id: String) {
-        val title = ports.details(id).first()?.note?.title ?: return
+        val recTitle = recordingTitleOf(ports.recording.value, id)?.ifBlank { null }
+        val title = recTitle ?: ports.details(id).first()?.note?.title ?: return
         saved[KEY_DIALOG_TITLE] = title
         saved[KEY_DIALOG] = dialogKey(DIALOG_RENAME, id)
     }
@@ -752,6 +757,12 @@ class LibraryViewModel(
     private fun activeNoteId(state: RecordingState): String? = when (state) {
         is RecordingState.Active -> state.noteId
         is RecordingState.Finishing -> state.noteId
+        else -> null
+    }
+
+    private fun recordingTitleOf(state: RecordingState, id: String): String? = when {
+        state is RecordingState.Active && state.noteId == id -> state.title
+        state is RecordingState.Finishing && state.noteId == id -> state.title
         else -> null
     }
 

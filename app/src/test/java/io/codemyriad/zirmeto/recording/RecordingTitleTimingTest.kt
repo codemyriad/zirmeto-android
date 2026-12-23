@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.recording
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -103,6 +104,36 @@ class RecordingTitleTimingTest {
         assertEquals(1, notes.finishes)
     }
 
+    @Test fun renameWhileFinalSaveWriteIsSuspendedWins() = runTest {
+        val firstWriteEntered = CompletableDeferred<Unit>()
+        val releaseFirstWrite = CompletableDeferred<Unit>()
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, title ->
+                if (title == "Initial title") {
+                    firstWriteEntered.complete(Unit)
+                    releaseFirstWrite.await()
+                }
+            },
+        )
+        val controller = recorder(notes)
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        controller.finish("Initial title")
+        runCurrent()
+        firstWriteEntered.await()
+
+        // Rename arrives while the first final DB write is suspended; controller must persist the newer title last.
+        controller.setTitle("Renamed while saving")
+        releaseFirstWrite.complete(Unit)
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(listOf("Initial title", "Renamed while saving"), notes.written)
+        assertEquals(1, notes.finishes)
+    }
+
     private fun TestScope.recorder(notes: TitleNotes): RecordingController {
         val platform = FakePlatform()
         val controller = RecordingController(
@@ -123,7 +154,10 @@ class RecordingTitleTimingTest {
         return controller
     }
 
-    private class TitleNotes(private val root: File) : RecordingNotes {
+    private class TitleNotes(
+        private val root: File,
+        private val onRename: suspend (String, String) -> Unit = { _, _ -> },
+    ) : RecordingNotes {
         val written = mutableListOf<String>()
         var finishes = 0
 
@@ -132,6 +166,7 @@ class RecordingTitleTimingTest {
         override fun directory(noteId: String): File = root
 
         override suspend fun rename(noteId: String, title: String) {
+            onRename(noteId, title)
             written += title
         }
 

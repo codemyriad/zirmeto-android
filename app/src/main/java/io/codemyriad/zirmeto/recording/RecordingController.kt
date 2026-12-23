@@ -166,15 +166,19 @@ class RecordingController(private val parts: Parts) {
 
     /** The title field changed: the state keeps [title] as typed, and the row gets it 500 ms after the last change. */
     fun setTitle(title: String) {
+        var schedule = false
         mutableState.update { current ->
             when (current) {
                 is RecordingState.Starting -> current.copy(title = title)
-                is RecordingState.Active -> current.copy(title = title)
+                is RecordingState.Active -> {
+                    schedule = true
+                    current.copy(title = title)
+                }
                 is RecordingState.Finishing -> current.copy(title = title, titleFinal = true)
                 else -> current
             }
         }
-        work { scheduleTitle() }
+        if (schedule) work { scheduleTitle() }
     }
 
     fun pause() = controlCapture { mic ->
@@ -471,15 +475,10 @@ class RecordingController(private val parts: Parts) {
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
                 guarded("save the recording") {
-                    val latest = (mutableState.value as? RecordingState.Finishing)
-                        ?.takeIf { it.noteId == current.noteId }?.title ?: typed
-                    val name = NoteTitles.clean(latest)
-                    if (name == null || name == fallbackTitle) {
-                        notes.defaultName(current.noteId, fallbackTitle)
-                    } else {
-                        notes.rename(current.noteId, name)
-                    }
+                    val persisted = persistLatestTitle(notes, current.noteId, typed)
                     notes.finish(current.noteId, mic.elapsedMs)
+                    val afterFinish = latestFinishingTitle(current.noteId, persisted)
+                    if (afterFinish != persisted) persistLatestTitle(notes, current.noteId, afterFinish)
                 }
                 if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
             }
@@ -489,7 +488,25 @@ class RecordingController(private val parts: Parts) {
             parts.platform.releaseWakeLock()
             active.value = null
             service.value = Service.IDLE
-            mutableState.value = RecordingState.Ended(kept, outcome)
+            mutableState.value = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
+        }
+    }
+
+    private fun latestFinishingTitle(noteId: String, fallback: String): String =
+        (mutableState.value as? RecordingState.Finishing)?.takeIf { it.noteId == noteId }?.title ?: fallback
+
+    private suspend fun persistLatestTitle(notes: RecordingNotes, noteId: String, initial: String): String {
+        var written: String? = null
+        while (true) {
+            val latest = latestFinishingTitle(noteId, initial)
+            if (written != null && latest == written) return written
+            val name = NoteTitles.clean(latest)
+            if (name == null || name == fallbackTitle) {
+                notes.defaultName(noteId, fallbackTitle)
+            } else {
+                notes.rename(noteId, name)
+            }
+            written = latest
         }
     }
 

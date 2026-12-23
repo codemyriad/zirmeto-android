@@ -19,6 +19,7 @@ import io.codemyriad.zirmeto.recording.RecordingLiveTranscript
 import io.codemyriad.zirmeto.recording.RecordingOutcome
 import io.codemyriad.zirmeto.recording.RecordingPause
 import io.codemyriad.zirmeto.recording.RecordingState
+import io.codemyriad.zirmeto.ui.banner.BannerKind
 import io.codemyriad.zirmeto.ui.note.NoteEvent
 import io.codemyriad.zirmeto.ui.note.NoteMode
 import io.codemyriad.zirmeto.ui.recording.RecordingPhase
@@ -152,11 +153,11 @@ class NoteViewModelRecordingTest {
         val viewModel = open(ports)
         advanceUntilIdle()
 
-        // Rename while active updates both controller and DB.
+        // Rename while active routes solely through RecordingController (no competing Room write).
         viewModel.onEvent(NoteEvent.RenameConfirmed("Sprint planning"))
         advanceUntilIdle()
         assertTrue("setRecordingTitle:Sprint planning" in ports.recordingCalls)
-        assertTrue("rename:Sprint planning" in ports.calls)
+        assertTrue(ports.calls.none { it.startsWith("rename:") })
 
         // Tap Stop -> Finishing, then rename again during Finishing.
         viewModel.onEvent(NoteEvent.RecordingFinish)
@@ -167,6 +168,7 @@ class NoteViewModelRecordingTest {
         viewModel.onEvent(NoteEvent.RenameConfirmed("Sprint planning final"))
         advanceUntilIdle()
         assertTrue("setRecordingTitle:Sprint planning final" in ports.recordingCalls)
+        assertTrue(ports.calls.none { it.startsWith("rename:") })
 
         // Recording ends -> seamless transition to Processing on the same ViewModel.
         ports.details.value = ports.details.value?.copy(
@@ -209,6 +211,73 @@ class NoteViewModelRecordingTest {
         viewModel.effects.test {
             ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
             assertEquals(NoteEffect.OpenModelDownload(ModelDownloadKey(NOTE)), awaitItem())
+        }
+    }
+
+    @Test
+    fun stopRetainsLiveTranscriptUntilProcessingDraftArrives() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+            liveTranscript.value = RecordingLiveTranscript(
+                noteId = NOTE,
+                words = listOf(Word("S1", 0L, 1_000L, "Retained")),
+                doneMs = 2_000L,
+            )
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.turns.size)
+
+        // Stop transitions into Processing without a checkpoint draft yet (e.g. Cohere Nano): turns stay populated.
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
+        )
+        ports.setJob(
+            JobEntity(
+                noteId = NOTE,
+                seq = 1L,
+                kind = JobKind.TRANSCRIBE,
+                state = JobState.RUNNING,
+                doneMs = 0L,
+                totalMs = 30_000L,
+                enqueuedAt = 0L,
+                updatedAt = 0L,
+            ),
+            phase = JobPhase.Starting,
+        )
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.mode is NoteMode.Processing)
+        assertEquals("Live turns remain visible until replacement draft arrives", 1, viewModel.state.value.turns.size)
+        assertEquals("Retained", viewModel.state.value.turns.single().words.single().text)
+    }
+
+    @Test
+    fun emptyCaptureMicrophoneFailureSurfacesErrorInsteadOfClosingSilently() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote(title = "Quick memo")
+            recording.value = activeRecording(title = "Quick memo")
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        viewModel.effects.test {
+            // Controller discards empty capture row and emits Ended(null, MicrophoneFailed, failedNoteId = NOTE).
+            ports.details.value = null
+            ports.recording.value = RecordingState.Ended(
+                noteId = null,
+                outcome = RecordingOutcome.MicrophoneFailed,
+                failedNoteId = NOTE,
+            )
+            advanceUntilIdle()
+
+            expectNoEvents()
+            assertEquals(listOf(BannerKind.REC_MIC_FAILED), viewModel.state.value.banners.map { it.kind })
+
+            viewModel.onEvent(NoteEvent.Back)
+            assertEquals(NoteEffect.Close, awaitItem())
         }
     }
 

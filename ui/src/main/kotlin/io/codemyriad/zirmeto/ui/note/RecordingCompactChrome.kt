@@ -1,0 +1,148 @@
+@file:Suppress("FunctionNaming", "MagicNumber") // Pinned draft status strip and compact recording actions.
+
+package io.codemyriad.zirmeto.ui.note
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.codemyriad.zirmeto.ui.R
+import io.codemyriad.zirmeto.ui.components.DISABLED_ALPHA
+import io.codemyriad.zirmeto.ui.format.Durations
+import io.codemyriad.zirmeto.ui.recording.RecordingPhase
+import io.codemyriad.zirmeto.ui.theme.Glyph
+import io.codemyriad.zirmeto.ui.theme.ZirmetoIcon
+import io.codemyriad.zirmeto.ui.theme.ZirmetoTheme
+
+/**
+ * Pinned status strip under [MeetingTopBar] for Recording and Transcribing. On normal heights, urgent recording
+ * warnings stay pinned directly below [RecordingStrip] so they remain visible while following a live transcript or
+ * searching. On compact heights (`< 420 dp`), compact icon actions for Mark a moment, Search, and More sit inline on
+ * [RecordingStrip] so no recording action becomes unreachable.
+ */
+@Composable
+internal fun DraftStatusStrip(
+    state: NoteUiState,
+    scrolled: Boolean,
+    compactRecording: Boolean,
+    onDetails: () -> Unit,
+    onEvent: (NoteEvent) -> Unit,
+) {
+    val surface = if (scrolled || state.search != null) {
+        ZirmetoTheme.colors.meetingSurface
+    } else {
+        ZirmetoTheme.colors.bg
+    }
+    when (val mode = state.mode) {
+        is NoteMode.Recording -> {
+            Column(Modifier.background(surface)) {
+                RecordingStrip(
+                    recording = mode.recording,
+                    trailing = if (compactRecording) {
+                        { CompactRecordingActions(state, mode.recording, onEvent) }
+                    } else {
+                        null
+                    },
+                )
+                if (!compactRecording && state.banners.isNotEmpty()) {
+                    MeetingBanners(state, onEvent)
+                }
+                if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+            }
+        }
+        is NoteMode.Processing -> {
+            TranscribingStatus(
+                progress = mode.card,
+                stopBusy = mode.stopBusy,
+                onDetails = onDetails,
+                onStop = { onEvent(NoteEvent.Stop) },
+                modifier = Modifier.background(surface),
+            )
+            if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun CompactRecordingActions(
+    state: NoteUiState,
+    recording: RecordingBarUi,
+    onEvent: (NoteEvent) -> Unit,
+) {
+    val c = ZirmetoTheme.colors
+    val capturing = recording.phase == RecordingPhase.Recording || recording.phase == RecordingPhase.Paused
+    val canSearch = state.turns.isNotEmpty()
+    val showMore = state.noteId.isNotEmpty() && capturing
+    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val announced = stringResource(R.string.ui_moments_marked_at_a11y, Durations.clock(recording.elapsedMs))
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                @Suppress("DEPRECATION")
+                view.announceForAccessibility(announced)
+                onEvent(NoteEvent.RecordingMarkMoment)
+            },
+            enabled = capturing,
+            modifier = Modifier
+                .size(48.dp)
+                .alpha(if (capturing) 1f else DISABLED_ALPHA)
+                .testTag("recording-mark-moment"),
+        ) {
+            ZirmetoIcon(
+                Glyph.Bookmark,
+                20.dp,
+                1.8f,
+                c.ink,
+                stringResource(R.string.ui_moments_mark_recording),
+            )
+        }
+        IconButton(
+            onClick = { onEvent(NoteEvent.OpenSearch) },
+            enabled = canSearch,
+            modifier = Modifier.size(48.dp).alpha(if (canSearch) 1f else DISABLED_ALPHA),
+        ) {
+            ZirmetoIcon(Glyph.Search, 20.dp, 1.8f, c.text2, stringResource(R.string.ui_note_search))
+        }
+        if (showMore) {
+            IconButton(
+                onClick = { onEvent(NoteEvent.More) },
+                modifier = Modifier.size(48.dp),
+            ) {
+                ZirmetoIcon(Glyph.More, 20.dp, 0f, c.text2, stringResource(R.string.ui_note_more_actions))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecordingListeningPlaceholder() {
+    Text(
+        text = stringResource(R.string.ui_live_listening),
+        style = ZirmetoTheme.type.transcript,
+        color = ZirmetoTheme.colors.text4,
+        modifier = Modifier
+            .padding(horizontal = 20.dp, vertical = 20.dp)
+            .testTag("recording-listening"),
+    )
+}

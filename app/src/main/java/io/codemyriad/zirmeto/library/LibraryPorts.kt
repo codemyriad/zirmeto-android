@@ -94,6 +94,9 @@ interface LibraryPorts {
 
     suspend fun rename(id: String, title: String): RenameOutcome
 
+    /** Updates the active recording's title through [RecordingController] so Stop cannot overwrite a Library rename. */
+    fun setRecordingTitle(title: String) = Unit
+
     /** "Set date and time" (D112): [startedAt] is RFC 3339 with the person's offset. False when not stored. */
     suspend fun setStartedAt(id: String, startedAt: String): Boolean
 
@@ -278,6 +281,8 @@ class GraphLibraryPorts(private val graph: AppGraph, context: Context) : Library
 
     override suspend fun rename(id: String, title: String): RenameOutcome =
         graph.awaitCatalogue().notes.rename(id, title)
+
+    override fun setRecordingTitle(title: String) = graph.recording.setTitle(title)
 
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean =
         graph.awaitCatalogue().notes.setStartedAt(id, startedAt)

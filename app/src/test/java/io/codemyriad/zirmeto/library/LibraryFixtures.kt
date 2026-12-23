@@ -201,6 +201,10 @@ internal class FakeLibraryPorts : LibraryPorts {
         return RenameOutcome.Renamed
     }
 
+    override fun setRecordingTitle(title: String) {
+        actions += "recordingTitle $title"
+    }
+
     override suspend fun setStartedAt(id: String, startedAt: String): Boolean {
         actions += "startedAt $id $startedAt"
         return true
