@@ -157,10 +157,20 @@ internal class GalaxyWorker(
     }
 
     override fun close() {
+        var disconnected = false
         try {
             disconnect()
+            disconnected = true
         } finally {
-            attempt.finish(interrupted = failed)
+            attempt.finish(interrupted = failed || !disconnected)
+        }
+    }
+
+    private fun requestExit(peer: Messenger) {
+        try {
+            peer.send(Message.obtain(null, EncoderMessages.FINISH))
+        } catch (_: RemoteException) {
+            // The worker can already be gone after unbinding. Confirm via Binder.
         }
     }
 
@@ -176,20 +186,16 @@ internal class GalaxyWorker(
         }
         remote?.let { peer ->
             remote = null
-            try {
-                peer.send(Message.obtain(null, EncoderMessages.FINISH))
-            } catch (_: RemoteException) {
-                // The worker can already be gone after unbinding.
+            requestExit(peer)
+            // Keep the proxy reachable until the wait ends. Android can unlink
+            // the death notification once the last local reference is gone.
+            val exited = awaitWorkerExit(died, DEATH_MS) {
+                // isBinderAlive can be stale. Repeat the one-way shutdown message
+                // to detect a dead process without blocking on the GPU driver.
+                requestExit(peer)
+                peer.binder.isBinderAlive
             }
-            val interrupted = Thread.interrupted()
-            try {
-                died.await(DEATH_MS, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt()
-            }
-            if (died.count != 0L) failed = true
+            if (!exited) failed = true
         }
     }
 
@@ -199,5 +205,27 @@ internal class GalaxyWorker(
         const val FIRST_SECONDS = 45L
         const val NEXT_SECONDS = 10L
         const val DEATH_MS = 1_000L
+    }
+}
+
+// A callback can still be queued when the deadline expires. A dead Binder also
+// confirms shutdown. If neither signal arrives, keep the interrupted marker.
+internal fun awaitWorkerExit(died: CountDownLatch, timeoutMs: Long, isAlive: () -> Boolean): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    var interrupted = Thread.interrupted()
+    try {
+        var remaining = deadline - System.nanoTime()
+        while (remaining > 0 && died.count != 0L) {
+            try {
+                died.await(remaining, TimeUnit.NANOSECONDS)
+                break
+            } catch (_: InterruptedException) {
+                interrupted = true
+                remaining = deadline - System.nanoTime()
+            }
+        }
+        return died.count == 0L || !isAlive()
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
     }
 }
