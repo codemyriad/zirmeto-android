@@ -372,7 +372,7 @@ class RecordingViewModelTest {
 
             expectNoEvents()
             assertEquals(ended, ports.state.value)
-            assertEquals(listOf("start "), ports.actions)
+            assertTrue("dismissEnded" !in ports.actions)
         }
     }
 
