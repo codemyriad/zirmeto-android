@@ -99,8 +99,10 @@ jobs:
   native:
     name: sherpa-onnx AAR from source
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && !startsWith(github.ref, 'refs/tags/') && vars.CM_RUNNER == 'hetzner' && fromJSON('["self-hosted","cm-hetzner"]') || 'ubuntu-24.04' }}
-    # About 2.3x the longest job seen (19.4 min in 65 runs; D66 AND-8).
-    timeout-minutes: 45
+    # Keep the source-built AAR in the unsigned APK and bundle checks. The
+    # source build, tests and packaging can take 45 minutes together. Allow
+    # for the release upload, the 10-minute benchmark and slower runners.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
