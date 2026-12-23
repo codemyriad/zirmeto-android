@@ -502,7 +502,7 @@ class NoteViewModelRecordingTest {
         assertEquals("Starting title", viewModel.state.value.title)
 
         // Destructive actions must be ignored on a LIVE_CAPTURE row during startup.
-        viewModel.onEvent(NoteEvent.SheetAction(NoteAction.TRASH))
+        viewModel.onEvent(NoteEvent.SheetAction(NoteAction.MOVE_TO_TRASH))
         viewModel.onEvent(NoteEvent.SheetAction(NoteAction.TRANSCRIBE))
         advanceUntilIdle()
         assertTrue(ports.calls.none { it.startsWith("trash") || it.startsWith("transcribe") })
