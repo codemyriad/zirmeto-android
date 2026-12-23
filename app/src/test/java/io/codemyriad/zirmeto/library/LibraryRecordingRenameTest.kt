@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -133,5 +134,58 @@ class LibraryRecordingRenameTest {
         runCurrent()
 
         assertTrue("retryRecordingTitle rec-1" in ports.actions)
+    }
+
+    @Test
+    fun trashingNoteOverRenameFailureSnackbarRestoresTrashedNoteOnUndo() = runTest(dispatcher) {
+        val row = libraryRow("note-1", title = "Design sync")
+        val ports = FakeLibraryPorts().apply {
+            rows.value = listOf(row)
+            detailsById.value = mapOf("note-1" to details(row))
+            recordingTitleSaveFailed.value = TitleSaveFailure("rec-1", "Final title", "Voice note")
+        }
+        val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+        assertEquals(SnackbarKind.RENAME_FAILED, viewModel.state.value.snackbar?.kind)
+
+        // User trashes a meeting while rename-failure snackbar is showing, then taps Undo.
+        viewModel.onEvent(LibraryEvent.Trash("note-1"))
+        runCurrent()
+        assertEquals(SnackbarKind.MOVED_TO_TRASH, viewModel.state.value.snackbar?.kind)
+
+        viewModel.onEvent(LibraryEvent.Undo)
+        runCurrent()
+
+        assertTrue("restore note-1" in ports.actions)
+        assertTrue(ports.actions.none { it.startsWith("retryRecordingTitle ") })
+    }
+
+    @Test
+    fun renameFailureWhileOffscreenIsRetainedUntilVisibleScreenCollectsAndTimesOut() = runTest(dispatcher) {
+        val ports = FakeLibraryPorts()
+        val viewModel = LibraryViewModel(SavedStateHandle(), ports, compute = dispatcher)
+        // No screen is collecting viewModel.state yet (app backgrounded).
+        ports.recordingTitleSaveFailed.value = TitleSaveFailure("rec-1", "Final title", "Voice note")
+        advanceTimeBy(60_000L)
+        runCurrent()
+
+        assertEquals(
+            "Offscreen failure must not be auto-dismissed before a screen displays it",
+            TitleSaveFailure("rec-1", "Final title", "Voice note"),
+            ports.recordingTitleSaveFailed.value,
+        )
+        assertTrue(ports.actions.none { it.startsWith("dismissRecordingTitleFailed ") })
+
+        // Screen later mounts and collects state -> snackbar is still waiting.
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+        val shown = viewModel.state.value.snackbar
+        assertEquals(SnackbarKind.RENAME_FAILED, shown?.kind)
+
+        // Only once the visible screen reports timeout does the shared failure clear.
+        viewModel.onEvent(LibraryEvent.SnackbarTimeout(shown!!.id))
+        runCurrent()
+        assertTrue("dismissRecordingTitleFailed rec-1" in ports.actions)
     }
 }

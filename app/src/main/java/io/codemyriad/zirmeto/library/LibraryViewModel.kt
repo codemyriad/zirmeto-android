@@ -450,7 +450,7 @@ class LibraryViewModel(
             LibraryEvent.KeepOnPhoneOnly -> launch { ports.keepOnPhoneOnly() }
             LibraryEvent.DismissBackupCard -> launch { ports.dismissBackupCard() }
             // The host's timer of a snackbar that has since been replaced does not end the new one.
-            is LibraryEvent.SnackbarTimeout -> if (state.value.snackbar?.id == event.id) clearSnackbar()
+            is LibraryEvent.SnackbarTimeout -> onSnackbarTimeout(event.id)
             is LibraryEvent.SheetAction -> sheetId.value?.let { id -> launch { sheetAction(id, event.action) } }
             LibraryEvent.DismissSheet -> closeSheet()
             is LibraryEvent.RenameConfirmed -> confirmRename(event.id, event.title)
@@ -551,6 +551,7 @@ class LibraryViewModel(
         )
         trashed = id
         trashedSeen = trashIds?.contains(id) == true
+        failedTitleNoteId = null
         setSnackbar(spec)
         snackbarTimer?.cancel()
         snackbarTimer = viewModelScope.launch {
@@ -567,18 +568,19 @@ class LibraryViewModel(
             durationMs = ports.snackbarTimeoutMs(),
             id = ++snackbarCount,
         )
+        snackbarTimer?.cancel()
+        snackbarTimer = null
         trashed = null
         trashedSeen = false
         failedTitleNoteId = id
         setSnackbar(spec)
-        snackbarTimer?.cancel()
-        snackbarTimer = viewModelScope.launch {
-            delay(spec.durationMs)
-            if (state.value.snackbar?.id == spec.id) {
-                ports.dismissRecordingTitleFailed(id)
-                clearSnackbar()
-            }
-        }
+    }
+
+    private fun onSnackbarTimeout(id: Long) {
+        if (state.value.snackbar?.id != id) return
+        val failedId = failedTitleNoteId.takeIf { state.value.snackbar?.kind == SnackbarKind.RENAME_FAILED }
+        clearSnackbar()
+        if (failedId != null) ports.dismissRecordingTitleFailed(failedId)
     }
 
     /** The snackbar and its Undo end together. */
@@ -612,16 +614,20 @@ class LibraryViewModel(
      * and the row does not come back, so nothing claims the meeting was restored.
      */
     private fun undo() {
-        val failedId = failedTitleNoteId
-        if (failedId != null) {
-            clearSnackbar()
-            ports.retryRecordingTitle(failedId)
-            return
-        }
-        val id = trashed ?: return
-        clearSnackbar()
-        launch {
-            if (!ports.restore(id)) Log.w(TAG, "Undo: the note is no longer in Trash")
+        when (state.value.snackbar?.kind) {
+            SnackbarKind.RENAME_FAILED -> {
+                val failedId = failedTitleNoteId ?: return
+                clearSnackbar()
+                ports.retryRecordingTitle(failedId)
+            }
+            SnackbarKind.MOVED_TO_TRASH -> {
+                val id = trashed ?: return
+                clearSnackbar()
+                launch {
+                    if (!ports.restore(id)) Log.w(TAG, "Undo: the note is no longer in Trash")
+                }
+            }
+            else -> Unit
         }
     }
 
