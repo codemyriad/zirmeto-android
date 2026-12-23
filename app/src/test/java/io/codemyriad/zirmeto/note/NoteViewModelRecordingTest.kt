@@ -356,7 +356,7 @@ class NoteViewModelRecordingTest {
         viewModel.onEvent(NoteEvent.RenameConfirmed("After race"))
         advanceUntilIdle()
 
-        assertTrue("rename:$NOTE:After race" in ports.calls)
+        assertTrue("rename:After race" in ports.calls)
         assertTrue(ports.recordingCalls.none { it.startsWith("setRecordingTitle:") })
     }
 
