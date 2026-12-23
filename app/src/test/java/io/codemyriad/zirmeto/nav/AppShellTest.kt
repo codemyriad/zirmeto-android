@@ -217,7 +217,8 @@ class AppShellTest {
         waitFor(hasText("Stop"))
 
         rule.onNodeWithText("All meetings").performClick()
-        waitFor(hasContentDescription(RECORD))
+        waitFor(hasText("Tap to return"))
+        rule.onNodeWithText("Backup").assertDoesNotExist()
     }
 
     private fun openRecordingLink() {
