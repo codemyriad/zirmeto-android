@@ -478,9 +478,7 @@ class RecordingController(private val parts: Parts) {
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
                 guarded("save the recording") {
-                    persistedTitle = persistLatestTitle(notes, current.noteId, typed)
-                    notes.finish(current.noteId, mic.elapsedMs)
-                    persistedTitle = persistLatestTitle(notes, current.noteId, persistedTitle ?: typed)
+                    persistedTitle = saveRecording(notes, current.noteId, typed, mic.elapsedMs)
                 }
                 if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
             }
@@ -496,6 +494,18 @@ class RecordingController(private val parts: Parts) {
                 mutableState.value = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
             }
         }
+    }
+
+    private suspend fun saveRecording(
+        notes: RecordingNotes,
+        noteId: String,
+        typed: String,
+        elapsedMs: Long,
+    ): String {
+        val persisted = persistLatestTitle(notes, noteId, typed)
+        notes.finish(noteId, elapsedMs)
+        val afterFinish = latestFinishingTitle(noteId, persisted)
+        return if (afterFinish != persisted) persistLatestTitle(notes, noteId, afterFinish) else persisted
     }
 
     private suspend fun transitionToEnded(

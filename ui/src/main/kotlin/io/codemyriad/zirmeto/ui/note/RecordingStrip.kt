@@ -89,13 +89,15 @@ internal fun RecordingStrip(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RecordingStripStatus(
-                phase = recording.phase,
-                modifier = Modifier.weight(1f, fill = false),
-            )
             if (compact) {
+                RecordingStripStatus(
+                    phase = recording.phase,
+                    compact = true,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 Spacer(Modifier.weight(1f))
             } else {
+                RecordingStripStatus(recording.phase)
                 CompactRecordingLevels(
                     levels = recording.levels,
                     running = recording.phase == RecordingPhase.Recording,
@@ -127,7 +129,11 @@ internal fun RecordingStrip(
 }
 
 @Composable
-private fun RecordingStripStatus(phase: RecordingPhase, modifier: Modifier = Modifier) {
+private fun RecordingStripStatus(
+    phase: RecordingPhase,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val c = ZirmetoTheme.colors
     val paused = phase == RecordingPhase.Paused
     val capturing = phase == RecordingPhase.Recording || paused
@@ -165,7 +171,7 @@ private fun RecordingStripStatus(phase: RecordingPhase, modifier: Modifier = Mod
             color = if (capturing && !paused) c.recordInk else c.text2,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+            overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip,
         )
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -58,21 +59,14 @@ internal fun DraftStatusStrip(
         ZirmetoTheme.colors.bg
     }
     when (val mode = state.mode) {
-        is NoteMode.Recording -> {
-            val phase = mode.recording.phase
-            val capturing = phase == RecordingPhase.Recording || phase == RecordingPhase.Paused
-            val showCompactActions = compactRecording && (capturing || state.turns.isNotEmpty())
-            Column(Modifier.background(surface)) {
-                RecordingStrip(recording = mode.recording, compact = compactRecording)
-                if (showCompactActions) {
-                    CompactRecordingActions(state, mode.recording, onEvent)
-                }
-                if (pinRecordingBanners(state, compactRecording) && state.banners.isNotEmpty()) {
-                    MeetingBanners(state, onEvent)
-                }
-                if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
-            }
-        }
+        is NoteMode.Recording -> RecordingStatusHeader(
+            state = state,
+            recording = mode.recording,
+            scrolled = scrolled,
+            compactRecording = compactRecording,
+            surface = surface,
+            onEvent = onEvent,
+        )
         is NoteMode.Processing -> {
             TranscribingStatus(
                 progress = mode.card,
@@ -84,6 +78,31 @@ internal fun DraftStatusStrip(
             if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
         }
         else -> Unit
+    }
+}
+
+@Composable
+@Suppress("LongParameterList") // State, recording bar, scroll/compact flags, header surface and event handler.
+private fun RecordingStatusHeader(
+    state: NoteUiState,
+    recording: RecordingBarUi,
+    scrolled: Boolean,
+    compactRecording: Boolean,
+    surface: Color,
+    onEvent: (NoteEvent) -> Unit,
+) {
+    val phase = recording.phase
+    val capturing = phase == RecordingPhase.Recording || phase == RecordingPhase.Paused
+    val showCompactActions = compactRecording && (capturing || state.turns.isNotEmpty())
+    Column(Modifier.background(surface)) {
+        RecordingStrip(recording = recording, compact = compactRecording)
+        if (showCompactActions) {
+            CompactRecordingActions(state, recording, onEvent)
+        }
+        if (pinRecordingBanners(state, compactRecording) && state.banners.isNotEmpty()) {
+            MeetingBanners(state, onEvent)
+        }
+        if (scrolled || state.search != null) HorizontalDivider(color = ZirmetoTheme.colors.line)
     }
 }
 

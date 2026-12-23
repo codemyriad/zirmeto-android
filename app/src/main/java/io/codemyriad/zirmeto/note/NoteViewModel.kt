@@ -1418,50 +1418,54 @@ class NoteViewModel(
         }
     }
 
-    @Suppress("CyclomaticComplexMethod") // one branch per banner action of features.md section 13
     private suspend fun bannerAction(id: String, action: BannerAction) {
         if (action == BannerAction.BACK_TO_LIBRARY) {
             emit(NoteEffect.Close)
         } else {
             val details = details.value?.details ?: return
-            val kind = details.job?.kind ?: JobKind.TRANSCRIBE
-            when (action) {
-                BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
-                BannerAction.RESUME -> {
-                    if (activeNoteId(ports.recording.value) == noteId) {
-                        ports.resumeRecording()
-                    } else {
-                        transcribe(kind)
-                    }
+            bannerActionWithDetails(id, action, details)
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod") // one branch per banner action of features.md section 13
+    private suspend fun bannerActionWithDetails(id: String, action: BannerAction, details: NoteDetails) {
+        val kind = details.job?.kind ?: JobKind.TRANSCRIBE
+        when (action) {
+            BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
+            BannerAction.RESUME -> {
+                if (activeNoteId(ports.recording.value) == noteId) {
+                    ports.resumeRecording()
+                } else {
+                    transcribe(kind)
                 }
-                BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN -> transcribe(kind)
-                BannerAction.START_OVER -> local.update { it.copy(dialog = NoteDialog.StartOver) }
-                BannerAction.TRANSCRIBE -> transcribe(JobKind.TRANSCRIBE, newVersionOf = details)
-                BannerAction.TRANSCRIBE_AGAIN -> transcribeAgain(details)
-                BannerAction.PLAY_ANYWAY -> {
-                    ports.acknowledgeTrust(noteId)
-                    ports.play()
-                }
-                BannerAction.CONTINUE -> ports.continueQueue()
-                BannerAction.CANCEL -> ports.cancelDownload()
-                BannerAction.TURN_ON, BannerAction.OPEN_SETTINGS -> emit(NoteEffect.OpenNotificationSettings)
-                BannerAction.DOWNLOAD -> {
-                    val key = if (id == BannerKind.PARAKEET_RECOMMENDED.name) {
-                        ModelDownloadKey(parakeetOnly = true)
-                    } else {
-                        if (id == BannerKind.TX_SPEAKERS_MISSING.name &&
-                            (!NoteMapping.oneVoice(details) || details.note.documentState != DocumentState.OK)
-                        ) {
-                            return
-                        }
-                        val requested = ModelPart.SPEAKERS.takeIf { id == BannerKind.TX_SPEAKERS_MISSING.name }
-                        ModelDownloadKey(noteId, part = requested)
-                    }
-                    emit(NoteEffect.OpenModelDownload(key))
-                }
-                BannerAction.NOT_NOW -> ports.dismissParakeetSuggestion()
-                else -> Log.w(TAG, "No Note handler for $action on $id")
             }
+            BannerAction.TRY_AGAIN, BannerAction.RETRY, BannerAction.DOWNLOAD_AGAIN -> transcribe(kind)
+            BannerAction.START_OVER -> local.update { it.copy(dialog = NoteDialog.StartOver) }
+            BannerAction.TRANSCRIBE -> transcribe(JobKind.TRANSCRIBE, newVersionOf = details)
+            BannerAction.TRANSCRIBE_AGAIN -> transcribeAgain(details)
+            BannerAction.PLAY_ANYWAY -> {
+                ports.acknowledgeTrust(noteId)
+                ports.play()
+            }
+            BannerAction.CONTINUE -> ports.continueQueue()
+            BannerAction.CANCEL -> ports.cancelDownload()
+            BannerAction.TURN_ON, BannerAction.OPEN_SETTINGS -> emit(NoteEffect.OpenNotificationSettings)
+            BannerAction.DOWNLOAD -> {
+                val key = if (id == BannerKind.PARAKEET_RECOMMENDED.name) {
+                    ModelDownloadKey(parakeetOnly = true)
+                } else {
+                    if (id == BannerKind.TX_SPEAKERS_MISSING.name &&
+                        (!NoteMapping.oneVoice(details) || details.note.documentState != DocumentState.OK)
+                    ) {
+                        return
+                    }
+                    val requested = ModelPart.SPEAKERS.takeIf { id == BannerKind.TX_SPEAKERS_MISSING.name }
+                    ModelDownloadKey(noteId, part = requested)
+                }
+                emit(NoteEffect.OpenModelDownload(key))
+            }
+            BannerAction.NOT_NOW -> ports.dismissParakeetSuggestion()
+            else -> Log.w(TAG, "No Note handler for $action on $id")
         }
     }
 

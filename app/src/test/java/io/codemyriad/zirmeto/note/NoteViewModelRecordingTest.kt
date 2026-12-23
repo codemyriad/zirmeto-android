@@ -278,7 +278,10 @@ class NoteViewModelRecordingTest {
         advanceUntilIdle()
 
         val handoffMode = viewModel.state.value.mode
-        assertTrue("Must not flash AudioOnly before Room publishes job, got $handoffMode", handoffMode is NoteMode.Recording)
+        assertTrue(
+            "Must not flash AudioOnly before Room publishes job, got $handoffMode",
+            handoffMode is NoteMode.Recording,
+        )
         assertEquals(RecordingPhase.Stopping, (handoffMode as NoteMode.Recording).recording.phase)
         assertEquals(1, viewModel.state.value.turns.size)
         assertEquals("Retained", viewModel.state.value.turns.single().words.single().text)
