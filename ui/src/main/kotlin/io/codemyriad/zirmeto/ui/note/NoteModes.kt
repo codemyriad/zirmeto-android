@@ -169,7 +169,7 @@ private fun ColumnScope.DocumentBelow(
  * the user is at the end and not searching; opening details or stopping/resuming does not move the draft.
  */
 @Composable
-@Suppress("LongParameterList") // State, shared list/scroll state, draft follow controls, compact flag, inset and events.
+@Suppress("LongParameterList") // State, list/scroll state, follow controls, compact flag, inset and events.
 private fun ColumnScope.DraftList(
     state: NoteUiState,
     listState: LazyListState,

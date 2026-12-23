@@ -439,14 +439,7 @@ class LibraryViewModel(
             is LibraryEvent.SnackbarTimeout -> if (state.value.snackbar?.id == event.id) clearSnackbar()
             is LibraryEvent.SheetAction -> sheetId.value?.let { id -> launch { sheetAction(id, event.action) } }
             LibraryEvent.DismissSheet -> closeSheet()
-            is LibraryEvent.RenameConfirmed -> {
-                saved[KEY_DIALOG] = null
-                if (activeNoteId(ports.recording.value) == event.id) {
-                    ports.setRecordingTitle(event.title)
-                } else {
-                    launch { ports.rename(event.id, event.title) }
-                }
-            }
+            is LibraryEvent.RenameConfirmed -> confirmRename(event.id, event.title)
             is LibraryEvent.DateTimeConfirmed -> {
                 saved[KEY_DIALOG] = null
                 launch {
@@ -499,6 +492,15 @@ class LibraryViewModel(
     private suspend fun transcribe(id: String, kind: JobKind, newVersionOf: NoteDetails? = null) {
         if (ports.transcribe(id, kind, newVersionOf) == TranscribeOutcome.NeedsConsent) {
             emit(LibraryEffect.OpenModelDownload(ModelDownloadKey(id)))
+        }
+    }
+
+    private fun confirmRename(id: String, title: String) {
+        saved[KEY_DIALOG] = null
+        if (activeNoteId(ports.recording.value) == id) {
+            ports.setRecordingTitle(title)
+        } else {
+            launch { ports.rename(id, title) }
         }
     }
 
