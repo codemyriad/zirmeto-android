@@ -147,6 +147,16 @@ against the pin. The detector and speaker models retain their digest checks.
 - The worker writes up to 4096 checksummed raw span records of at most 16 KiB each under `work/cohere-segments/`. After a pause or at Stop, the app runs the gate from the start. Only complete results with the same model, runtime, settings, sample count and float PCM digest can replace inference. The final job assigns speakers, labels the language and formats the transcript again.
 - The model is a separate download from Settings › Transcription (Download on its row) and is never part of the model download consent screen. It brings the Silero VAD detector with it when that is missing.
 
+### Adreno on long Galaxy recordings
+
+Release builds can [run the Nano audio encoder on a Galaxy GPU](../tools/galaxy/README.md)
+when the phone is cool, charging and has enough memory. This targets
+long jobs where recognition can recover the cost of starting a second
+process. Recordings with saved CPU segments stay on CPU to reuse that
+work. The service runs on the phone and keeps audio in shared memory.
+If its driver is missing, untested or stops responding, the app uses the
+CPU for the affected segment and the rest of the recording.
+
 ## Resumable encoding
 
 The checkpoint does not keep the libopus encoder state, because that state holds absolute pointers into the library. It keeps these items:
@@ -171,6 +181,9 @@ Each release attaches `zirmeto-native-sources.tar`. It holds the pinned archives
 
 - `scripts/native-dependencies.json` and the JNI patch.
 - The AAR and libopus build scripts.
+- The Arm64 OpenCL worker sources and scripts. With the NDK, CMake and Ninja available, run
+  `bash tools/galaxy/prepare-adreno.sh` from the extracted archive to build it offline.
+  Only the phone supplies the OpenCL driver.
 - The JNI wrapper with its CMake files.
 - This file and the notice index.
 

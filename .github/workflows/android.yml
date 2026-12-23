@@ -187,6 +187,7 @@ jobs:
           packages: 'platform-tools platforms;android-37.1 build-tools;36.0.0 cmake;3.22.1'
           log-accepted-android-sdk-licenses: false
       - name: Restore and verify pinned Android NDK
+        id: ndk
         uses: ./.github/actions/pinned-ndk
       # The only job that saves the Gradle User Home (on main; pull requests only read it). Every other job of the
       # workflows has cache-read-only (D66 AND-12): they share the exact key, and core-only, which ends first, saved
@@ -198,30 +199,8 @@ jobs:
         with:
           cache-provider: basic
           cache-read-only: ${{ inputs.daily_test || github.ref != 'refs/heads/main' || runner.environment != 'github-hosted' }}
-      # The release key signs the GitHub APK and the Play bundle (docs/release.md, "Signing"). No fallbacks: a tag
-      # build without the four secrets fails here.
       - name: Restore and verify pinned Gradle distribution
         uses: ./.github/actions/pinned-gradle
-      - name: Restore the release signing key
-        if: (startsWith(github.ref, 'refs/tags/') || (inputs.daily_test && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
-        env:
-          RELEASE_KEYSTORE: ${{ secrets.ZIRMETO_RELEASE_KEYSTORE }}
-          STORE_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ZIRMETO_RELEASE_KEY_ALIAS }}
-        run: |
-          for secret in RELEASE_KEYSTORE STORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
-            if [ -z "${!secret}" ]; then echo "::error::The secret for $secret is not set"; exit 1; fi
-          done
-          keystore="$RUNNER_TEMP/release.keystore"
-          printf '%s' "$RELEASE_KEYSTORE" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-          {
-            echo "ZIRMETO_RELEASE_KEYSTORE_FILE=$keystore"
-            echo "ZIRMETO_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
-            echo "ZIRMETO_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
-            echo "ZIRMETO_RELEASE_KEY_ALIAS=$KEY_ALIAS"
-          } >> "$GITHUB_ENV"
       # setup.sh fetches the pinned release AAR and fails fast when it cannot. Only native.yml builds the AAR from
       # source (weekly, by hand, and on changes to the native inputs). The NDK above compiles libzirmeto_opus.so.
       # Every ref restores the caches; only main saves them (D66 AND-6). Each PR ref used to save its own copy, and the
@@ -294,6 +273,35 @@ jobs:
       - name: Snapshot build memory limits before Gradle
         continue-on-error: true
         run: python3 -I scripts/ci-memory-evidence.py before
+      # Finish compiling the optional worker before restoring the signing key.
+      - name: Build the Arm64 Adreno worker
+        if: (startsWith(github.ref, 'refs/tags/') || (inputs.daily_test && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH" bash tools/galaxy/prepare-adreno.sh
+      # The release key signs the GitHub APK and the Play bundle (docs/release.md, "Signing"). No fallbacks: a tag
+      # build without the four secrets fails here.
+      - name: Restore the release signing key
+        if: (startsWith(github.ref, 'refs/tags/') || (inputs.daily_test && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.ZIRMETO_RELEASE_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZIRMETO_RELEASE_KEY_ALIAS }}
+        run: |
+          for secret in RELEASE_KEYSTORE STORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
+            if [ -z "${!secret}" ]; then echo "::error::The secret for $secret is not set"; exit 1; fi
+          done
+          keystore="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$RELEASE_KEYSTORE" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          {
+            echo "ZIRMETO_RELEASE_KEYSTORE_FILE=$keystore"
+            echo "ZIRMETO_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "ZIRMETO_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+            echo "ZIRMETO_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+          } >> "$GITHUB_ENV"
       - name: Build APK, run the Android unit and screenshot tests, and lint
         env:
           BUILD_TYPE: ${{ (startsWith(github.ref, 'refs/tags/') || (inputs.daily_test && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'Release' || 'Debug' }}
@@ -304,6 +312,10 @@ jobs:
         # that build type, so ciTest (testDebugUnitTest) cannot run in the same invocation on a tag.
         # Tags also use a separate bundle-only configuration below (AGP resource-shrinker limitation).
         run: |
+          # Keep the same worker in the release APK, its test build and the Play bundle.
+          if [ "$BUILD_TYPE" = Release ]; then
+            export ORG_GRADLE_PROJECT_zirmetoAdreno=true
+          fi
           # Debug instrumentation shares this configuration; tags still need the separate releaseTest graph.
           device_tasks=()
           if [ "$DEVICE_TEST_TYPE" = debug ]; then

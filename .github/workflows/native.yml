@@ -18,6 +18,16 @@ on:
       - 'scripts/native-common.sh'
       - 'scripts/native-dependencies.json'
       - 'scripts/package-native-sources.py'
+      - 'scripts/package-apk.py'
+      - 'scripts/apk_compatibility.py'
+      - 'scripts/play_changelog.py'
+      - 'tools/galaxy/**'
+      - 'app/build.gradle.kts'
+      - 'app/src/galaxy/**'
+      - 'app/src/opencl/**'
+      - 'app/src/testDebug/java/io/codemyriad/zirmeto/galaxy/**'
+      - 'app/proguard-rules.pro'
+      - 'gradle.properties'
       - 'scripts/streaming-diarization.patch'
       - 'scripts/build-native-aar.sh'
       - 'scripts/ci-downloads.py'
@@ -46,6 +56,16 @@ on:
       - 'scripts/native-common.sh'
       - 'scripts/native-dependencies.json'
       - 'scripts/package-native-sources.py'
+      - 'scripts/package-apk.py'
+      - 'scripts/apk_compatibility.py'
+      - 'scripts/play_changelog.py'
+      - 'tools/galaxy/**'
+      - 'app/build.gradle.kts'
+      - 'app/src/galaxy/**'
+      - 'app/src/opencl/**'
+      - 'app/src/testDebug/java/io/codemyriad/zirmeto/galaxy/**'
+      - 'app/proguard-rules.pro'
+      - 'gradle.properties'
       - 'scripts/streaming-diarization.patch'
       - 'scripts/build-native-aar.sh'
       - 'scripts/ci-downloads.py'
@@ -210,6 +230,20 @@ jobs:
       - name: Build and test the app with the source-built AAR
         if: steps.hashes.outputs.drift == 'true' || github.event_name != 'pull_request'
         run: ./gradlew --no-daemon -Pandroid.builder.sdkDownload=false :app:assembleDebug :core:test :engine:testDebugUnitTest :app:testDebugUnitTest
+      # Exercise the actual minified release and ABI splits without a signing key
+      # or any publication. No device driver or speech model belongs in the archive.
+      - name: Check Arm64 worker packaging in the unsigned release
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          export PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH"
+          ZI_TEST_OPENCL_DRIVER=1 bash tools/galaxy/prepare-adreno.sh
+          python3 tools/galaxy/check-sources.py
+          export ORG_GRADLE_PROJECT_zirmetoAdreno=true
+          ./gradlew --no-daemon -Pandroid.builder.sdkDownload=false :app:testDebugUnitTest :app:assembleRelease
+          APK_VARIANT=release python3 scripts/package-apk.py
+          ./gradlew --no-daemon -Pandroid.builder.sdkDownload=false -PzirmetoBundle=true :app:bundleRelease
+          python3 scripts/apk_models.py app/build/outputs/bundle/release/app-release.aab
       # Compile the optional instrumentation and verify the paired APKs. No model or handset is needed.
       - name: Check the paired Cohere benchmark build
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

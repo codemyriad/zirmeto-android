@@ -43,6 +43,8 @@ class PlayChangelogTests(unittest.TestCase):
         compatibility.check_apk_compatibility = lambda *_: 0
         models = types.ModuleType('apk_models')
         models.check_apk_models = lambda *_: None
+        models.check_optional_driver = lambda *_: None
+        models.check_gpu_libraries = lambda *_, **kw: None
         digest = 'a' * 64
         def tool(args, **_):
             if str(args[0]).endswith('apksigner'):

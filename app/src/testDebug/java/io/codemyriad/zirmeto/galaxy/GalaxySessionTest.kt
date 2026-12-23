@@ -228,6 +228,18 @@ class GalaxySessionTest {
     }
 
     @Test
+    fun onlyTheMeasuredGalaxyS26CanUseAdreno() {
+        val os = "BP4A.251205.006"
+        assertTrue(GalaxyGpu.ADRENO.supports("samsung", "SM-S942U1", 36, os, "SM8850"))
+        assertFalse(GalaxyGpu.XCLIPSE.supports("samsung", "SM-S942U1", 36, os, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S947U1", 36, os, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S942B", 36, os, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S942U1", 36, os, "SM8750"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S942U1", 35, os, "SM8850"))
+        assertFalse(GalaxyGpu.ADRENO.supports("samsung", "SM-S942U1", 36, "new", "SM8850"))
+    }
+
+    @Test
     fun xclipseIsRestrictedToTheMeasuredA56Build() {
         val os = "AP3A.240905.015.A2"
         assertTrue(GalaxyGpu.XCLIPSE.supports("samsung", "SM-A566U1", 35, os, "s5e8855"))

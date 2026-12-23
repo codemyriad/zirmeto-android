@@ -15,8 +15,12 @@ val abiApks = !providers.gradleProperty("zirmetoBundle").map { it.toBooleanStric
 fun localEncoder(name: String) =
     providers.gradleProperty(name).map { it.isEmpty() || it.toBooleanStrict() }.getOrElse(false)
 
-val openclApp = localEncoder("galaxyApp")
+val localAdreno = localEncoder("galaxyApp")
 val xclipseApp = localEncoder("xclipseApp")
+val localGalaxy = localAdreno || xclipseApp
+val includeAdreno = localEncoder("zirmetoAdreno")
+check(!localGalaxy || !includeAdreno) { "Keep local GPU tests separate from distribution builds" }
+val openclApp = localAdreno || includeAdreno
 check(!openclApp || !xclipseApp) { "Select one Galaxy driver" }
 val galaxyApp = openclApp || xclipseApp
 
@@ -58,7 +62,7 @@ android {
     testBuildType = providers.gradleProperty("deviceTestBuildType").getOrElse("debug")
     // Release signing is configured only when CI or a maintainer supplies the keystore and its secrets. The same
     // key signs the GitHub APK and the Play bundle, and Play App Signing holds it too (docs/release.md).
-    val releaseKeystore = if (galaxyApp) null else providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
+    val releaseKeystore = if (localGalaxy) null else providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").orNull
     signingConfigs {
         if (releaseKeystore != null) {
             create("release") {
@@ -82,7 +86,7 @@ android {
             applicationIdSuffix = ".debug"
         }
         getByName("release") {
-            if (galaxyApp) {
+            if (localGalaxy) {
                 // A local, minified hardware test must never replace a user's installed app.
                 applicationIdSuffix = if (xclipseApp) ".xclipse" else ".galaxy"
                 versionNameSuffix = if (xclipseApp) "-xclipse" else "-galaxy"
@@ -171,9 +175,16 @@ android {
         language { enableSplit = false }
     }
     if (galaxyApp) {
-        val jni = rootDir.resolve(if (xclipseApp) ".tools/xclipse-app/jni" else ".tools/galaxy-app/jni")
+        val jni = when {
+            includeAdreno -> rootDir.resolve(".tools/adreno/jni")
+            xclipseApp -> rootDir.resolve(".tools/xclipse-app/jni")
+            else -> rootDir.resolve(".tools/galaxy-app/jni")
+        }
         val lib = if (xclipseApp) "libzirmeto_xclipse.so" else "libzirmeto_opencl.so"
-        check(jni.resolve("arm64-v8a/$lib").isFile) { "Run tools/galaxy/prepare-app.sh for the selected GPU first" }
+        check(jni.resolve("arm64-v8a/$lib").isFile) {
+            val script = if (includeAdreno) "prepare-adreno.sh" else "prepare-app.sh"
+            "Run tools/galaxy/$script for the selected GPU first"
+        }
         sourceSets.getByName("main").jniLibs.directories.add(jni.path)
         // The device supplies its own driver. The linker input must stay out of the APK.
         packaging.jniLibs.excludes += setOf("**/libOpenCL.so", "**/libvulkan.so")
@@ -295,7 +306,7 @@ dependencies {
 // Keep the documented install paths while publishing ABI-specific outputs in the generated metadata.
 for (variant in listOf("debug", "release", "releaseTest")) {
     val capitalized = variant.replaceFirstChar { it.uppercase() }
-    val signed = !galaxyApp && providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").isPresent
+    val signed = !localGalaxy && providers.environmentVariable("ZIRMETO_RELEASE_KEYSTORE_FILE").isPresent
     val suffix = if (variant == "debug" || signed) "" else "-unsigned"
     val universal = layout.buildDirectory.file("outputs/apk/$variant/app-universal-$variant$suffix.apk")
     val legacy = layout.buildDirectory.file("outputs/apk/$variant/app-$variant$suffix.apk")
