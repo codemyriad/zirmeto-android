@@ -10,7 +10,12 @@ import io.codemyriad.zirmeto.core.library.JobState
 import io.codemyriad.zirmeto.data.db.JobEntity
 import io.codemyriad.zirmeto.data.db.NoteDetails
 import io.codemyriad.zirmeto.data.db.NoteMomentEntity
+import io.codemyriad.zirmeto.engine.job.BatteryLine
+import io.codemyriad.zirmeto.engine.job.DraftState
 import io.codemyriad.zirmeto.engine.job.JobPhase
+import io.codemyriad.zirmeto.engine.job.RunningProgress
+import io.codemyriad.zirmeto.engine.job.Step
+import io.codemyriad.zirmeto.engine.job.TimeLeft
 import io.codemyriad.zirmeto.nav.ModelDownloadKey
 import io.codemyriad.zirmeto.nav.NoteKey
 import io.codemyriad.zirmeto.recording.AfterFinish
@@ -21,13 +26,17 @@ import io.codemyriad.zirmeto.recording.RecordingPause
 import io.codemyriad.zirmeto.recording.RecordingState
 import io.codemyriad.zirmeto.ui.banner.BannerAction
 import io.codemyriad.zirmeto.ui.banner.BannerKind
+import io.codemyriad.zirmeto.ui.components.WaveformLevels
 import io.codemyriad.zirmeto.ui.note.NoteAction
 import io.codemyriad.zirmeto.ui.note.NoteEvent
 import io.codemyriad.zirmeto.ui.note.NoteMode
 import io.codemyriad.zirmeto.ui.recording.RecordingPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -48,6 +57,7 @@ import org.robolectric.RobolectricTestRunner
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import io.codemyriad.zirmeto.engine.job.ProgressHeadline as EngineHeadline
 
 /**
  * Unit tests for [NoteViewModel] in [NoteMode.Recording] (D-1692 PR 2 / D130).
@@ -526,8 +536,126 @@ class NoteViewModelRecordingTest {
         assertEquals(NoteMode.AudioOnly, viewModel.state.value.mode)
     }
 
+    @Test
+    fun startOverAfterProcessingDraftDoesNotResurrectProvisionalRecordingTranscript() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+            liveTranscript.value = RecordingLiveTranscript(
+                noteId = NOTE,
+                words = listOf(Word("S1", 0L, 1_000L, "Provisional")),
+                doneMs = 2_000L,
+            )
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+        assertEquals("Provisional", viewModel.state.value.turns.single().words.single().text)
+
+        // Recording ends and processing draft replaces provisional turns.
+        ports.details.value = ports.details.value?.copy(
+            note = ports.details.value!!.note.copy(audioKind = AudioKind.PLAIN),
+        )
+        val runningJob = JobEntity(
+            noteId = NOTE,
+            seq = 1L,
+            kind = JobKind.TRANSCRIBE,
+            state = JobState.RUNNING,
+            doneMs = 5_000L,
+            totalMs = 30_000L,
+            enqueuedAt = 0L,
+            updatedAt = 0L,
+        )
+        val processedDraft = DraftState(
+            words = listOf(Word("S1", 0L, 1_000L, "Processed")),
+            labels = emptyMap(),
+            automatic = emptySet(),
+            suggestions = emptyList(),
+            tentativeFromMs = null,
+            namingOpen = true,
+        )
+        ports.setJob(runningJob, phase = JobPhase.Transcribing(progress(), processedDraft))
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        advanceUntilIdle()
+        assertEquals("Processed", viewModel.state.value.turns.single().words.single().text)
+
+        // Start over resets the processing draft to empty: retired provisional text must NOT reappear.
+        val emptyDraft = DraftState(
+            words = emptyList(),
+            labels = emptyMap(),
+            automatic = emptySet(),
+            suggestions = emptyList(),
+            tentativeFromMs = null,
+            namingOpen = true,
+        )
+        ports.setJob(runningJob, phase = JobPhase.Transcribing(progress(), emptyDraft))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.turns.isEmpty())
+    }
+
+    @Test
+    fun recordingOpenLibraryEmitsCloseToLibrary() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        viewModel.effects.test {
+            viewModel.onEvent(NoteEvent.RecordingOpenLibrary)
+            assertEquals(NoteEffect.CloseToLibrary, awaitItem())
+        }
+    }
+
+    @Test
+    fun visibleLiveCaptureNeverOpensPlayerAndLevelsOnlyCollectWhileActiveForThisNote() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = RecordingState.Starting(title = "Starting", noteId = NOTE)
+        }
+        val viewModel = open(ports)
+        viewModel.onVisible(true)
+        advanceUntilIdle()
+
+        assertTrue("No player may open on LIVE_CAPTURE", ports.calls.none { it.startsWith("openPlayer") })
+        assertEquals("Levels do not collect during Starting", 0, ports.levelSubscribers)
+
+        ports.recording.value = activeRecording()
+        advanceUntilIdle()
+        assertEquals("Levels collect while Active for this note", 1, ports.levelSubscribers)
+        assertTrue("No player may open while Active", ports.calls.none { it.startsWith("openPlayer") })
+
+        ports.recording.value = RecordingState.Finishing(NOTE, "Weekly sync", elapsedMs = 30_000L, titleFinal = true)
+        advanceUntilIdle()
+        assertEquals("Levels stop on Finishing", 0, ports.levelSubscribers)
+
+        ports.recording.value = activeRecording().copy(noteId = "other-note")
+        advanceUntilIdle()
+        assertEquals("Levels stay off for another note's Active recording", 0, ports.levelSubscribers)
+    }
+
+    private fun progress() = RunningProgress(
+        headline = EngineHeadline.FINDING_WORDS,
+        rangeStartMs = 0,
+        rangeEndMs = 1_000,
+        percent = 40,
+        step = Step.WORDS_AND_VOICES,
+        matchingSkipped = false,
+        timeLeft = TimeLeft.Calculating,
+        doneMs = 1_600,
+        totalMs = 4_000,
+        battery = BatteryLine.Unavailable,
+        words = 2,
+        lowMemory = false,
+    )
+
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
+        val levelFlow = MutableStateFlow(WaveformLevels.Empty)
+        var levelSubscribers = 0
+        override val recordingLevels: Flow<WaveformLevels> = levelFlow
+            .onStart { levelSubscribers++ }
+            .onCompletion { levelSubscribers-- }
         val recordingCalls = mutableListOf<String>()
         var missingModels = false
         var acceptRecordingTitle = true

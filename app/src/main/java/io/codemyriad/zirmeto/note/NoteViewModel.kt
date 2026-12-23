@@ -340,9 +340,13 @@ class NoteViewModel(
         draftTranscript,
         ownRecording,
         recordingLive,
-    ) { draft, recording, liveTranscript ->
-        draft to RecordingCore(recording, liveTranscript)
+        details,
+        local.map { it.awaitingTranscription }.distinctUntilChanged(),
+    ) { draft, recording, liveTranscript, loaded, awaiting ->
+        ProvisionalInput(draft, recording, liveTranscript, loaded?.details, awaiting)
     }
+        .scan(ProvisionalState()) { prev, input -> nextProvisional(prev, input) }
+        .map { it.draft to RecordingCore(it.ownRecording, it.provisional) }
 
     private val core: StateFlow<Core?> =
         combine(details, job, sealedTranscript, draftsAndRecording, people) {
@@ -447,6 +451,43 @@ class NoteViewModel(
     )
 
     private data class RecordingCore(val ownRecording: Boolean, val transcript: NoteTranscript?)
+
+    private data class ProvisionalInput(
+        val draft: DraftShown?,
+        val ownRecording: Boolean,
+        val liveTranscript: NoteTranscript?,
+        val details: NoteDetails?,
+        val awaitingTranscription: Boolean,
+    )
+
+    private data class ProvisionalState(
+        val draft: DraftShown? = null,
+        val ownRecording: Boolean = false,
+        val retired: Boolean = false,
+        val provisional: NoteTranscript? = null,
+    )
+
+    private fun nextProvisional(prev: ProvisionalState, input: ProvisionalInput): ProvisionalState {
+        if (input.ownRecording) {
+            return ProvisionalState(
+                draft = input.draft,
+                ownRecording = true,
+                retired = false,
+                provisional = input.liveTranscript,
+            )
+        }
+        val replacedByDraft = input.draft != null && input.draft.transcript.turns.isNotEmpty()
+        val detail = input.details
+        val finishedRow = detail != null && detail.job == null && detail.note.audioKind != AudioKind.LIVE_CAPTURE
+        val handoffEnded = finishedRow && !input.awaitingTranscription
+        val retired = prev.retired || replacedByDraft || handoffEnded
+        return ProvisionalState(
+            draft = input.draft,
+            ownRecording = false,
+            retired = retired,
+            provisional = if (retired) null else input.liveTranscript,
+        )
+    }
 
     private data class RecordingLiveTarget(val forThisNote: Boolean, val active: Boolean)
 
@@ -897,7 +938,7 @@ class NoteViewModel(
             NoteEvent.RecordingPauseResume -> toggleRecordingPause()
             NoteEvent.RecordingFinish -> finishActiveRecording()
             NoteEvent.RecordingMarkMoment -> ports.markRecordingMoment()
-            NoteEvent.RecordingOpenLibrary -> emit(NoteEffect.Close)
+            NoteEvent.RecordingOpenLibrary -> emit(NoteEffect.CloseToLibrary)
             NoteEvent.RecordingOpenSettings -> emit(NoteEffect.OpenNotificationSettings)
         }
     }

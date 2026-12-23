@@ -15,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingTitleTimingTest {
@@ -247,6 +248,43 @@ class RecordingTitleTimingTest {
         advanceTimeBy(RecordingController.Timing().titleDebounceMs)
         runCurrent()
         assertEquals(listOf("Renamed during storage check"), notes.written)
+    }
+
+    @Test fun failedFinalRenameAfterHandoffIsRetriedAndPersisted() = runTest {
+        val handoffEntered = CompletableDeferred<Unit>()
+        val releaseHandoff = CompletableDeferred<Unit>()
+        var attempts = 0
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, title ->
+                if (title == "Renamed during handoff") {
+                    attempts++
+                    if (attempts == 1) throw IOException("db busy")
+                }
+            },
+        )
+        val controller = recorder(
+            notes = notes,
+            handoff = TranscriptionHandoff {
+                handoffEntered.complete(Unit)
+                releaseHandoff.await()
+                true
+            },
+        )
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        controller.finish("Initial title")
+        runCurrent()
+        handoffEntered.await()
+
+        controller.setTitle("Renamed during handoff")
+        releaseHandoff.complete(Unit)
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(2, attempts)
+        assertEquals(listOf("Initial title", "Renamed during handoff"), notes.written)
     }
 
     private fun TestScope.recorder(

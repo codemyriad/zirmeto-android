@@ -206,6 +206,20 @@ class AppShellTest {
         assertEquals(started.noteId, (app.graph.recording.state.value as RecordingState.Active).noteId)
     }
 
+    @Test fun allMeetingsFromRecordingNotificationReturnsToLibraryPastSettings() {
+        startRecording()
+        Espresso.pressBack()
+        waitFor(hasText("Tap to return"))
+        rule.onNodeWithContentDescription("Settings").performClick()
+        waitFor(hasText("Backup"))
+
+        openRecordingLink()
+        waitFor(hasText("Stop"))
+
+        rule.onNodeWithText("All meetings").performClick()
+        waitFor(hasContentDescription(RECORD))
+    }
+
     private fun openRecordingLink() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("zirmeto://recording"))
         rule.activityRule.scenario.onActivity { activity ->

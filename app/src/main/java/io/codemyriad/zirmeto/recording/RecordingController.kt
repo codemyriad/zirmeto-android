@@ -550,19 +550,50 @@ class RecordingController(private val parts: Parts) {
         ended: RecordingState.Ended,
     ) {
         var persisted = initialPersisted
-        while (true) {
+        var failures = 0
+        var done = false
+        while (!done) {
             val state = mutableState.value
-            val finishing = (state as? RecordingState.Finishing)?.takeIf { it.noteId == noteId } ?: return
-            val renamed = finishing.title != persisted
-            if (notes != null && persisted != null && renamed) {
-                var wrote = false
-                guarded("save the final title") {
-                    persisted = persistLatestTitle(notes, noteId, finishing.title)
-                    wrote = true
+            val finishing = (state as? RecordingState.Finishing)?.takeIf { it.noteId == noteId }
+            val hasPending = finishing != null && finishing.title != persisted
+            val retryable = hasPending && failures < FINAL_TITLE_ATTEMPTS
+            if (finishing == null) {
+                done = true
+            } else if (notes != null && persisted != null && retryable) {
+                val saved = tryPersistFinalTitle(notes, noteId, finishing.title)
+                if (saved != null) {
+                    persisted = saved
+                    failures = 0
+                } else {
+                    failures++
                 }
-                if (!wrote) persisted = finishing.title
             } else if (mutableState.compareAndSet(state, ended)) {
-                return
+                if (notes != null && persisted != null && hasPending) {
+                    scheduleFinalTitleRetry(notes, noteId, finishing.title)
+                }
+                done = true
+            }
+        }
+    }
+
+    private suspend fun tryPersistFinalTitle(notes: RecordingNotes, noteId: String, target: String): String? {
+        var written: String? = null
+        guarded("save the final title") {
+            written = persistLatestTitle(notes, noteId, target)
+        }
+        return written
+    }
+
+    private fun scheduleFinalTitleRetry(notes: RecordingNotes, noteId: String, pendingTitle: String) {
+        parts.scope.launch(parts.dispatcher) {
+            delay(timing.titleDebounceMs)
+            guarded("retry saving the final title") {
+                val name = NoteTitles.clean(pendingTitle)
+                if (name == null || name == fallbackTitle) {
+                    notes.defaultName(noteId, fallbackTitle)
+                } else {
+                    notes.rename(noteId, name)
+                }
             }
         }
     }
@@ -679,6 +710,7 @@ class RecordingController(private val parts: Parts) {
         const val WAKE_LOCK_TIMEOUT_MS = 10 * 60_000L
 
         private const val TAG = "RecordingController"
+        private const val FINAL_TITLE_ATTEMPTS = 2
         private const val MAX_AMPLITUDE = 32_767
         private const val MEASURE_AFTER_MS = 10_000L
         private const val MS_PER_SECOND = 1_000L
