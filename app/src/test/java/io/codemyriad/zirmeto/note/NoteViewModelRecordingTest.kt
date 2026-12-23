@@ -662,7 +662,7 @@ class NoteViewModelRecordingTest {
             recording.value = activeRecording()
         }
         val viewModel = open(ports)
-        viewModel.onVisibleChanged(true)
+        viewModel.onVisible(true)
         advanceUntilIdle()
 
         ports.recording.value = RecordingState.Ended(
