@@ -371,23 +371,25 @@ class LibraryViewModel(
             sections = mapped.sections,
             results = mapped.results,
             snackbar = null, // [backingState] keeps its own
-            sheet = details?.let {
-                val stopBusy = live.processing.notes[it.note.id]?.phase is JobPhase.Stopping
-                val sheetActiveId = context.activeNoteId
-                    ?: it.note.id.takeIf { _ -> it.note.audioKind == AudioKind.LIVE_CAPTURE }
-                LibrarySheet.Actions(
-                    LibraryMapping.actions(
-                        it,
-                        sheetActiveId,
-                        now,
-                        zone,
-                        live.voiceModelReady,
-                        stopBusy,
-                        sheetBytes,
-                    ),
-                )
-            },
+            sheet = details?.let { actionsSheet(it, context, live, now, zone, sheetBytes) },
             dialog = dialog,
+        )
+    }
+
+    @Suppress("LongParameterList") // Sheet inputs forwarded directly to LibraryMapping.actions.
+    private fun actionsSheet(
+        details: NoteDetails,
+        context: RowContext,
+        live: Live,
+        now: Instant,
+        zone: ZoneId,
+        sheetBytes: Long?,
+    ): LibrarySheet.Actions {
+        val stopBusy = live.processing.notes[details.note.id]?.phase is JobPhase.Stopping
+        val activeId = context.activeNoteId
+            ?: details.note.id.takeIf { details.note.audioKind == AudioKind.LIVE_CAPTURE }
+        return LibrarySheet.Actions(
+            LibraryMapping.actions(details, activeId, now, zone, live.voiceModelReady, stopBusy, sheetBytes),
         )
     }
 

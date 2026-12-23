@@ -396,7 +396,12 @@ class NoteViewModel(
                 if (!ready) return@collect
                 val owned = activeNoteId(ports.recording.value) == noteId
                 if (awaiting || (owned && !local.value.observedHandoff)) {
-                    local.update { it.copy(awaitingTranscription = false, observedHandoff = owned || it.observedHandoff) }
+                    local.update {
+                        it.copy(
+                            awaitingTranscription = false,
+                            observedHandoff = owned || it.observedHandoff,
+                        )
+                    }
                 }
             }
         }
@@ -2274,24 +2279,8 @@ class NoteViewModel(
                     val freshCapture = !sawOwn
                     sawOwn = true
                     lastConsumed = null
-                    lastElapsedMs = when (recorder) {
-                        is RecordingState.Active -> recorder.elapsedMs
-                        is RecordingState.Finishing -> recorder.elapsedMs
-                        else -> lastElapsedMs
-                    }
-                    val title = recordingTitleOf(recorder, noteId)
-                        ?: (recorder as? RecordingState.Active)?.defaultTitle
-                        ?: local.value.lastTitle
-                    val resetHandoff = freshCapture && local.value.observedHandoff
-                    if (local.value.recordingEnded != null || local.value.lastTitle != title || resetHandoff) {
-                        local.update {
-                            it.copy(
-                                recordingEnded = null,
-                                lastTitle = title,
-                                observedHandoff = if (freshCapture) false else it.observedHandoff,
-                            )
-                        }
-                    }
+                    lastElapsedMs = recordingElapsedOf(recorder, lastElapsedMs)
+                    syncActiveRecordingLocal(recorder, freshCapture)
                 }
                 endedForThisNote && recorder != lastConsumed -> {
                     val observedActive = sawOwn
@@ -2300,6 +2289,28 @@ class NoteViewModel(
                     ports.dismissRecordingEnded()
                     handleRecordingOutcome(recorder.outcome, lastElapsedMs, observedActive)
                 }
+            }
+        }
+    }
+
+    private fun recordingElapsedOf(recorder: RecordingState, fallback: Long): Long = when (recorder) {
+        is RecordingState.Active -> recorder.elapsedMs
+        is RecordingState.Finishing -> recorder.elapsedMs
+        else -> fallback
+    }
+
+    private fun syncActiveRecordingLocal(recorder: RecordingState, freshCapture: Boolean) {
+        val title = recordingTitleOf(recorder, noteId)
+            ?: (recorder as? RecordingState.Active)?.defaultTitle
+            ?: local.value.lastTitle
+        val resetHandoff = freshCapture && local.value.observedHandoff
+        if (local.value.recordingEnded != null || local.value.lastTitle != title || resetHandoff) {
+            local.update {
+                it.copy(
+                    recordingEnded = null,
+                    lastTitle = title,
+                    observedHandoff = if (freshCapture) false else it.observedHandoff,
+                )
             }
         }
     }

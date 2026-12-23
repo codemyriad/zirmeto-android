@@ -374,7 +374,7 @@ class RecordingUnifiedMeetingTest {
         val events = mutableListOf<NoteEvent>()
         var state by mutableStateOf(
             recordingState(turns = makeTurns(count = 2)).copy(
-                mode = NoteMode.Queued(ahead = 0),
+                mode = NoteMode.Queued(ahead = 0, overDocument = false),
             ),
         )
         rule.setContent {
