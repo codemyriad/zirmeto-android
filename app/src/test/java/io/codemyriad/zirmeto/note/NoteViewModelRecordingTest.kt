@@ -756,7 +756,8 @@ class NoteViewModelRecordingTest {
     private class RecordingNotePorts : FakeNotePorts() {
         override val liveTranscript = MutableStateFlow<RecordingLiveTranscript?>(null)
         override val recordingTitleSaveFailed = MutableStateFlow<TitleSaveFailure?>(null)
-        override val recordingFailedFinalizations = MutableStateFlow<Map<String, RecordingOutcome.SaveFailed>>(emptyMap())
+        override val recordingFailedFinalizations =
+            MutableStateFlow<Map<String, RecordingOutcome.SaveFailed>>(emptyMap())
         var onRetryFinalize: suspend (String) -> AfterFinish? = { null }
         val levelFlow = MutableStateFlow(WaveformLevels.Empty)
         var levelSubscribers = 0
