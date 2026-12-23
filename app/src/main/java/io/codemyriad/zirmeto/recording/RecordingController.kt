@@ -93,6 +93,7 @@ class RecordingController(private val parts: Parts) {
 
     private val timing = parts.timing
     private val mutableState = MutableStateFlow<RecordingState>(RecordingState.Idle)
+    private val mutableTitleSaveFailed = MutableStateFlow<String?>(null)
     private val active = MutableStateFlow<String?>(null)
     private val service = MutableStateFlow(Service.IDLE)
 
@@ -113,6 +114,9 @@ class RecordingController(private val parts: Parts) {
     private var fallbackTitle = ""
 
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
+
+    /** The note id of a final rename whose retries were exhausted, surfaced instead of silently dropped. */
+    val titleSaveFailed: StateFlow<String?> = mutableTitleSaveFailed.asStateFlow()
 
     /** The note that records now; the startup work leaves it alone (`AppGraph.bindActiveRecording`). */
     val activeNoteId: StateFlow<String?> = active.asStateFlow()
@@ -160,6 +164,7 @@ class RecordingController(private val parts: Parts) {
             if (current.inProgress) return false
             if (mutableState.compareAndSet(current, RecordingState.Starting(title))) break
         }
+        mutableTitleSaveFailed.value = null
         work { operations.withLock { begin(title) } }
         return true
     }
@@ -257,6 +262,7 @@ class RecordingController(private val parts: Parts) {
 
     /** The UI has handled [RecordingState.Ended]. */
     fun dismissEnded() {
+        mutableTitleSaveFailed.value = null
         mutableState.update { if (it is RecordingState.Ended) RecordingState.Idle else it }
     }
 
@@ -505,15 +511,13 @@ class RecordingController(private val parts: Parts) {
                 kept = null
                 outcome = RecordingOutcome.MicrophoneFailed
             } else {
-                guarded("save the recording") {
-                    persistedTitle = saveRecording(notes, current.noteId, typed, mic.elapsedMs)
-                }
+                persistedTitle = saveRecording(notes, current.noteId, typed, mic.elapsedMs)
                 if (outcome is RecordingOutcome.Saved) outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
             }
             releaseEndingResources()
             cleanedUp = true
             val ended = RecordingState.Ended(kept, outcome, failedNoteId = current.noteId)
-            transitionToEnded(savedNotes, current.noteId, persistedTitle, ended)
+            transitionToEnded(savedNotes, current.noteId, persistedTitle, kept != null, ended)
         } finally {
             // If title cancellation failed before stop(), this owner must still release the capture it claimed.
             if (!stopEntered) guarded("release the recording") { mic.release() }
@@ -536,17 +540,21 @@ class RecordingController(private val parts: Parts) {
         noteId: String,
         typed: String,
         elapsedMs: Long,
-    ): String {
-        val persisted = persistLatestTitle(notes, noteId, typed)
-        notes.finish(noteId, elapsedMs)
-        val afterFinish = latestFinishingTitle(noteId, persisted)
-        return if (afterFinish != persisted) persistLatestTitle(notes, noteId, afterFinish) else persisted
+    ): String? {
+        var persisted = tryPersistFinalTitle(notes, noteId, typed)
+        guarded("save the recording") { notes.finish(noteId, elapsedMs) }
+        val afterFinish = latestFinishingTitle(noteId, persisted ?: typed)
+        if (afterFinish != persisted) {
+            tryPersistFinalTitle(notes, noteId, afterFinish)?.let { persisted = it }
+        }
+        return persisted
     }
 
     private suspend fun transitionToEnded(
         notes: RecordingNotes?,
         noteId: String,
         initialPersisted: String?,
+        keepRow: Boolean,
         ended: RecordingState.Ended,
     ) {
         var persisted = initialPersisted
@@ -559,7 +567,7 @@ class RecordingController(private val parts: Parts) {
             val retryable = hasPending && failures < FINAL_TITLE_ATTEMPTS
             if (finishing == null) {
                 done = true
-            } else if (notes != null && persisted != null && retryable) {
+            } else if (notes != null && keepRow && retryable) {
                 val saved = tryPersistFinalTitle(notes, noteId, finishing.title)
                 if (saved != null) {
                     persisted = saved
@@ -568,8 +576,8 @@ class RecordingController(private val parts: Parts) {
                     failures++
                 }
             } else if (mutableState.compareAndSet(state, ended)) {
-                if (notes != null && persisted != null && hasPending) {
-                    scheduleFinalTitleRetry(notes, noteId, finishing.title)
+                if (notes != null && keepRow && hasPending) {
+                    scheduleFinalTitleRetry(notes, noteId, finishing.title, persisted)
                 }
                 done = true
             }
@@ -584,17 +592,32 @@ class RecordingController(private val parts: Parts) {
         return written
     }
 
-    private fun scheduleFinalTitleRetry(notes: RecordingNotes, noteId: String, pendingTitle: String) {
+    private fun scheduleFinalTitleRetry(
+        notes: RecordingNotes,
+        noteId: String,
+        pendingTitle: String,
+        expectedTitle: String?,
+    ) {
         parts.scope.launch(parts.dispatcher) {
             delay(timing.titleDebounceMs)
+            var succeeded = false
             guarded("retry saving the final title") {
-                val name = NoteTitles.clean(pendingTitle)
-                if (name == null || name == fallbackTitle) {
-                    notes.defaultName(noteId, fallbackTitle)
-                } else {
-                    notes.rename(noteId, name)
-                }
+                val currentDbTitle = notes.currentTitle(noteId)
+                val expectedClean = expectedTitle?.let { NoteTitles.clean(it) ?: fallbackTitle }
+                val overwritten = currentDbTitle != null && expectedClean != null && currentDbTitle != expectedClean
+                if (!overwritten) writeTitle(notes, noteId, pendingTitle)
+                succeeded = true
             }
+            if (!succeeded) mutableTitleSaveFailed.value = noteId
+        }
+    }
+
+    private suspend fun writeTitle(notes: RecordingNotes, noteId: String, rawTitle: String) {
+        val name = NoteTitles.clean(rawTitle)
+        if (name == null || name == fallbackTitle) {
+            notes.defaultName(noteId, fallbackTitle)
+        } else {
+            notes.rename(noteId, name)
         }
     }
 

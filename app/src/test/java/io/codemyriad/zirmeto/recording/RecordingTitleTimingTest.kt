@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -290,6 +291,122 @@ class RecordingTitleTimingTest {
         assertEquals(listOf("Initial title", "Renamed during handoff"), notes.written)
     }
 
+    @Test fun failedRenameDuringFinishIsRetriedBeforeEnding() = runTest {
+        val finishEntered = CompletableDeferred<Unit>()
+        val releaseFinish = CompletableDeferred<Unit>()
+        var attempts = 0
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, title ->
+                if (title == "Renamed during finish") {
+                    attempts++
+                    if (attempts == 1) throw IOException("db busy")
+                }
+            },
+            onFinish = {
+                finishEntered.complete(Unit)
+                releaseFinish.await()
+            },
+        )
+        val controller = recorder(notes)
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        controller.finish("Initial title")
+        runCurrent()
+        finishEntered.await()
+
+        controller.setTitle("Renamed during finish")
+        releaseFinish.complete(Unit)
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(2, attempts)
+        assertEquals(listOf("Initial title", "Renamed during finish"), notes.written)
+    }
+
+    @Test fun delayedRetryDoesNotOverwriteNewerPostEndedRename() = runTest {
+        val handoffEntered = CompletableDeferred<Unit>()
+        val releaseHandoff = CompletableDeferred<Unit>()
+        var attempts = 0
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, title ->
+                if (title == "Stale handoff rename") {
+                    attempts++
+                    if (attempts <= 2) throw IOException("db busy")
+                }
+            },
+        )
+        val controller = recorder(
+            notes = notes,
+            handoff = TranscriptionHandoff {
+                handoffEntered.complete(Unit)
+                releaseHandoff.await()
+                true
+            },
+        )
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+
+        controller.finish("Initial title")
+        runCurrent()
+        handoffEntered.await()
+
+        controller.setTitle("Stale handoff rename")
+        releaseHandoff.complete(Unit)
+        runCurrent()
+
+        assertTrue(controller.state.value is RecordingState.Ended)
+        assertEquals(2, attempts)
+
+        // Newer rename arrives from Library/Meeting before the delayed retry fires.
+        notes.currentDbTitle = "Newer Library rename"
+        advanceTimeBy(RecordingController.Timing().titleDebounceMs)
+        runCurrent()
+
+        assertEquals(2, attempts)
+        assertEquals("Newer Library rename", notes.currentDbTitle)
+        assertEquals(listOf("Initial title"), notes.written)
+        assertNull(controller.titleSaveFailed.value)
+    }
+
+    @Test fun exhaustedDelayedRetrySurfacesTitleSaveFailure() = runTest {
+        val handoffEntered = CompletableDeferred<Unit>()
+        val releaseHandoff = CompletableDeferred<Unit>()
+        val notes = TitleNotes(
+            root = folder.newFolder(),
+            onRename = { _, title ->
+                if (title == "Always fails") throw IOException("disk full")
+            },
+        )
+        val controller = recorder(
+            notes = notes,
+            handoff = TranscriptionHandoff {
+                handoffEntered.complete(Unit)
+                releaseHandoff.await()
+                true
+            },
+        )
+        assertTrue(controller.start("Weekly sync"))
+        runCurrent()
+        val active = controller.state.value as RecordingState.Active
+
+        controller.finish("Initial title")
+        runCurrent()
+        handoffEntered.await()
+
+        controller.setTitle("Always fails")
+        releaseHandoff.complete(Unit)
+        runCurrent()
+        assertTrue(controller.state.value is RecordingState.Ended)
+
+        advanceTimeBy(RecordingController.Timing().titleDebounceMs)
+        runCurrent()
+
+        assertEquals(active.noteId, controller.titleSaveFailed.value)
+    }
+
     private fun TestScope.recorder(
         notes: TitleNotes,
         handoff: TranscriptionHandoff = TranscriptionHandoff { true },
@@ -316,8 +433,10 @@ class RecordingTitleTimingTest {
     private class TitleNotes(
         private val root: File,
         private val onRename: suspend (String, String) -> Unit = { _, _ -> },
+        private val onFinish: suspend () -> Unit = {},
     ) : RecordingNotes {
         val written = mutableListOf<String>()
+        var currentDbTitle: String? = null
         var finishes = 0
 
         override suspend fun create(title: String, createdAt: Long, format: CaptureFormat): String = "note"
@@ -326,10 +445,14 @@ class RecordingTitleTimingTest {
 
         override suspend fun rename(noteId: String, title: String) {
             onRename(noteId, title)
+            currentDbTitle = title
             written += title
         }
 
+        override suspend fun currentTitle(noteId: String): String? = currentDbTitle
+
         override suspend fun finish(noteId: String, durationMs: Long) {
+            onFinish()
             finishes++
         }
 
