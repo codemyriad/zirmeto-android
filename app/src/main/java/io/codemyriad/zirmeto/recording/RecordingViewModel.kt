@@ -409,6 +409,7 @@ class RecordingViewModel(
     // The recorder. ----------------------------------------------------------------------------------------------
 
     private suspend fun follow(recorder: RecordingState) {
+        if (leaving) return
         when (recorder) {
             is RecordingState.Starting -> sawCapture = true
             is RecordingState.Finishing -> {

@@ -2257,6 +2257,7 @@ class NoteViewModel(
     }
 
     private suspend fun followRecordingEnded() {
+        var sawOwn = false
         var lastElapsedMs = 0L
         var lastConsumed: RecordingState.Ended? = null
         ports.recording.collect { recorder ->
@@ -2264,6 +2265,7 @@ class NoteViewModel(
                 (recorder.noteId == noteId || recorder.failedNoteId == noteId)
             when {
                 activeNoteId(recorder) == noteId -> {
+                    sawOwn = true
                     lastConsumed = null
                     lastElapsedMs = when (recorder) {
                         is RecordingState.Active -> recorder.elapsedMs
@@ -2278,21 +2280,27 @@ class NoteViewModel(
                     }
                 }
                 endedForThisNote && recorder != lastConsumed -> {
+                    val observedActive = sawOwn
+                    sawOwn = false
                     lastConsumed = recorder
                     ports.dismissRecordingEnded()
-                    handleRecordingOutcome(recorder.outcome, lastElapsedMs)
+                    handleRecordingOutcome(recorder.outcome, lastElapsedMs, observedActive)
                 }
             }
         }
     }
 
-    private suspend fun handleRecordingOutcome(outcome: RecordingOutcome, elapsedMs: Long) {
+    private suspend fun handleRecordingOutcome(
+        outcome: RecordingOutcome,
+        elapsedMs: Long,
+        observedActive: Boolean,
+    ) {
         when (outcome) {
             is RecordingOutcome.Saved -> {
                 if (outcome.next == AfterFinish.TRANSCRIBE) {
                     val detail = details.value?.details
                     val alreadyHandedOff = detail?.job != null || detail?.note?.audioKind == AudioKind.DOCUMENT
-                    if (!alreadyHandedOff) {
+                    if (observedActive && !alreadyHandedOff) {
                         local.update { it.copy(awaitingTranscription = true, lastElapsedMs = elapsedMs) }
                     }
                 } else if (outcome.next == AfterFinish.ASK_CONSENT &&

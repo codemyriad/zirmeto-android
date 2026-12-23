@@ -355,6 +355,26 @@ class RecordingViewModelTest {
     }
 
     @Test
+    fun endedAfterHandOffToNoteDoesNotDismissOutcomeBeforeMeetingMounts() = runTest(dispatcher) {
+        val viewModel = viewModel(handOffToNote = true)
+        viewModel.effects.test {
+            viewModel.onEnter(micGranted = true, notificationsGranted = true)
+            advanceUntilIdle()
+            ports.state.value = active(title = "Weekly sync")
+            assertEquals(RecordingEffect.ReplaceWith(listOf(NoteKey("n1"))), awaitItem())
+
+            // Capture ends before NoteViewModel mounts: outgoing RecordingViewModel must leave Ended untouched.
+            val ended = RecordingState.Ended("n1", RecordingOutcome.Saved(AfterFinish.ASK_CONSENT))
+            ports.state.value = ended
+            advanceUntilIdle()
+
+            expectNoEvents()
+            assertEquals(ended, ports.state.value)
+            assertEquals(listOf("start "), ports.actions)
+        }
+    }
+
+    @Test
     fun aStaleEndedStateDoesNotLeadAway() = runTest(dispatcher) {
         ports.state.value = RecordingState.Ended("old", RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
         val viewModel = viewModel()

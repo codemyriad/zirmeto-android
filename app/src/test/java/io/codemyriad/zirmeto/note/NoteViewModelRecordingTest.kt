@@ -400,6 +400,20 @@ class NoteViewModelRecordingTest {
     }
 
     @Test
+    fun openingNoteAfterEndedAndDequeuedInLibraryShowsAudioOnlyNotSaving() = runTest(dispatcher) {
+        // User finished from notification, removed queued job in Library, then opened the meeting while Ended is pending.
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+            recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.TRANSCRIBE))
+        }
+        val viewModel = open(ports)
+        advanceUntilIdle()
+
+        assertEquals(NoteMode.AudioOnly, viewModel.state.value.mode)
+        assertTrue("dismissRecordingEnded" in ports.recordingCalls)
+    }
+
+    @Test
     fun openingNoteAfterEmptyCaptureEndedStillSurfacesFailureBanner() = runTest(dispatcher) {
         val ports = RecordingNotePorts().apply {
             details.value = null
