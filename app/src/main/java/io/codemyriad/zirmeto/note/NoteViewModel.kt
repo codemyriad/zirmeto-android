@@ -704,8 +704,16 @@ class NoteViewModel(
         audioKind: AudioKind,
         recording: RecordingState,
         ended: RecordingOutcome?,
-    ): List<BannerSpec> = if (ended == RecordingOutcome.MicrophoneFailed && audioKind == AudioKind.LIVE_CAPTURE) {
-        listOf(
+    ): List<BannerSpec> = when {
+        ended is RecordingOutcome.SaveFailed -> listOf(
+            BannerSpec(
+                kind = BannerKind.REC_MIC_FAILED,
+                args = BannerArgs(saveFailed = true),
+                actions = persistentListOf(BannerAction.RETRY_FINALIZE),
+                announce = true,
+            ),
+        )
+        ended == RecordingOutcome.MicrophoneFailed && audioKind == AudioKind.LIVE_CAPTURE -> listOf(
             BannerSpec(
                 kind = BannerKind.REC_MIC_FAILED,
                 args = BannerArgs(noAudioSaved = true),
@@ -713,8 +721,7 @@ class NoteViewModel(
                 announce = true,
             ),
         )
-    } else {
-        Notices.recording(state = recording, micOff = false, ended = ended)
+        else -> Notices.recording(state = recording, micOff = false, ended = ended)
     }
 
     private fun loading() = NoteUiState(noteId, "", mode = NoteMode.Loading)
@@ -1519,6 +1526,7 @@ class NoteViewModel(
         val kind = details.job?.kind ?: JobKind.TRANSCRIBE
         when (action) {
             BannerAction.OPEN_NOTE -> local.update { it.copy(recordingEnded = null) }
+            BannerAction.RETRY_FINALIZE -> ports.retryRecordingFinalize(noteId)
             BannerAction.RESUME -> {
                 if (activeNoteId(ports.recording.value) == noteId) {
                     ports.resumeRecording()
@@ -2361,7 +2369,7 @@ class NoteViewModel(
                     syncActiveRecordingLocal(recorder, freshCapture)
                 }
                 endedForThisNote && recorder != lastConsumed -> {
-                    val observedActive = sawOwn
+                    val observedActive = sawOwn || local.value.recordingEnded is RecordingOutcome.SaveFailed
                     sawOwn = false
                     lastConsumed = recorder
                     ports.dismissRecordingEnded()
@@ -2408,6 +2416,7 @@ class NoteViewModel(
                     val hold = observedActive && !alreadyHandedOff
                     local.update {
                         it.copy(
+                            recordingEnded = null,
                             awaitingTranscription = hold,
                             observedHandoff = false,
                             lastElapsedMs = if (hold) elapsedMs else it.lastElapsedMs,
@@ -2416,10 +2425,13 @@ class NoteViewModel(
                     if (hold && !runCatching { ports.hasTranscriptionHandoff(noteId) }.getOrDefault(false)) {
                         local.update { it.copy(awaitingTranscription = false) }
                     }
-                } else if (outcome.next == AfterFinish.ASK_CONSENT &&
-                    runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
-                ) {
-                    emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
+                } else {
+                    local.update { it.copy(recordingEnded = null, awaitingTranscription = false) }
+                    if (outcome.next == AfterFinish.ASK_CONSENT &&
+                        runCatching { ports.modelsMissingForRecording() }.getOrDefault(false)
+                    ) {
+                        emit(NoteEffect.OpenModelDownload(ModelDownloadKey(noteId)))
+                    }
                 }
             }
             else -> local.update { it.copy(recordingEnded = outcome, observedHandoff = false) }

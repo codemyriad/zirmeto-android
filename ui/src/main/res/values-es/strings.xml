@@ -401,6 +401,8 @@
     <string name="ui_banner_rec_mic_failed_title">El micrófono dejó de funcionar</string>
     <string name="ui_banner_rec_mic_failed_body">La grabación terminó. Lo grabado hasta ahora está en tu biblioteca.</string>
     <string name="ui_banner_rec_mic_failed_empty_body">La grabación terminó antes de que se guardara audio.</string>
+    <string name="ui_banner_rec_save_failed_title">No se pudo terminar de guardar la grabación</string>
+    <string name="ui_banner_rec_save_failed_body">Tu archivo de audio sigue en este dispositivo. Inténtalo de nuevo para terminar de guardarlo.</string>
     <string name="ui_banner_rec_could_not_start_title">No se pudo iniciar el micrófono</string>
     <string name="ui_banner_rec_could_not_start_body">Puede que otra app lo esté usando. Inténtalo de nuevo.</string>
     <plurals name="ui_banner_recovered_title">

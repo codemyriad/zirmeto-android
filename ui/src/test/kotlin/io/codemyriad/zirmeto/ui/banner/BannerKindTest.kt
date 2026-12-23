@@ -220,6 +220,7 @@ private fun BannerArgs.vary(arg: BannerArg): BannerArgs =
         BannerArg.BY_SYSTEM -> copy(bySystem = true)
         BannerArg.FILE_LIMIT -> copy(fileLimit = true)
         BannerArg.NO_AUDIO_SAVED -> copy(noAudioSaved = true)
+        BannerArg.SAVE_FAILED -> copy(saveFailed = true)
     }
 
 private val PLACEHOLDER = Regex("%(\\d+\\$)?[sd]")
@@ -263,6 +264,14 @@ class BannerKindTest {
         assertEquals(
             "Recording ended before any audio was saved.",
             BannerText.body(res, BannerKind.REC_MIC_FAILED, BannerArgs(noAudioSaved = true), f),
+        )
+        assertEquals(
+            "Couldn’t finish saving the recording",
+            title(BannerKind.REC_MIC_FAILED, BannerArgs(saveFailed = true)),
+        )
+        assertEquals(
+            "Your audio file is still on this device. Try again to finish saving it.",
+            BannerText.body(res, BannerKind.REC_MIC_FAILED, BannerArgs(saveFailed = true), f),
         )
         assertEquals(
             "No transcript yet.",

@@ -113,6 +113,15 @@ class RecordingController(private val parts: Parts) {
     private var silenceCheck: Job? = null
     private var fallbackTitle = ""
     private var lastStoredTitle = ""
+    private var pendingFinalization: PendingFinalization? = null
+
+    private data class PendingFinalization(
+        val noteId: String,
+        val elapsedMs: Long,
+        val transcribe: Boolean,
+        val title: String,
+        val persistedTitle: String?,
+    )
 
     val state: StateFlow<RecordingState> = mutableState.asStateFlow()
 
@@ -166,6 +175,7 @@ class RecordingController(private val parts: Parts) {
             if (mutableState.compareAndSet(current, RecordingState.Starting(title))) break
         }
         mutableTitleSaveFailed.value = null
+        pendingFinalization = null
         work { operations.withLock { begin(title) } }
         return true
     }
@@ -222,6 +232,39 @@ class RecordingController(private val parts: Parts) {
         val noteId = (mutableState.value as? RecordingState.Active)?.noteId ?: return
         work {
             if ((mutableState.value as? RecordingState.Active)?.noteId == noteId) capture?.let(action)
+        }
+    }
+
+    /** Retries finalising a recording whose [RecordingNotes.finish] threw, moving the row out of LIVE_CAPTURE. */
+    fun retryFinalize(noteId: String) {
+        work {
+            operations.withLock {
+                val pending = pendingFinalization?.takeIf { it.noteId == noteId }
+                if (pending != null && !mutableState.value.inProgress) runRetryFinalize(pending)
+            }
+        }
+    }
+
+    private suspend fun runRetryFinalize(pending: PendingFinalization) {
+        val notes = parts.notes()
+        var finished = false
+        guarded("retry saving the recording") {
+            notes.finish(pending.noteId, pending.elapsedMs)
+            finished = true
+        }
+        if (finished) {
+            pendingFinalization = null
+            if (pending.title != pending.persistedTitle) {
+                tryPersistFinalTitle(notes, pending.noteId, pending.title)
+            }
+            val after = if (pending.transcribe) next(pending.noteId, pending.elapsedMs) else AfterFinish.AUDIO_ONLY
+            mutableState.value = RecordingState.Ended(pending.noteId, RecordingOutcome.Saved(after))
+        } else {
+            mutableState.value = RecordingState.Ended(
+                noteId = null,
+                outcome = RecordingOutcome.SaveFailed(pending.elapsedMs, pending.transcribe),
+                failedNoteId = pending.noteId,
+            )
         }
     }
 
@@ -515,14 +558,7 @@ class RecordingController(private val parts: Parts) {
         var savedNotes: RecordingNotes? = null
         var outcome = initialOutcome(stop)
         try {
-            policy?.cancel()
-            policy = null
-            titleWrite?.cancelAndJoin()
-            titleWrite = null
-            silence?.close()
-            silence = null
-            silenceCheck?.cancel()
-            silenceCheck = null
+            cancelActiveMonitors()
             parts.onPreemptPrecompute()
             val notes = parts.notes()
             savedNotes = notes
@@ -538,7 +574,13 @@ class RecordingController(private val parts: Parts) {
                 persistedTitle = saved.persistedTitle
                 if (!saved.finished) {
                     kept = null
-                    outcome = RecordingOutcome.MicrophoneFailed
+                    outcome = recordSaveFailure(
+                        current.noteId,
+                        mic.elapsedMs,
+                        outcome is RecordingOutcome.Saved,
+                        typed,
+                        persistedTitle,
+                    )
                 } else if (outcome is RecordingOutcome.Saved) {
                     outcome = outcome.copy(next = next(current.noteId, mic.elapsedMs))
                 }
@@ -556,6 +598,29 @@ class RecordingController(private val parts: Parts) {
                 mutableState.compareAndSet(state, RecordingState.Ended(kept, outcome, failedNoteId = current.noteId))
             }
         }
+    }
+
+    private suspend fun cancelActiveMonitors() {
+        policy?.cancel()
+        policy = null
+        titleWrite?.cancelAndJoin()
+        titleWrite = null
+        silence?.close()
+        silence = null
+        silenceCheck?.cancel()
+        silenceCheck = null
+    }
+
+    private fun recordSaveFailure(
+        noteId: String,
+        elapsedMs: Long,
+        transcribe: Boolean,
+        typed: String,
+        persistedTitle: String?,
+    ): RecordingOutcome.SaveFailed {
+        val latestTitle = latestFinishingTitle(noteId, typed)
+        pendingFinalization = PendingFinalization(noteId, elapsedMs, transcribe, latestTitle, persistedTitle)
+        return RecordingOutcome.SaveFailed(elapsedMs, transcribe)
     }
 
     private fun initialOutcome(stop: Stop): RecordingOutcome = when (stop) {

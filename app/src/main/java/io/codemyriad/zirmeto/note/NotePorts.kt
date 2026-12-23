@@ -135,6 +135,8 @@ interface NotePorts {
 
     fun retryRecordingTitle(noteId: String) = Unit
 
+    fun retryRecordingFinalize(noteId: String) = Unit
+
     fun dismissRecordingTitleFailed(noteId: String) = Unit
 
     fun pauseRecording() = Unit
@@ -631,6 +633,8 @@ class GraphNotePorts(private val graph: AppGraph, context: Context) : NotePorts 
         graph.recording.setTitle(title, expectedNoteId = noteId)
 
     override fun retryRecordingTitle(noteId: String) = graph.recording.retryFailedTitle(noteId)
+
+    override fun retryRecordingFinalize(noteId: String) = graph.recording.retryFinalize(noteId)
 
     override fun dismissRecordingTitleFailed(noteId: String) = graph.recording.dismissTitleSaveFailed(noteId)
 

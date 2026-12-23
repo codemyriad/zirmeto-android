@@ -31,6 +31,7 @@ import io.codemyriad.zirmeto.ui.banner.BannerArg.MS2
 import io.codemyriad.zirmeto.ui.banner.BannerArg.NO_AUDIO_SAVED
 import io.codemyriad.zirmeto.ui.banner.BannerArg.PART
 import io.codemyriad.zirmeto.ui.banner.BannerArg.PERCENT
+import io.codemyriad.zirmeto.ui.banner.BannerArg.SAVE_FAILED
 import io.codemyriad.zirmeto.ui.banner.BannerArg.TEXT
 import io.codemyriad.zirmeto.ui.banner.BannerGroup.TRUST
 import io.codemyriad.zirmeto.ui.theme.Tone
@@ -149,7 +150,7 @@ enum class BannerKind(
         REC,
         R.string.ui_banner_rec_mic_failed_title,
         R.string.ui_banner_rec_mic_failed_body,
-        uses = setOf(NO_AUDIO_SAVED),
+        uses = setOf(NO_AUDIO_SAVED, SAVE_FAILED),
         actions = listOf(OPEN_NOTE),
     ),
     REC_COULD_NOT_START(

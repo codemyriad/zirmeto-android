@@ -447,11 +447,12 @@ class RecordingTitleTimingTest {
         assertEquals(listOf("Initial title", "Always fails"), notes.written)
     }
 
-    @Test fun throwingNotesFinishDoesNotQueueTranscriptionOrReportSaved() = runTest {
+    @Test fun throwingNotesFinishSurfacesSaveFailedAndRetryFinalizeRecovers() = runTest {
         var handoffCalled = false
+        var failFinish = true
         val notes = TitleNotes(
             root = folder.newFolder(),
-            onFinish = { throw IOException("db finish failed") },
+            onFinish = { if (failFinish) throw IOException("db finish failed") },
         )
         val controller = recorder(
             notes = notes,
@@ -467,12 +468,23 @@ class RecordingTitleTimingTest {
         controller.finish("Weekly sync")
         runCurrent()
 
-        val ended = controller.state.value as RecordingState.Ended
-        assertEquals(null, ended.noteId)
-        assertEquals(active.noteId, ended.failedNoteId)
-        assertEquals(RecordingOutcome.MicrophoneFailed, ended.outcome)
+        val failed = controller.state.value as RecordingState.Ended
+        assertEquals(null, failed.noteId)
+        assertEquals(active.noteId, failed.failedNoteId)
+        assertEquals(RecordingOutcome.SaveFailed(elapsedMs = 0L, transcribe = true), failed.outcome)
         assertEquals(false, handoffCalled)
         assertEquals(0, notes.finishes)
+
+        // Retrying finalisation after the DB recovers finishes the row and queues transcription.
+        failFinish = false
+        controller.retryFinalize(active.noteId)
+        runCurrent()
+
+        val recovered = controller.state.value as RecordingState.Ended
+        assertEquals(active.noteId, recovered.noteId)
+        assertEquals(RecordingOutcome.Saved(AfterFinish.TRANSCRIBE), recovered.outcome)
+        assertEquals(true, handoffCalled)
+        assertEquals(1, notes.finishes)
     }
 
     private fun TestScope.recorder(

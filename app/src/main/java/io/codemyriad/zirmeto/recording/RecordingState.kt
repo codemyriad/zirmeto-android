@@ -60,6 +60,9 @@ sealed interface RecordingOutcome {
     /** The capture failed: the audio so far is saved (when there is any) and nothing is queued. */
     data object MicrophoneFailed : RecordingOutcome
 
+    /** The audio file exists, but finalising the row failed; retrying finalisation moves it out of LIVE_CAPTURE. */
+    data class SaveFailed(val elapsedMs: Long, val transcribe: Boolean) : RecordingOutcome
+
     /** The service or the microphone did not start: the row and the directory were removed. */
     data object CouldNotStart : RecordingOutcome
 }

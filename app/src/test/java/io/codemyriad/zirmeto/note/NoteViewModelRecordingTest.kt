@@ -655,6 +655,48 @@ class NoteViewModelRecordingTest {
         assertTrue("retryRecordingTitle:$NOTE" in ports.recordingCalls)
     }
 
+    @Test
+    fun saveFailedShowsRetryFinalizeAndRecoversPlayableMeeting() = runTest(dispatcher) {
+        val ports = RecordingNotePorts().apply {
+            details.value = liveNote()
+            recording.value = activeRecording()
+        }
+        val viewModel = open(ports)
+        viewModel.onVisibleChanged(true)
+        advanceUntilIdle()
+
+        ports.recording.value = RecordingState.Ended(
+            noteId = null,
+            outcome = RecordingOutcome.SaveFailed(elapsedMs = 30_000L, transcribe = false),
+            failedNoteId = NOTE,
+        )
+        advanceUntilIdle()
+
+        val failedState = viewModel.state.value
+        assertTrue(failedState.mode is NoteMode.Recording)
+        assertEquals(RecordingPhase.Failed, (failedState.mode as NoteMode.Recording).bar.phase)
+        val banner = failedState.banners.single()
+        assertEquals(BannerKind.REC_MIC_FAILED, banner.kind)
+        assertTrue(banner.args.saveFailed)
+        assertEquals(listOf(BannerAction.RETRY_FINALIZE), banner.actions)
+        assertNull("LIVE_CAPTURE must not expose a player while SaveFailed", failedState.playback)
+        assertTrue(ports.calls.none { it.startsWith("openPlayer") })
+
+        viewModel.onEvent(NoteEvent.BannerAction(banner.id, BannerAction.RETRY_FINALIZE))
+        advanceUntilIdle()
+        assertTrue("retryRecordingFinalize:$NOTE" in ports.recordingCalls)
+
+        // Simulate successful retryFinalize: row leaves LIVE_CAPTURE and controller emits Saved(AUDIO_ONLY).
+        ports.details.value = liveNote().let { it.copy(note = it.note.copy(audioKind = AudioKind.PLAIN)) }
+        ports.recording.value = RecordingState.Ended(NOTE, RecordingOutcome.Saved(AfterFinish.AUDIO_ONLY))
+        advanceUntilIdle()
+
+        val recovered = viewModel.state.value
+        assertEquals(NoteMode.AudioOnly, recovered.mode)
+        assertTrue(recovered.banners.none { it.kind == BannerKind.REC_MIC_FAILED })
+        assertTrue(ports.calls.any { it.startsWith("openPlayer") })
+    }
+
     private fun progress() = RunningProgress(
         headline = EngineHeadline.FINDING_WORDS,
         rangeStartMs = 0,
@@ -719,6 +761,10 @@ class NoteViewModelRecordingTest {
         override fun retryRecordingTitle(noteId: String) {
             recordingCalls += "retryRecordingTitle:$noteId"
             recordingTitleSaveFailed.value = null
+        }
+
+        override fun retryRecordingFinalize(noteId: String) {
+            recordingCalls += "retryRecordingFinalize:$noteId"
         }
 
         override fun dismissRecordingTitleFailed(noteId: String) {

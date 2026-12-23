@@ -29,6 +29,9 @@ object BannerText {
                 if (args.fileLimit) R.string.ui_banner_rec_file_low_title else kind.title,
                 Durations.atLeastOneMinute(res, args.ms1),
             )
+            BannerKind.REC_MIC_FAILED -> res.getString(
+                if (args.saveFailed) R.string.ui_banner_rec_save_failed_title else kind.title,
+            )
             BannerKind.RECOVERED, BannerKind.TX_QUEUE_HELD -> Counts.plural(res, kind.title, args.count, format)
             BannerKind.TX_PAUSED -> res.getString(kind.title, Durations.clock(args.ms1), Durations.clock(args.ms2))
             BannerKind.DL_DOWNLOADING -> (args.part ?: ModelPartUi.SPEECH).downloading(res, downloadPercent(args))
@@ -69,6 +72,7 @@ object BannerText {
         kind == BannerKind.NO_ENCODER && !args.m4a -> R.string.ui_banner_no_encoder_body
         kind == BannerKind.DL_STOPPED && args.bySystem -> R.string.ui_banner_dl_stopped_system_body
         kind == BannerKind.REC_STORAGE_LOW && args.fileLimit -> R.string.ui_banner_rec_file_low_body
+        kind == BannerKind.REC_MIC_FAILED && args.saveFailed -> R.string.ui_banner_rec_save_failed_body
         kind == BannerKind.REC_MIC_FAILED && args.noAudioSaved -> R.string.ui_banner_rec_mic_failed_empty_body
         (kind == BannerKind.TX_PAUSED || kind == BannerKind.TX_PAUSED_EARLY) && args.bySystem ->
             R.string.ui_banner_tx_paused_system_body

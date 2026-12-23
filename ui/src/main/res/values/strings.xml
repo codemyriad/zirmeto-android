@@ -425,6 +425,8 @@
     <string name="ui_banner_rec_mic_failed_title">Microphone stopped working</string>
     <string name="ui_banner_rec_mic_failed_body">Recording ended. The audio so far is in your library.</string>
     <string name="ui_banner_rec_mic_failed_empty_body">Recording ended before any audio was saved.</string>
+    <string name="ui_banner_rec_save_failed_title">Couldn’t finish saving the recording</string>
+    <string name="ui_banner_rec_save_failed_body">Your audio file is still on this device. Try again to finish saving it.</string>
     <string name="ui_banner_rec_could_not_start_title">Couldn’t start the microphone</string>
     <string name="ui_banner_rec_could_not_start_body">Another app may be using it. Try again.</string>
     <plurals name="ui_banner_recovered_title">

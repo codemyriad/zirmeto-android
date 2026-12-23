@@ -47,10 +47,25 @@ data class BannerArgs(
     val bySystem: Boolean = false,
     val fileLimit: Boolean = false,
     val noAudioSaved: Boolean = false,
+    val saveFailed: Boolean = false,
 )
 
 /** The fields of [BannerArgs] a kind reads. */
-enum class BannerArg { COUNT, TEXT, MS1, MS2, BYTES, BYTES2, PERCENT, M4A, PART, BY_SYSTEM, FILE_LIMIT, NO_AUDIO_SAVED }
+enum class BannerArg {
+    COUNT,
+    TEXT,
+    MS1,
+    MS2,
+    BYTES,
+    BYTES2,
+    PERCENT,
+    M4A,
+    PART,
+    BY_SYSTEM,
+    FILE_LIMIT,
+    NO_AUDIO_SAVED,
+    SAVE_FAILED,
+}
 
 /** A banner button (ui.md section 7) with its label. */
 enum class BannerAction(@StringRes val label: Int) {
@@ -58,6 +73,7 @@ enum class BannerAction(@StringRes val label: Int) {
     RESUME(R.string.ui_action_resume),
     START_OVER(R.string.ui_action_start_over),
     TRY_AGAIN(R.string.ui_action_try_again),
+    RETRY_FINALIZE(R.string.ui_action_try_again),
     TRANSCRIBE(R.string.ui_action_transcribe),
     TRANSCRIBE_AGAIN(R.string.ui_action_transcribe_again),
     PLAY_ANYWAY(R.string.ui_action_play_anyway),
