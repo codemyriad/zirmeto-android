@@ -94,13 +94,23 @@ class CohereFinalRecognizer(
     private var finalizedWords: List<Word> = emptyList()
     private var detectedLanguage: String = Transcript.UNDETERMINED
     private var completedGroups = 0
+    private var closedLiveSpans = 0
+
+    /**
+     * Set when a live span kept only part of its words (truncated or repeating output). The preview goes on, but this
+     * worker saves nothing from there on: the final job decodes that span again and may get all of its words.
+     */
+    private var partialLiveSpan = false
+    private var checkpointMs = 0L
     private var finished = false
 
     override var totalMs: Long = 0L
     override var inferenceMs: Long = 0L
         private set
     override val positionSamples: Long get() = position
-    override val doneMs: Long get() = settledMs
+
+    /** What a checkpoint may cover: for a live worker, nothing from the first partial span on. */
+    override val doneMs: Long get() = if (live == null) settledMs else checkpointMs
     override val segmentation: String
         get() = "desktop Silero v6.3 SpeechGate (${SileroInputFilter.STAGE}); profile ${CohereFinalProfile.VAD_FINAL.id}"
     override val language: String get() = detectedLanguage
@@ -138,12 +148,19 @@ class CohereFinalRecognizer(
             "Retired or unknown Cohere profile: ${checked.profile}",
         )
         inferenceMs = restored.inferenceMs
-        position = restored.chunks.end
         finalizedWords = restored.chunks.words
         detectedLanguage = checked.language
         completedGroups = checked.completedGroups
         finished = checked.finished
         settledMs = finalizedWords.lastOrNull()?.endMs ?: 0L
+        if (live != null) {
+            // The follower reads the recording from its start again to rebuild the gate. [publishClosedSpan] skips
+            // the spans that the checkpoint holds.
+            live.words += finalizedWords
+            checkpointMs = settledMs
+            return
+        }
+        position = restored.chunks.end
         if (!finished && position > 0L) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
             checkNotNull(replay).invoke(position) { samples, count ->
@@ -166,14 +183,16 @@ class CohereFinalRecognizer(
         pcmFile?.append(samples, count)
         gate.accept(samples, count)
         position += count
+        if (!partialLiveSpan) checkpointMs = settledMs
     }
 
     private fun publishClosedSpan(span: CohereSpan, frames: LiveFrames) {
         callbacks.checkReplayActive()
+        if (closedLiveSpans++ < completedGroups) return
         CohereFinalPipeline.finalizeTrack(
             originalSpans = listOf(span),
             readSlice = frames::read,
-            decodeRaw = session::decode,
+            decodeRaw = { pcm -> session.decode(pcm).also { if (!it.complete) partialLiveSpan = true } },
             onDecoded = ::recordDecode,
             modelIdentity = modelIdentity,
             cache = cache,
@@ -181,6 +200,10 @@ class CohereFinalRecognizer(
             languageProvider = { null },
             onSegment = { _, pcm, words -> emitSegment(span, pcm, words, 0L, frames.words) },
         )
+        if (partialLiveSpan) return
+        // The words, speakers and span count move together: a checkpoint after this call holds the whole span.
+        finalizedWords = frames.words.build()
+        completedGroups = closedLiveSpans
     }
 
     override fun finish(durationMs: Long): Transcript {

@@ -286,6 +286,39 @@ class CohereRecognizersTest {
         assertTrue(snapshots.all { it is ImmutableList<*> })
     }
 
+    @Test fun aRestartedPreviewContinuesAfterTheCheckpointedSpans() {
+        val runtime = FakeTranscribe()
+        val factory = CohereRecognizers(
+            model = { folder.newFile().absolutePath },
+            detector = { "fake-vad" },
+            runtime = runtime,
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+        )
+        val audio = voiced(46)
+        val whole = factory.open(null, preview(Job())).use {
+            it.accept(audio, audio.size)
+            it.checkpoint()
+        }
+        assertEquals(3, runtime.runs.size)
+        val first = factory.open(null, preview(Job())).use {
+            it.accept(audio, 20 * RATE)
+            it.checkpoint()
+        }
+        assertEquals(1, first.cohere!!.completedGroups)
+        assertEquals(4, runtime.runs.size)
+        val resumed = factory.open(first, preview(Job())).use {
+            it.accept(audio, 20 * RATE)
+            assertEquals("The checkpointed span is skipped", 4, runtime.runs.size)
+            it.accept(audio.copyOfRange(20 * RATE, audio.size), audio.size - 20 * RATE)
+            it.checkpoint()
+        }
+        assertEquals(6, runtime.runs.size)
+        assertEquals(whole.cohere, resumed.cohere)
+        assertEquals(whole.chunks.end, resumed.chunks.end)
+        assertEquals(whole.chunks.words, resumed.chunks.words)
+    }
+
     @Test fun truncatedSpanDoesNotBlockLaterSpans() = checkPartialSpan(CohereWords.STATUS_OUTPUT_TRUNCATED)
 
     @Test fun repeatingSpanDoesNotBlockLaterSpans() = checkPartialSpan(CohereWords.STATUS_OUTPUT_REPETITION)

@@ -61,8 +61,8 @@ enum class PrecomputeStopReason {
  * Reads ONLY already-flushed, CRC-valid non-EOS Ogg Opus pages from disk via [CommittedPrefixDecoder]
  * (`RandomAccessFile(..., "r")`) at background thread priority under [NativeBudget]. Populates Android's
  * existing `work/checkpoint.json` (with `origin = "precompute"` and `committedPrefix`), `work/words.log`,
- * `work/clips.pcm`, and (for Whistle) `work/whistle-segments.json` so post-Stop [TranscriptionJob] resumes
- * seamlessly from the last committed window/segment.
+ * `work/clips.pcm`, and the segment cache of Whistle (`work/whistle-segments.json`) or Cohere
+ * (`work/cohere-segments/`) so post-Stop [TranscriptionJob] resumes seamlessly from the last committed window/segment.
  *
  * Never shares locks, queues, observers, or allocations with `OpusCapture`, never triggers model downloads,
  * and never fails or disturbs recording on any error or OOM.
@@ -146,8 +146,7 @@ class RecordingPrecomputer(
 
     private suspend fun runUnderBudget(): PrecomputeStopReason {
         if (!shouldContinue()) return PrecomputeStopReason.YIELDED
-        // Cohere replays the gate from sample zero. Only raw span inference crosses this boundary.
-        val resumed = if (speechModel == SpeechModel.COHERE_NANO) null else loadResumableCheckpoint()
+        val resumed = loadResumableCheckpoint()
         val generation = withContext(env.io) { voices.generationBlocking() }
         val owned = AtomicReference<Session?>(null)
         return try {
@@ -192,7 +191,7 @@ class RecordingPrecomputer(
 
     private suspend fun loadResumableCheckpoint(): CheckpointState? = when (val load = storage.loadCheckpoint(noteId)) {
         is CheckpointLoad.Valid -> load.state.takeIf { state ->
-            state.model == speechModel.identity && state.recognition.cohere == null && isPrecomputeModelStateCompatible(state)
+            state.model == speechModel.identity && isPrecomputeModelStateCompatible(state)
         }
         CheckpointLoad.Missing, is CheckpointLoad.Mismatch -> null
     }
@@ -226,7 +225,9 @@ class RecordingPrecomputer(
             if (resumed == null) {
                 storage.mutateNames(noteId) { CheckpointNames(emptyMap(), emptyMap(), generation = generation) }
             }
-            decoder = openDecoder(audioFile, !speechModel.needsParakeet, resumed?.positionSamples ?: 0L)
+            // Cohere rebuilds its speech gate from sample zero, and skips the spans that the checkpoint holds.
+            val start = if (speechModel == SpeechModel.COHERE_NANO) 0L else resumed?.positionSamples ?: 0L
+            decoder = openDecoder(audioFile, !speechModel.needsParakeet, start)
             diarizer = resumed?.diarizer?.takeIf { inference() >= RecordingInference.DIARIZATION }?.let(engines.diarizers::open)
             val state = buildSession(resumed, files, clips, decoder, diarizer)
             state.diarizationShed = resumed?.diarizer != null && diarizer == null
@@ -295,8 +296,8 @@ class RecordingPrecomputer(
         val packets = session.decoder.poll { samples, count ->
             checkPrecomputeActive()
             recognizer.accept(samples, count)
-            val checkpointable = speechModel != SpeechModel.COHERE_NANO && !session.diarizationShed
-            if (checkpointable && recognizer.doneMs > maxOf(session.previousSaved, 0L) && session.decoder.committedBytes > 0L) {
+            val progressed = recognizer.doneMs > maxOf(session.previousSaved, 0L)
+            if (!session.diarizationShed && progressed && session.decoder.committedBytes > 0L) {
                 saveCheckpoint(session, recognizer)
             }
         }

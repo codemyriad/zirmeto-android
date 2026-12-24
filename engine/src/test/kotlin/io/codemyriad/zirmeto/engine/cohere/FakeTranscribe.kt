@@ -9,6 +9,8 @@ class FakeTranscribe(
     private val loadStatus: Int = 0,
     var runStatus: Int = 0,
     private val statusForPcm: ((FloatArray) -> Int)? = null,
+    /** Whether a partial result loses the end of the span. */
+    private val losesWords: Boolean = false,
     private val onRun: () -> Unit = {},
 ) : TranscribeRuntime {
     val runs = mutableListOf<FloatArray>()
@@ -39,7 +41,7 @@ class FakeTranscribe(
             override fun fullText(): String? = if (hasResult) words().texts.joinToString(" ") else null
 
             override fun words(): TranscribeWords {
-                val seconds = (last / RATE).coerceAtLeast(1)
+                val seconds = (last / RATE / if (losesWords && !hasResult) 2 else 1).coerceAtLeast(1)
                 return TranscribeWords(
                     Array(seconds) { if (it == seconds - 1) "w$it." else "w$it" },
                     LongArray(seconds) { it * 1000L + 100 },
