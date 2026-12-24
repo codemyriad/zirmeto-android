@@ -305,6 +305,7 @@ class RecordingPrecomputerEquivalenceTest {
             env = lane.env,
             openDecoder = { file, _, start -> ScriptedOggPrefixDecoder(file, track, start) },
             inference = lane.level,
+            cohereReady = { true },
             shouldContinue = { !stop.get() },
             waitForMoreBytes = {
                 stop.set(true)
@@ -369,6 +370,7 @@ class RecordingPrecomputerEquivalenceTest {
                         override fun close() = Unit
                     }
                 },
+                replay = { samples, sink -> sink(track.copyOf(samples.toInt()), samples.toInt()) },
             ),
             diarizers = base.diarizers,
             prints = base.prints,
@@ -377,7 +379,7 @@ class RecordingPrecomputerEquivalenceTest {
         )
     }
 
-    @Test fun cohereReplaysOnlyGateAfterPauseAndReusesClosedPhraseAtStop() = runBlocking {
+    @Test fun cohereContinuesFromTheClosedPhraseAfterPauseAndAtStop() = runBlocking {
         val model = SpeechModel.COHERE_NANO
         val (audio, out, muxer) = openLiveOpus("cohere.opus", 200)
         val track = FloatArray(21 * Limits.ASR_RATE) { (it % 401) / 512f }
@@ -426,7 +428,12 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(1, live.runs.size)
         assertEquals(PrecomputeStopReason.YIELDED, follow(true))
         assertEquals(1, live.runs.size)
-        assertTrue(pre.storage.saved.isEmpty())
+        val checkpoint = pre.storage.saved.single()
+        assertEquals(CheckpointOrigin.PRECOMPUTE, checkpoint.origin)
+        assertEquals(1, checkpoint.recognition.cohere!!.completedGroups)
+        assertTrue(checkpoint.recognition.chunks.words.isNotEmpty())
+        val speakerCalls = pre.script.diarizers.map { it.overlaps.size }
+        assertEquals("The second follower finds no speakers again", listOf(1, 0), speakerCalls)
         assertTrue(pre.precomputeModels.installs.isEmpty())
 
         val stop = System.nanoTime()
@@ -438,6 +445,7 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(JobOutcome.Done, runBatchJob(pre, model, cohereEngines(pre, track, warm, restored()), restored()))
         assertEquals(listOf(true), live.verbatimRuns)
         assertEquals(listOf(true), warm.verbatimRuns)
+        assertEquals("Only the tail needs speakers after Stop", 1, pre.script.diarizers.last().overlaps.size)
         assertEquals(restored(), ZirmetoDocument.read(pre.storage.sealTarget(pre.noteId)).transcriptStyle())
         val elapsed = System.nanoTime() - stop
         println("Cohere JVM simulation first word ns=${firstWord - started}, Stop to final ns=$elapsed")
@@ -461,6 +469,27 @@ class RecordingPrecomputerEquivalenceTest {
                 record.getString("x-incrementalDiarization"),
             )
         }
+    }
+
+    @Test fun cohereKeepsItsWordsWhenTheSpeakerModelArrivesAfterStop() = runBlocking {
+        val model = SpeechModel.COHERE_NANO
+        val (audio, out, muxer) = openLiveOpus("late-speakers.opus", 900)
+        val track = FloatArray(21 * Limits.ASR_RATE) { (it % 401) / 512f }
+        val lane = newLane("late", "note", audio, model, "diar_pair_")
+        lane.precomputeModels.readyParts = ModelPart.entries.toSet() - ModelPart.SPEAKERS
+        val live = FakeTranscribe()
+        runSinglePassPrecompute(lane, audio, model, cohereEngines(lane, track, live), track)
+        assertEquals(1, live.runs.size)
+        assertTrue(lane.storage.saved.single().speakerFailure)
+        finishLiveOpus(out, muxer, 900, 1051)
+
+        val warm = FakeTranscribe()
+        assertEquals(JobOutcome.Done, runBatchJob(lane, model, cohereEngines(lane, track, warm)))
+        assertEquals("The closed phrase is not recognized again", 1, warm.runs.size)
+        assertEquals(0, lane.storage.discardedCount)
+        val cold = newLane("late-cold", "note", audio, model, "diar_pair_")
+        assertEquals(JobOutcome.Done, runBatchJob(cold, model, cohereEngines(cold, track, FakeTranscribe())))
+        assertEquivalentSealedOutputs(cold, lane)
     }
 
     @Test fun cohereWaitsAtBadCrcAndCaptureCanSealWhilePreviewIsStalled() = runBlocking {

@@ -354,7 +354,11 @@ class TranscriptionJob(
                 "Precompute checkpoint model state differs from batch run; discarding and recomputing",
                 RecognitionCheckpointMismatch("Precompute model availability differs from batch run"),
             )
-            bestEffort("Could not discard stale precompute work", Unit) { storage.discardWorkBlocking(noteId) }
+            // Cohere's words do not depend on the speaker models: keep its verified segments. The first checkpoint of
+            // the fresh run replaces this one, and until then this check rejects it again.
+            if (speechModel != SpeechModel.COHERE_NANO) {
+                bestEffort("Could not discard stale precompute work", Unit) { storage.discardWorkBlocking(noteId) }
+            }
             prepared.withoutResume()
         }
     }

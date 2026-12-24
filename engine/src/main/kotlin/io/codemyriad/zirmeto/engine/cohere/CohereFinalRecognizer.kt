@@ -94,6 +94,7 @@ class CohereFinalRecognizer(
     private var finalizedWords: List<Word> = emptyList()
     private var detectedLanguage: String = Transcript.UNDETERMINED
     private var completedGroups = 0
+    private var closedLiveSpans = 0
     private var finished = false
 
     override var totalMs: Long = 0L
@@ -138,12 +139,18 @@ class CohereFinalRecognizer(
             "Retired or unknown Cohere profile: ${checked.profile}",
         )
         inferenceMs = restored.inferenceMs
-        position = restored.chunks.end
         finalizedWords = restored.chunks.words
         detectedLanguage = checked.language
         completedGroups = checked.completedGroups
         finished = checked.finished
         settledMs = finalizedWords.lastOrNull()?.endMs ?: 0L
+        if (live != null) {
+            // The follower reads the recording from its start again to rebuild the gate. [publishClosedSpan] skips
+            // the spans that the checkpoint holds.
+            live.words += finalizedWords
+            return
+        }
+        position = restored.chunks.end
         if (!finished && position > 0L) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
             checkNotNull(replay).invoke(position) { samples, count ->
@@ -170,6 +177,7 @@ class CohereFinalRecognizer(
 
     private fun publishClosedSpan(span: CohereSpan, frames: LiveFrames) {
         callbacks.checkReplayActive()
+        if (closedLiveSpans++ < completedGroups) return
         CohereFinalPipeline.finalizeTrack(
             originalSpans = listOf(span),
             readSlice = frames::read,
@@ -181,6 +189,9 @@ class CohereFinalRecognizer(
             languageProvider = { null },
             onSegment = { _, pcm, words -> emitSegment(span, pcm, words, 0L, frames.words) },
         )
+        // The words, speakers and span count move together: a checkpoint after this call holds the whole span.
+        finalizedWords = frames.words.build()
+        completedGroups = closedLiveSpans
     }
 
     override fun finish(durationMs: Long): Transcript {
