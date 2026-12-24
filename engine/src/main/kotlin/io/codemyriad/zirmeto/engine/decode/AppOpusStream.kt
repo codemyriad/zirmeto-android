@@ -15,16 +15,19 @@ import java.io.File
  * Always starts at the first packet: Opus and the resampler carry history, so a resume decodes the beginning again
  * and [DecoderResampler] drops what comes before `startSample`. A packet that does not decode to its exact length
  * fails the stream. Skipping it would move every later word.
+ *
+ * [included] chooses the conversion to 16 kHz, as in [DecoderResampler]: each model keeps the one it has with MediaCodec.
  */
 internal class AppOpusStream(
     private val decoder: OpusPacketDecoder,
     preSkip: Int,
     startSample: Long,
+    included: Boolean,
     sink: (FloatArray, Int) -> Unit,
 ) : AutoCloseable {
     private val pcm = ShortArray(MAX_PACKET_SAMPLES)
     private val mono = FloatArray(MAX_PACKET_SAMPLES)
-    private val resampler = DecoderResampler(RATE, 0L, startSample, included = true, sink)
+    private val resampler = DecoderResampler(RATE, 0L, startSample, included, sink)
     private var skip = preSkip
 
     /** 48 kHz samples passed on so far, without the pre-skip. */
@@ -60,15 +63,17 @@ internal class AppOpusStream(
          * The app's decoder for a stream with these headers, or null for the platform's. Both readers ask here before
          * the first sample, and neither changes decoder afterwards.
          */
+        @Suppress("LongParameterList") // The headers, and what AppOpusStream itself takes.
         fun open(
             head: ByteArray,
             tags: ByteArray,
             decoders: OpusDecoderFactory,
             startSample: Long,
+            included: Boolean,
             sink: (FloatArray, Int) -> Unit,
         ): AppOpusStream? = if (AppOpus.writtenByApp(head, tags)) {
             val preSkip = OggOpus.u16(head, PRE_SKIP)
-            decoders.open()?.let { AppOpusStream(it, preSkip, startSample, sink) }
+            decoders.open()?.let { AppOpusStream(it, preSkip, startSample, included, sink) }
         } else {
             null
         }
@@ -83,10 +88,11 @@ internal class AppOpusStream(
             info: OggOpus.Info,
             decoders: OpusDecoderFactory,
             startSample: Long,
+            included: Boolean,
             onSamples: (FloatArray, Int) -> Unit,
             onProgress: (Long, Long?) -> Unit,
         ): Boolean {
-            val stream = open(info.head, info.tags, decoders, startSample, onSamples) ?: return false
+            val stream = open(info.head, info.tags, decoders, startSample, included, onSamples) ?: return false
             stream.use {
                 requireUser(info.sampleCount > 0, Failure.EMPTY)
                 onProgress(startSample * MILLIS / Limits.ASR_RATE, info.durationMs)

@@ -104,7 +104,7 @@ Each variant, debug included, compiles with the CMake Release flags (`-O3 -DNDEB
 
 ### The decoder of the app's own recordings
 
-`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it when a Cohere Transcribe 2 Nano job reads a recording that the app wrote: one channel, mapping family 0, no output gain, the vendor string `zirmeto-android/` and packets that `OggOpus.scan` can verify. All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
+`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it when a job reads a recording that the app wrote: one channel, mapping family 0, no output gain, the vendor string `zirmeto-android/` and packets that `OggOpus.scan` can verify. All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
 
 - **Why it exists.** MediaCodec needs at least one exchange with another process for each 20 ms packet. On a Galaxy A56 it took 11 to 13 s to read five minutes of audio. libopus takes less than 1 s.
 - **Why fixed point.** Android's decoder is libopus in fixed point. The samples were equal on the Android 14 and 15 phones that we measured. They were different on a phone with Android 16. A floating-point build changed a word in a test transcript.
