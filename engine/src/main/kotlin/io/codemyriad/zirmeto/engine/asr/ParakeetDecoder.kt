@@ -27,6 +27,7 @@ class ParakeetDecoder(models: ParakeetFiles) : NativeWordDecoder {
     companion object {
         private const val MIN_THREADS = 2
         private const val MAX_THREADS = 4
+        private const val FAST_CORE = 1.5
         private val CPU = Regex("cpu[0-9]+")
 
         /**
@@ -44,7 +45,7 @@ class ParakeetDecoder(models: ParakeetFiles) : NativeWordDecoder {
                 }
             }
             val slowest = capacities.minOrNull() ?: return MIN_THREADS
-            return capacities.count { it * 2 > slowest * 3 }.coerceIn(MIN_THREADS, MAX_THREADS)
+            return capacities.count { it > slowest * FAST_CORE }.coerceIn(MIN_THREADS, MAX_THREADS)
         }
 
         fun config(models: ParakeetFiles, threads: Int = threads()) = OfflineRecognizerConfig(
