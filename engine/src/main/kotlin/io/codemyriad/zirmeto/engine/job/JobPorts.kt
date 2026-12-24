@@ -6,7 +6,6 @@ import io.codemyriad.zirmeto.core.format.MarkedMoment
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.ModelPlan
-import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.Voice
 import java.io.File
@@ -36,16 +35,13 @@ sealed interface CheckpointLoad {
 /**
  * What adopt needs besides the sealed file: the final speaker [labels], the draft "Yes, Luca" choices to enrol
  * ([remembered], speaker to voice id, "" for a new voice) with the voices [generation] they were made in, and the
- * measured [finalizationMs] (matching plus saving) for the running estimate. [speed] is the `JobSpeed` of the whole job
- * with [speechModel], or null when it cannot stand for the next job.
+ * measured [finalizationMs] (matching plus saving) for the running estimate.
  */
 data class Adoption(
     val labels: Map<String, String>,
     val remembered: Map<String, String>,
     val generation: Long,
     val finalizationMs: Long,
-    val speechModel: SpeechModel = SpeechModel.PARAKEET,
-    val speed: Long? = null,
 )
 
 /** The files a job writes in `notes/<id>/work/`. The directory exists when [JobStorage.workFiles] returns. */

@@ -495,18 +495,6 @@ class SettingsRepositoryTest {
         }
     }
 
-    @Test fun eachModelKeepsItsOwnSpeed() = runTest {
-        withStore { store ->
-            assertNull(store.speed(SpeechModel.PARAKEET).first())
-            store.recordSpeed(SpeechModel.PARAKEET, 4_000)
-            store.recordSpeed(SpeechModel.PARAKEET, 2_000)
-            store.recordSpeed(SpeechModel.COHERE_NANO, 9_000)
-            assertEquals(3_500L, store.speed(SpeechModel.PARAKEET).first())
-            assertEquals(9_000L, store.speed(SpeechModel.COHERE_NANO).first())
-        }
-        assertEquals("processing.speed.parakeet", SettingsRepository.Keys.speed(SpeechModel.PARAKEET).name)
-    }
-
     @Test fun holdsClearAndRecoveredAckNeverGoesBack() = runTest {
         withStore { store ->
             store.setQueueHold(QueueHold.USER)

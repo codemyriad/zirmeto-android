@@ -40,9 +40,6 @@ interface Recognizer : AutoCloseable {
     /** The BCP-47 tag of the language this run recognizes (D53.2): [Transcript.UNDETERMINED] for Parakeet. */
     val language: String
 
-    /** True when [finish] took words that were already decoded, for example during the recording. */
-    val reusedWork: Boolean get() = false
-
     /** Takes [count] borrowed 16 kHz samples; decodes every window they complete, calling the [Callbacks]. */
     fun accept(samples: FloatArray, count: Int)
 

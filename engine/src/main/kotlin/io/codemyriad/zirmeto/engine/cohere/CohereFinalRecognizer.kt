@@ -104,8 +104,6 @@ class CohereFinalRecognizer(
     override val segmentation: String
         get() = "desktop Silero v6.3 SpeechGate (${SileroInputFilter.STAGE}); profile ${CohereFinalProfile.VAD_FINAL.id}"
     override val language: String get() = detectedLanguage
-    override var reusedWork = false
-        private set
 
     init {
         if (restored != null) {
@@ -223,7 +221,6 @@ class CohereFinalRecognizer(
             )
             finalizedWords = result.transcript.words
             detectedLanguage = result.transcript.language
-            reusedWork = result.cacheHits > 0
             finished = true
             result.transcript
         }

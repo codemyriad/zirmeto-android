@@ -57,9 +57,6 @@ fun voice(id: String, name: String, mean: FloatArray) =
 class Script {
     var speakerThreads = 2
 
-    /** The recognizer reports words decoded before this job. */
-    var reusedWork = false
-
     /** Window starts on the recording clock, in decode order. */
     val windows = CopyOnWriteArrayList<Long>()
 
@@ -101,7 +98,6 @@ class FakeRecognizer(
         private set
     override val segmentation = "Fake segmentation: 28 s windows"
     override val language = Transcript.UNDETERMINED
-    override val reusedWork get() = script.reusedWork
 
     @Volatile var closed = false
     private var loaded = false

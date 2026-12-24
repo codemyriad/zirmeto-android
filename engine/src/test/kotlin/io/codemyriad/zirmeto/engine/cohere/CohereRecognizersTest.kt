@@ -262,28 +262,6 @@ class CohereRecognizersTest {
         assertEquals(2, cpu.closes)
     }
 
-    @Test fun onlyAWarmCacheReportsReusedWork() {
-        val path = folder.newFile().absolutePath
-        val dir = folder.newFolder()
-        val factory = CohereRecognizers(
-            model = { path },
-            detector = { "fake-vad" },
-            runtime = FakeTranscribe(),
-            cache = { recording -> FileCohereRawCache(dir, recording) },
-            expectedModelSha256 = null,
-            openVad = { alwaysSpeechVad() },
-        )
-        val audio = voiced(20)
-        fun reused() = factory.open(null, callbacks).use { rec ->
-            rec.accept(audio, audio.size)
-            rec.finish(20_000L)
-            rec.reusedWork
-        }
-        assertFalse("cold", reused())
-        factory.open(null, preview(Job())).use { it.accept(audio, audio.size) }
-        assertTrue("warm", reused())
-    }
-
     @Test fun liveProgressKeepsEarlierSnapshotsStableAcrossSeveralClosedSpans() {
         val owner = Thread.currentThread()
         val snapshots = mutableListOf<List<Word>>()
