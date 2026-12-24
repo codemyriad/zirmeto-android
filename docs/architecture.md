@@ -367,7 +367,6 @@ The test APK instruments itself and does not touch the data of the app. If the S
 | `models.voicesConsentAt` | Long | Consent to download the saved-voice model. |
 | `models.declinedAt` | Long | The user pushed "Not now — keep the audio". After later recordings, the consent screen does not open automatically. |
 | `processing.finalizationMs` | Long | The estimate of the time for matching and saving, `(old*3 + new)/4`. |
-| `processing.speed.<model>` | Long | How fast whole jobs with this speech model ran on this phone (`JobSpeed`): audio seconds for each 1000 s of work, `(old*3 + new)/4`. Only jobs of 3 minutes or more that ran from start to end without earlier work count. |
 | `queue.hold` | String | `USER`, `SYSTEM`, or no key (section 5.2). |
 | `recording.lastFormat` | String | The last capture format. The format chip shows it before the encoder probe gives its result. |
 | `notices.recoveredAck` | Long | The time of the latest recovered recording that the user saw or dismissed. |
