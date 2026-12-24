@@ -14,8 +14,10 @@ import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CohereResume
 import io.codemyriad.zirmeto.core.checkpoint.RecognitionState
+import io.codemyriad.zirmeto.core.checkpoint.SpeechGateState
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
@@ -38,7 +40,7 @@ import java.io.File
  * passing each emitted segment to [callbacks.onChunk] for speaker attribution, and labeling the emitted text offline
  * with `lid.176.ftz`.
  */
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions") // The recognizer seam, and one helper per resume and span step.
 class CohereFinalRecognizer(
     openDecoder: (remainingSpeechSamples: Long) -> NativeWordDecoder,
     private val openVad: () -> FrameProbabilityVad,
@@ -57,8 +59,15 @@ class CohereFinalRecognizer(
     } else {
         PcmFile(pcmScratch ?: File.createTempFile("zirmeto-cohere-pcm-", ".f32"), deleteOnClose = true)
     }
-    private val live = if (callbacks.recordingJob != null) LiveFrames() else null
-    private val filter = SileroInputFilter()
+
+    /** Speech detection at the last closed span of a live worker: a resume begins there. Null reads from the start. */
+    private var gateState: SpeechGateState? = restored?.cohere?.usableGate()
+
+    /** The first sample in [pcmFile] and the spans before it. The checkpoint holds everything earlier. */
+    private val baseSample = gateState?.samples ?: 0L
+    private val baseGroups = gateState?.groups ?: 0
+    private val live = if (callbacks.recordingJob != null) LiveFrames(baseSample) else null
+    private val filter = SileroInputFilter().apply { gateState?.let { restore(it.filter) } }
     private val spans = ArrayList<CohereSpan>()
     private var vad: FrameProbabilityVad? = null
     private val session = CohereDecodeSession(
@@ -66,7 +75,7 @@ class CohereFinalRecognizer(
         // the checkpoint. Live recognition has no plan for the rest of the recording.
         {
             val remaining = if (live == null) {
-                spans.subList(completedGroups, spans.size).sumOf { it.sampleCount }
+                spans.subList(completedGroups - baseGroups, spans.size).sumOf { it.sampleCount }
             } else {
                 0L
             }
@@ -79,22 +88,23 @@ class CohereFinalRecognizer(
     private val gate = WhistleSpeechGate(
         probability = { frame ->
             live?.append(frame)
-            val detector = vad ?: openVad().also { vad = it }
+            val detector = vad ?: openDetector().also { vad = it }
             detector.probability(filter.process(frame))
         },
+        startSample = baseSample,
         onSegment = { seg ->
             val span = CohereSpan(seg.startSample, seg.endSample, seg.reason)
             if (live == null) spans += span else publishClosedSpan(span, live)
         },
     )
     private val began = System.nanoTime()
-    private var position = 0L
+    private var position = baseSample
     private var settledMs = 0L
     private var closed = false
     private var finalizedWords: List<Word> = emptyList()
     private var detectedLanguage: String = Transcript.UNDETERMINED
     private var completedGroups = 0
-    private var closedLiveSpans = 0
+    private var closedLiveSpans = baseGroups
 
     /**
      * Set when a live span kept only part of its words (truncated or repeating output). The preview goes on, but this
@@ -107,7 +117,9 @@ class CohereFinalRecognizer(
     override var totalMs: Long = 0L
     override var inferenceMs: Long = 0L
         private set
-    override val positionSamples: Long get() = position
+
+    /** Where a resume reads on. A live worker goes back to its last closed span: the open one is not in a checkpoint. */
+    override val positionSamples: Long get() = if (live == null) position else gateState?.samples ?: position
 
     /** What a checkpoint may cover: for a live worker, nothing from the first partial span on. */
     override val doneMs: Long get() = if (live == null) settledMs else checkpointMs
@@ -127,6 +139,21 @@ class CohereFinalRecognizer(
                 throw error
             }
         }
+    }
+
+    private fun openDetector(): FrameProbabilityVad {
+        val detector = openVad()
+        // Only the first frame opens it, so this is still the state that the filter and the gate began with.
+        try {
+            gateState?.let { detector.restore(it.detector) }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // The handle must not leak, whatever failed.
+            error: Throwable,
+        ) {
+            detector.close()
+            throw error
+        }
+        return detector
     }
 
     private fun restoreState(
@@ -154,21 +181,30 @@ class CohereFinalRecognizer(
         finished = checked.finished
         settledMs = finalizedWords.lastOrNull()?.endMs ?: 0L
         if (live != null) {
-            // The follower reads the recording from its start again to rebuild the gate. [publishClosedSpan] skips
-            // the spans that the checkpoint holds.
+            // Without a gate state the follower reads the recording from its start again, and [publishClosedSpan]
+            // skips the spans that the checkpoint holds.
             live.words += finalizedWords
             checkpointMs = settledMs
             return
         }
         position = restored.chunks.end
-        if (!finished && position > 0L) {
+        requireMatch(position >= baseSample && completedGroups >= baseGroups, "Speech gate is ahead of the checkpoint")
+        if (!finished && position > baseSample) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
+            var before = baseSample
             checkNotNull(replay).invoke(position) { samples, count ->
                 callbacks.checkReplayActive()
-                checkNotNull(pcmFile).append(samples, count)
-                gate.accept(samples, count)
+                val skip = minOf(before, count.toLong()).toInt()
+                before -= skip
+                val rest = if (skip == 0) samples else samples.copyOfRange(skip, count)
+                hear(rest, count - skip)
             }
         }
+    }
+
+    private fun hear(samples: FloatArray, count: Int) {
+        pcmFile?.append(samples, count)
+        gate.accept(samples, count)
     }
 
     private fun requireMatch(condition: Boolean, message: String) {
@@ -180,8 +216,7 @@ class CohereFinalRecognizer(
         require(count in 0..samples.size)
         if (count == 0) return
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        pcmFile?.append(samples, count)
-        gate.accept(samples, count)
+        hear(samples, count)
         position += count
         if (!partialLiveSpan) checkpointMs = settledMs
     }
@@ -201,9 +236,12 @@ class CohereFinalRecognizer(
             onSegment = { _, pcm, words -> emitSegment(span, pcm, words, 0L, frames.words) },
         )
         if (partialLiveSpan) return
-        // The words, speakers and span count move together: a checkpoint after this call holds the whole span.
+        // The words, speakers, span count and gate move together: a checkpoint after this call holds the whole span.
         finalizedWords = frames.words.build()
         completedGroups = closedLiveSpans
+        gateState = vad?.state()?.let {
+            SpeechGateState(span.endSample, closedLiveSpans, filter.state(), it, ModelCatalog.sileroVad.sha256)
+        }
     }
 
     override fun finish(durationMs: Long): Transcript {
@@ -229,14 +267,14 @@ class CohereFinalRecognizer(
                 audioEndMs = durationMs.takeIf { it > 0L },
                 languageProvider = languageProvider,
                 onSegment = { span, pcm, placedWords -> emitSegment(span, pcm, placedWords, durationMs, emittedSoFar) },
-                skipGroups = completedGroups,
+                skipGroups = completedGroups - baseGroups,
                 initialWords = finalizedWords,
                 checkActive = {
                     requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
                     callbacks.checkReplayActive()
                 },
                 onGroupComplete = { groupsDone, wordsSoFar, langSoFar ->
-                    completedGroups = groupsDone
+                    completedGroups = baseGroups + groupsDone
                     finalizedWords = wordsSoFar
                     detectedLanguage = langSoFar
                     callbacks.onCheckpoint()
@@ -299,7 +337,7 @@ class CohereFinalRecognizer(
 
     override fun checkpoint(): RecognitionState = RecognitionState(
         inferenceMs = inferenceMs,
-        chunks = IncrementalState(position, position, FloatArray(0), finalizedWords),
+        chunks = IncrementalState(positionSamples, positionSamples, FloatArray(0), finalizedWords),
         cohere = CohereResume(
             profile = CohereFinalProfile.VAD_FINAL.id,
             finished = finished,
@@ -307,6 +345,7 @@ class CohereFinalRecognizer(
             language = detectedLanguage,
             pcmVersion = CohereResume.CURRENT_PCM_VERSION,
             transcriptStyle = style.wire,
+            gate = gateState,
         ),
     )
 
@@ -327,12 +366,12 @@ class CohereFinalRecognizer(
     private fun readPcmSlice(start: Long, end: Long): FloatArray {
         val total = (end - start).toInt()
         val source = checkNotNull(pcmFile)
-        if (total <= READ_CHUNK_SAMPLES) return source.read(start.toInt(), total)
+        if (total <= READ_CHUNK_SAMPLES) return source.read((start - baseSample).toInt(), total)
         val out = FloatArray(total)
         var offset = 0
         while (offset < total) {
             val chunk = minOf(READ_CHUNK_SAMPLES, total - offset)
-            source.readInto((start + offset).toInt(), chunk, out, offset)
+            source.readInto((start - baseSample + offset).toInt(), chunk, out, offset)
             offset += chunk
         }
         return out
@@ -345,12 +384,17 @@ class CohereFinalRecognizer(
     }
 }
 
+/** The gate state that this build's detector can continue from, if any. */
+internal fun CohereResume.usableGate(): SpeechGateState? = gate?.takeIf {
+    pcmVersion == CohereResume.CURRENT_PCM_VERSION && it.detectorModel == ModelCatalog.sileroVad.sha256
+}
+
 /** One raw frame per gate vote. SpeechGate closes at 15 s rounded up to a frame, including pre-roll. */
-private class LiveFrames {
+private class LiveFrames(startSample: Long) {
     // Earlier snapshots may still be on screen. Share their unchanged prefix on every publish.
     val words = persistentListOf<Word>().builder()
     private val ring = FloatArray(CohereFinal.RATE * CAPACITY_SECONDS)
-    private var end = 0L
+    private var end = startSample
 
     fun append(frame: FloatArray) {
         val at = (end % ring.size).toInt()

@@ -268,6 +268,18 @@ class CheckpointStateTest {
         assertThrows(IllegalArgumentException::class.java) { CheckpointState.incremental(window) }
     }
 
+    @Test fun theSpeechGateComesBackBitForBit() {
+        val filter = doubleArrayOf(0.1 + 0.2, -0.0, Double.MIN_VALUE, -1.0 / 3)
+        val detector = FloatArray(SpeechGateState.DETECTOR_FLOATS) { 1f / (it - 7.5f) }
+        val state = SpeechGateState(123_392L, 9, filter, detector, "sha")
+        val read = CheckpointState.gate(JSONObject(CheckpointState.json(state).toString()))
+        assertEquals(state.samples, read.samples)
+        assertEquals(state.groups, read.groups)
+        assertEquals(state.detectorModel, read.detectorModel)
+        assertEquals(filter.map { it.toRawBits() }, read.filter.map { it.toRawBits() })
+        assertTrue(detector.contentEquals(read.detector))
+    }
+
     @Test fun cohereResumeRoundTripsPcmVersionAndDefaultsLegacyCheckpoints() {
         val current = RecognitionState(
             inferenceMs = 42L,

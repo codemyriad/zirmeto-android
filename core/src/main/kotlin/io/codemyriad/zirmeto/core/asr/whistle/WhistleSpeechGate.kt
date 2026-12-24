@@ -10,16 +10,19 @@ data class WhistleSpeechSegment(val startSample: Long, val endSample: Long, val 
  *
  * Retains one frame and three votes, not a whole track. Pre-roll is a sample range in the caller's raw scratch.
  * [finish] does not evaluate or zero-pad a partial VAD frame, but includes its real samples in an active segment.
+ * After a segment closes, the gate keeps nothing but its position: a new gate that begins at that sample
+ * ([startSample]) goes on exactly as this one would.
  * Any callback failure aborts this gate; a retry needs a new track instance and the matching model/filter reset.
  */
 class WhistleSpeechGate(
     private val probability: (FloatArray) -> Float,
     private val onSegment: (WhistleSpeechSegment) -> Unit,
+    startSample: Long = 0L,
 ) {
     private val frame = FloatArray(FRAME)
     private val votes = BooleanArray(VOTE_WINDOW)
     private var used = 0
-    private var position = 0L
+    private var position = startSample
     private var pre = 0
     private var voteAt = 0
     private var active = false

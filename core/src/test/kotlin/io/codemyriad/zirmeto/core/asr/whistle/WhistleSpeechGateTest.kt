@@ -77,10 +77,20 @@ class WhistleSpeechGateTest {
         assertThrows(IllegalStateException::class.java) { closed.finish() }
     }
 
-    private fun run(probabilities: List<Float>, chunk: Int = 8192, tail: Int = 0): List<WhistleSpeechSegment> {
+    @Test fun aNewGateGoesOnWhereASegmentClosed() {
+        val probabilities = List(3000) { if ((it * 7919L % 1000) < 620 - 500 * ((it / 90) % 3 / 2)) 0.9f else 0.1f }
+        val whole = run(probabilities)
+        assertTrue(whole.size > 5)
+        whole.dropLast(1).forEachIndexed { index, segment ->
+            val rest = probabilities.drop((segment.endSample / 512).toInt())
+            assertEquals(whole.drop(index + 1), run(rest, startSample = segment.endSample))
+        }
+    }
+
+    private fun run(probabilities: List<Float>, chunk: Int = 8192, tail: Int = 0, startSample: Long = 0): List<WhistleSpeechSegment> {
         var frame = 0
         val segments = mutableListOf<WhistleSpeechSegment>()
-        val gate = WhistleSpeechGate({ probabilities[frame++] }, segments::add)
+        val gate = WhistleSpeechGate({ probabilities[frame++] }, segments::add, startSample)
         FloatArray(probabilities.size * 512 + tail).asList().chunked(chunk).forEach { gate.accept(it.toFloatArray()) }
         gate.finish()
         assertEquals(probabilities.size, frame)

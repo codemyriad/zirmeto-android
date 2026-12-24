@@ -7,6 +7,7 @@ import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.checkpoint.CommittedPrefix
 import io.codemyriad.zirmeto.core.checkpoint.PrefixDecision
+import io.codemyriad.zirmeto.core.checkpoint.SpeechGateState
 import io.codemyriad.zirmeto.core.checkpoint.WhistleCachedSegment
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.OggOpusPrefixScanner
@@ -346,6 +347,9 @@ class RecordingPrecomputerEquivalenceTest {
         }
     }
 
+    /** Frames that the speech detectors of [cohereEngines] heard. */
+    private var heardFrames = 0
+
     private fun cohereEngines(
         lane: Lane,
         track: FloatArray,
@@ -366,8 +370,19 @@ class RecordingPrecomputerEquivalenceTest {
                 openVad = {
                     object : FrameProbabilityVad {
                         var frame = 0
-                        override fun probability(frame512: FloatArray) = if (frame++ in 250..310) 0f else 1f
+                        override fun probability(frame512: FloatArray): Float {
+                            heardFrames++
+                            return if (frame++ in 250..310) 0f else 1f
+                        }
                         override fun reset() = Unit
+                        override fun state(): FloatArray {
+                            val state = FloatArray(SpeechGateState.DETECTOR_FLOATS)
+                            state[0] = frame.toFloat()
+                            return state
+                        }
+                        override fun restore(state: FloatArray) {
+                            frame = state[0].toInt()
+                        }
                         override fun close() = Unit
                     }
                 },
@@ -380,7 +395,9 @@ class RecordingPrecomputerEquivalenceTest {
         )
     }
 
-    @Test fun cohereContinuesFromTheClosedPhraseAfterPauseAndAtStop() = runBlocking {
+    @Suppress("LongMethod") // One recording from the first word to the sealed note.
+    @Test
+    fun cohereContinuesFromTheClosedPhraseAfterPauseAndAtStop() = runBlocking {
         val model = SpeechModel.COHERE_NANO
         val (audio, out, muxer) = openLiveOpus("cohere.opus", 200)
         val track = FloatArray(21 * Limits.ASR_RATE) { (it % 401) / 512f }
@@ -392,6 +409,7 @@ class RecordingPrecomputerEquivalenceTest {
         val started = System.nanoTime()
         var firstWord = 0L
         var packets = 200
+        val starts = mutableListOf<Long>()
         suspend fun follow(ready: Boolean) = RecordingPrecomputer(
             pre.noteId,
             audio,
@@ -404,7 +422,7 @@ class RecordingPrecomputerEquivalenceTest {
             cohereReady = { ready },
             openDecoder = { file, included, start ->
                 assertTrue(included)
-                assertEquals(0L, start)
+                starts += start
                 ScriptedOggPrefixDecoder(file, track, start)
             },
             waitForMoreBytes = {
@@ -435,6 +453,9 @@ class RecordingPrecomputerEquivalenceTest {
         assertTrue(checkpoint.recognition.chunks.words.isNotEmpty())
         val speakerCalls = pre.script.diarizers.map { it.overlaps.size }
         assertEquals("The second follower finds no speakers again", listOf(1, 0), speakerCalls)
+        val closed = checkpoint.recognition.cohere!!.gate!!.samples
+        assertEquals("The second follower reads on after the closed phrase", listOf(0L, closed), starts)
+        assertEquals(closed, checkpoint.positionSamples)
         assertTrue(pre.precomputeModels.installs.isEmpty())
 
         val stop = System.nanoTime()
@@ -443,7 +464,10 @@ class RecordingPrecomputerEquivalenceTest {
         out.close()
         assertEquals(track.size.toLong() * 3, OggOpus.scan(audio).sampleCount)
         val warm = FakeTranscribe()
+        heardFrames = 0
         assertEquals(JobOutcome.Done, runBatchJob(pre, model, cohereEngines(pre, track, warm, restored()), restored()))
+        val framesAfterPhrase = (track.size - closed) / 512
+        assertEquals("Only the audio after the closed phrase is heard again", framesAfterPhrase, heardFrames.toLong())
         assertEquals(listOf(true), live.verbatimRuns)
         assertEquals(listOf(true), warm.verbatimRuns)
         assertEquals("Only the tail needs speakers after Stop", 1, pre.script.diarizers.last().overlaps.size)

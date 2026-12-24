@@ -6,7 +6,9 @@ import io.codemyriad.zirmeto.core.asr.CohereFinalProfile
 import io.codemyriad.zirmeto.core.asr.CohereWords
 import io.codemyriad.zirmeto.core.asr.FileCohereRawCache
 import io.codemyriad.zirmeto.core.asr.IncrementalState
+import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.checkpoint.RecognitionState
+import io.codemyriad.zirmeto.core.checkpoint.SpeechGateState
 import io.codemyriad.zirmeto.core.checkpoint.WhistleResume
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
@@ -19,6 +21,7 @@ import io.codemyriad.zirmeto.engine.job.JobProvenance
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.Job
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,6 +33,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
@@ -317,6 +321,71 @@ class CohereRecognizersTest {
         assertEquals(whole.cohere, resumed.cohere)
         assertEquals(whole.chunks.end, resumed.chunks.end)
         assertEquals(whole.chunks.words, resumed.chunks.words)
+    }
+
+    /** Every answer depends on all the audio so far, as with a recurrent model. */
+    private class RememberingVad(private val heard: (Int) -> Unit) : FrameProbabilityVad {
+        private var memory = 0f
+        override fun probability(frame512: FloatArray): Float {
+            heard(1)
+            memory = memory * 0.97f + frame512.maxOf { abs(it) }
+            return if (memory % 1f < 0.75f) 0.9f else 0.1f
+        }
+        override fun reset() {
+            memory = 0f
+        }
+        override fun state() = FloatArray(SpeechGateState.DETECTOR_FLOATS).also { it[0] = memory }
+        override fun restore(state: FloatArray) {
+            memory = state[0]
+        }
+        override fun close() = Unit
+    }
+
+    @Test fun aResumeHearsOnlyTheAudioAfterTheLastClosedSpan() {
+        var heard = 0
+        val audio = FloatArray(70 * RATE) { (0.3 * sin(it / 50.0) * sin(it / 40_000.0)).toFloat() }
+        val factory = CohereRecognizers(
+            model = { folder.newFile().absolutePath },
+            detector = { "fake-vad" },
+            runtime = FakeTranscribe(),
+            expectedModelSha256 = null,
+            openVad = { RememberingVad { heard += it } },
+            replay = { samples, sink -> sink(audio, samples.toInt()) },
+        )
+        fun finished(from: RecognitionState?): Transcript = factory.open(from, callbacks).use {
+            val start = it.positionSamples.toInt()
+            it.accept(audio.copyOfRange(start, audio.size), audio.size - start)
+            it.finish(audio.size * 1000L / RATE)
+        }
+        val whole = finished(null)
+        assertEquals(audio.size / 512, heard)
+        // Uneven blocks: the span closes inside one, so the live position is past the saved one.
+        val live = factory.open(null, preview(Job())).use {
+            for (at in 0 until 50 * RATE step 7001) it.accept(audio.copyOfRange(at, at + 7001), 7001)
+            it.checkpoint()
+        }
+        val saved = CheckpointState.recognition(JSONObject(CheckpointState.json(live).toString()))
+        val gate = saved.cohere!!.gate!!
+        assertTrue(gate.groups > 1)
+        assertEquals(gate.samples, saved.chunks.end)
+
+        heard = 0
+        assertEquals(whole, finished(saved))
+        assertEquals((audio.size - gate.samples).toInt() / 512, heard)
+
+        // A final job that stopped while reading has a later position than the gate: only that part is replayed.
+        val later = saved.copy(
+            chunks = IncrementalState(gate.samples + 9000, gate.samples + 9000, FloatArray(0), saved.chunks.words),
+        )
+        heard = 0
+        assertEquals(whole, finished(later))
+        assertEquals((audio.size - gate.samples).toInt() / 512, heard)
+
+        // Another detector cannot continue from this state: everything is heard again, with the same result.
+        val other = SpeechGateState(gate.samples, gate.groups, gate.filter, gate.detector, "other")
+        heard = 0
+        assertEquals(whole, finished(saved.copy(cohere = saved.cohere!!.copy(gate = other))))
+        assertEquals(audio.size / 512, heard)
     }
 
     @Test fun truncatedSpanDoesNotBlockLaterSpans() = checkPartialSpan(CohereWords.STATUS_OUTPUT_TRUNCATED)

@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.engine.cohere
 
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
+import io.codemyriad.zirmeto.core.checkpoint.SpeechGateState
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.requireUser
 import java.io.File
@@ -12,6 +13,12 @@ import java.security.MessageDigest
 interface FrameProbabilityVad : AutoCloseable {
     fun probability(frame512: FloatArray): Float
     fun reset()
+
+    /** The history before the next frame, or null when this detector cannot continue from one. */
+    fun state(): FloatArray? = null
+
+    /** Continues from a [state] of the same detector. */
+    fun restore(state: FloatArray): Unit = throw UnsupportedOperationException("This detector keeps no state")
 }
 
 /**
@@ -47,6 +54,17 @@ class SileroFrameVad(
         if (h != 0L) SileroFrameVadNative.nativeReset(h)
     }
 
+    override fun state(): FloatArray {
+        check(handle != 0L) { "SileroFrameVad is closed" }
+        return FloatArray(SpeechGateState.DETECTOR_FLOATS).also { SileroFrameVadNative.nativeState(handle, it) }
+    }
+
+    override fun restore(state: FloatArray) {
+        check(handle != 0L) { "SileroFrameVad is closed" }
+        require(state.size == SpeechGateState.DETECTOR_FLOATS) { "Not a Silero VAD state" }
+        SileroFrameVadNative.nativeRestore(handle, state)
+    }
+
     override fun close() {
         val h = handle
         handle = 0L
@@ -76,6 +94,10 @@ internal object SileroFrameVadNative {
     @JvmStatic external fun nativeProbability(handle: Long, frame: FloatArray): Float
 
     @JvmStatic external fun nativeReset(handle: Long)
+
+    @JvmStatic external fun nativeState(handle: Long, state: FloatArray)
+
+    @JvmStatic external fun nativeRestore(handle: Long, state: FloatArray)
 
     @JvmStatic external fun nativeClose(handle: Long)
 }

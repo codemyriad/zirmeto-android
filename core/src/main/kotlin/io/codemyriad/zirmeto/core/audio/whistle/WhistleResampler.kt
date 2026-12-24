@@ -7,9 +7,15 @@ package io.codemyriad.zirmeto.core.audio.whistle
  *
  * Buffers are bounded independently of the track and decoder block sizes. [sink] borrows its array only during
  * the call and must copy any samples it retains. A sink failure aborts this instance; construct a new one to retry.
+ * The first [skip] output samples are not passed on. At 48 kHz they are not computed either: each output depends only
+ * on its own window of input, so the ones after them are the same.
  * This stage never high-passes recognizer PCM and does not change the legacy Parakeet resampler.
  */
-class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int) -> Unit) {
+class WhistleResampler(
+    private val rate: Int,
+    private var skip: Long = 0L,
+    private val sink: (FloatArray, Int) -> Unit,
+) {
     init { require(rate == INPUT_RATE || rate == OUTPUT_RATE) { "Whistle requires mono 16 or 48 kHz PCM" } }
 
     private val output = FloatArray(if (rate == INPUT_RATE) OUTPUT_BLOCK else 0)
@@ -27,7 +33,10 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         require(size in 0..samples.size)
         failed = true
         if (rate == OUTPUT_RATE) {
-            if (size > 0) sink(samples, size)
+            val drop = minOf(skip, size.toLong()).toInt()
+            skip -= drop
+            if (drop == 0 && size > 0) sink(samples, size)
+            if (drop in 1 until size) sink(samples.copyOfRange(drop, size), size - drop)
         } else {
             var offset = 0
             while (offset < size) {
@@ -58,6 +67,11 @@ class WhistleResampler(private val rate: Int, private val sink: (FloatArray, Int
         val block = buffer
         val taps = coefficients
         var end = TAPS - 1
+        if (skip > 0) {
+            val drop = minOf(skip, (buffered - 1L - end) / DECIMATION + 1).toInt()
+            skip -= drop
+            end += drop * DECIMATION
+        }
         // Four independent centres share each coefficient. Each sum keeps the specified tap order.
         while (end + LAST_OFFSET < buffered && used <= OUTPUT_BLOCK - PARALLEL_OUTPUTS) {
             var a = 0.0
