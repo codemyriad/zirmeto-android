@@ -10,6 +10,7 @@ import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.core.library.AudioKind
 import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.models.ModelPart
+import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.data.AppPaths
 import io.codemyriad.zirmeto.data.ZirmetoDispatchers
 import io.codemyriad.zirmeto.data.jobs.ClaimOutcome
@@ -218,7 +219,7 @@ class AppGraphTest {
         }
         assertEquals(DocumentState.OK, sealed.documentState)
         assertEquals(1_000L, sealed.meetingTime?.instant?.toEpochMilli())
-        storage.adopt(id, Adoption(named.labels, emptyMap(), generation = 0, finalizationMs = 1_234))
+        storage.adopt(id, Adoption(named.labels, emptyMap(), generation = 0, finalizationMs = 1_234, speed = 3_750))
 
         val row = requireNotNull(catalogue.database.notes().note(id))
         assertEquals(AudioKind.DOCUMENT, row.audioKind)
@@ -227,6 +228,7 @@ class AppGraphTest {
         assertFalse(File(paths.note(id), "capture.opus").exists())
         assertNull(catalogue.jobs.job(id))
         assertEquals(1_234L, graph.settings.finalizationMs.first())
+        assertEquals(3_750L, graph.settings.speed(SpeechModel.PARAKEET).first())
         assertNotNull(withContext(Dispatchers.IO) { storage.existingDocumentBlocking(id) })
     }
 

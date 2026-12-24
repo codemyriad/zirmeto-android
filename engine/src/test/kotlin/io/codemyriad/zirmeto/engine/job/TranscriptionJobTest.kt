@@ -407,6 +407,26 @@ class TranscriptionJobTest {
         assertEquals(backend, stopped.provenance().getJSONObject("x-speakerDiarization").getString("backend"))
     }
 
+    @Test fun onlyALongJobWithoutAPauseReportsItsSpeed() = runBlocking {
+        val whole = Harness(source = "source.mp3", totalMs = 200_000, speechModel = SpeechModel.COHERE_NANO)
+        assertEquals(JobOutcome.Done, whole.run().first)
+        val measured = whole.storage.adoptions.single()
+        assertEquals(SpeechModel.COHERE_NANO, measured.speechModel)
+        assertTrue("${measured.speed}", requireNotNull(measured.speed) > 0)
+
+        val short = Harness(source = "source.mp3")
+        assertEquals(JobOutcome.Done, short.run().first)
+        assertNull(short.storage.adoptions.single().speed)
+
+        val stopped = Harness(source = "source.mp3", totalMs = 200_000)
+        val first = stopped.job()
+        stopped.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), stopped.run(first).first)
+        stopped.script.beforeDecode = {}
+        assertEquals(JobOutcome.Done, stopped.run().first)
+        assertNull(stopped.storage.adoptions.single().speed)
+    }
+
     @Test fun stopAtAWindowThenResumeEqualsAnUninterruptedRun() = runBlocking {
         val whole = Harness(source = "source.mp3").also { assertEquals(JobOutcome.Done, it.run().first) }
 

@@ -4,6 +4,7 @@ import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.ProcessingPaused
 import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.asr.CohereFinalProfile
+import io.codemyriad.zirmeto.core.asr.JobSpeed
 import io.codemyriad.zirmeto.core.asr.TranscriptionProgress.Stage
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.audio.PcmAudio
@@ -170,7 +171,7 @@ class TranscriptionJob(
             val draft = onInference { attribute(decoded) }
             val matched = matchVoices(prepared, decoded, draft)
             val sealed = onInference { seal(prepared, decoded, draft, matched) }
-            return adopt(sealed, began)
+            return adopt(sealed, decoded, began)
         } finally {
             // The inference block has ended here (withContext waits for it), so closing the clips cannot race it.
             current?.clips?.close()
@@ -631,7 +632,7 @@ class TranscriptionJob(
             it.close()
         }
         val analysis = run.diarizer?.let { SpeakerAttribution.Analysis(it.turns, it.elapsedMs, it.reportedThreads) }
-        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis)
+        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis, durationMs)
     }
 
     private fun release(run: Run, keepClips: Boolean) {
@@ -832,14 +833,25 @@ class TranscriptionJob(
      * the complete checkpoint stays. Once adopt starts it runs to its end ([NonCancellable]). A failed adopt ends
      * [JobOutcome.AdoptPending], never Failed: the marker and the sealed file stay for the coordinator (section 5.3).
      */
-    private suspend fun adopt(sealed: Sealed, began: Long): JobOutcome {
+    private suspend fun adopt(sealed: Sealed, decoded: Decoded, began: Long): JobOutcome {
         if (stopReason.get() != null) {
             withContext(env.io) { storage.discardSealedBlocking(noteId) }
             throw ProcessingPaused()
         }
         currentCoroutineContext().ensureActive()
-        val finalizationMs = (env.nanoTime() - began) / NANOS_PER_MS
-        val adoption = Adoption(sealed.labels, sealed.names.remembered, sealed.names.generation, finalizationMs)
+        val now = env.nanoTime()
+        val adoption = Adoption(
+            sealed.labels,
+            sealed.names.remembered,
+            sealed.names.generation,
+            finalizationMs = (now - began) / NANOS_PER_MS,
+            speechModel = speechModel,
+            speed = JobSpeed.measured(
+                decoded.durationMs,
+                (now - decoded.run.began) / NANOS_PER_MS,
+                unbroken = decoded.run.resumed == null,
+            ),
+        )
         adopting = true
         return withContext(NonCancellable + env.io) {
             try {
@@ -1042,6 +1054,7 @@ class TranscriptionJob(
         val inferenceMs: Long,
         val segmentation: String,
         val analysis: SpeakerAttribution.Analysis?,
+        val durationMs: Long,
     )
 
     /** Step 6: the closed names, the merged transcript and its provenance records. */
