@@ -79,21 +79,26 @@ class AppOpusStreamTest {
         }
     }
 
-    private fun finished(file: File, start: Long = 0, decoder: OpusPacketDecoder = FakeDecoder()): FloatArray {
+    private fun finished(
+        file: File,
+        start: Long = 0,
+        decoder: OpusPacketDecoder = FakeDecoder(),
+        included: Boolean = true,
+    ): FloatArray {
         val sink = Sink()
         val info = OggOpus.scan(file).also { it.digest() }
-        assertTrue(AppOpusStream.decode(file, info, { decoder }, start, sink) { _, _ -> })
+        assertTrue(AppOpusStream.decode(file, info, { decoder }, start, included, sink) { _, _ -> })
         return sink.all
     }
 
     /** The whole stream decoded in one array, cut by hand, then resampled in one call. */
-    private fun expected(samples: Int, packets: Int = PACKETS): FloatArray {
+    private fun expected(samples: Int, included: Boolean, packets: Int = PACKETS): FloatArray {
         val decoder = FakeDecoder()
         val pcm = ShortArray(5760)
         val raw = ArrayList<Float>()
         repeat(packets) { index -> repeat(decoder.decode(packet(index), pcm)) { raw += pcm[it] / 32_768f } }
         val sink = Sink()
-        DecoderResampler(48_000, 0, 0, true, sink).apply {
+        DecoderResampler(48_000, 0, 0, included, sink).apply {
             push(raw.subList(PRE_SKIP, PRE_SKIP + samples).toFloatArray(), 0, samples)
             finish()
         }
@@ -104,8 +109,11 @@ class AppOpusStreamTest {
         // The last packet ends one sample in, in the middle, and exactly at its end.
         val total = (0 until PACKETS).sumOf { OggOpus.packetSamples(packet(it)) } - PRE_SKIP
         for (samples in listOf(total, total - 1, total - 480, total - 959)) {
-            val audio = finished(recording(samples.toLong()))
-            assertArrayEquals("$samples samples", expected(samples), audio, 0f)
+            val file = recording(samples.toLong())
+            for (included in MODELS) {
+                val audio = finished(file, included = included)
+                assertArrayEquals("$samples samples, included $included", expected(samples, included), audio, 0f)
+            }
         }
     }
 
@@ -125,20 +133,23 @@ class AppOpusStreamTest {
 
     @Test fun aResumeGivesTheRestOfTheSameAudio() {
         val file = recording(SAMPLES)
-        val whole = finished(file)
-        for (start in listOf(1L, 319L, 320L, 5_000L, whole.size - 1L)) {
-            assertArrayEquals("from $start", whole.copyOfRange(start.toInt(), whole.size), finished(file, start), 0f)
+        for (included in MODELS) {
+            val whole = finished(file, included = included)
+            for (start in listOf(1L, 319L, 320L, 5_000L, whole.size - 1L)) {
+                val rest = finished(file, start, included = included)
+                assertArrayEquals("from $start, $included", whole.copyOfRange(start.toInt(), whole.size), rest, 0f)
+            }
         }
     }
 
     @Test fun aGrowingRecordingGivesTheFinishedAudio() {
         val bytes = recording(SAMPLES).readBytes()
-        val whole = finished(recording(SAMPLES))
-        for (start in listOf(0L, 777L)) {
+        for ((included, start) in MODELS.flatMap { listOf(it to 0L, it to 777L) }) {
+            val whole = finished(recording(SAMPLES), included = included)
             val growing = temp.newFile()
             val sink = Sink()
             val fake = FakeDecoder()
-            CommittedOggOpusDecoder(growing, true, start, 1) { fake }.use { reader ->
+            CommittedOggOpusDecoder(growing, included, start, 1) { fake }.use { reader ->
                 var at = 0
                 // Pieces that end inside pages, as a write in progress does.
                 while (at < bytes.size) {
@@ -151,7 +162,9 @@ class AppOpusStreamTest {
                 assertFalse(reader.corrupt)
             }
             val live = sink.all
-            assertTrue("Decoded only ${live.size}", live.size > whole.size - start - 2_000)
+            // Parakeet's resampler passes on whole blocks, so up to one more block can wait for the next page.
+            val waiting = if (included) 2_000 else 2_000 + PARAKEET_BLOCK
+            assertTrue("Decoded only ${live.size}, included $included", live.size > whole.size - start - waiting)
             assertArrayEquals(whole.copyOfRange(start.toInt(), start.toInt() + live.size), live, 0f)
             assertEquals(1, fake.closed)
         }
@@ -178,7 +191,7 @@ class AppOpusStreamTest {
         try {
             val error = assertThrows(UserFacingException::class.java) {
                 val interrupt = { _: FloatArray, _: Int -> Thread.currentThread().interrupt() }
-                AppOpusStream.decode(file, info, { decoder }, 0, interrupt) { _, _ -> }
+                AppOpusStream.decode(file, info, { decoder }, 0, true, interrupt) { _, _ -> }
             }
             assertEquals(Failure.CANCELLED, error.failure)
         } finally {
@@ -199,7 +212,7 @@ class AppOpusStreamTest {
         val file = recording(SAMPLES)
         val info = OggOpus.scan(file)
         val seen = ArrayList<Long>()
-        AppOpusStream.decode(file, info, { FakeDecoder() }, 0, Sink()) { at, duration ->
+        AppOpusStream.decode(file, info, { FakeDecoder() }, 0, true, Sink()) { at, duration ->
             seen += at
             assertEquals(info.durationMs, duration)
         }
@@ -224,11 +237,14 @@ class AppOpusStreamTest {
 
     /** Nothing may be passed on before the platform's decoder takes over. */
     private fun refused(file: File, decoders: OpusDecoderFactory): Boolean =
-        AppOpusStream.decode(file, OggOpus.scan(file), decoders, 0, { _, _ -> error("no audio") }) { _, _ ->
+        AppOpusStream.decode(file, OggOpus.scan(file), decoders, 0, false, { _, _ -> error("no audio") }) { _, _ ->
             error("no progress")
         }
 
     private companion object {
+        /** Cohere's conversion to 16 kHz, then Parakeet's. */
+        val MODELS = listOf(true, false)
+        const val PARAKEET_BLOCK = 4_096
         const val PRE_SKIP = 312
         const val PACKETS = 40
         const val SAMPLES = 39_000L

@@ -27,8 +27,8 @@ import java.nio.ByteOrder
 /**
  * Decode to 16 kHz mono, either as borrowed streaming blocks or a bounded retained recording.
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
- * [cacheDir] through [resolver]; a file uri is read in place. For the [included] model, a stream of the app's own
- * recordings goes to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * [cacheDir] through [resolver]; a file uri is read in place. A stream of the app's own recordings goes
+ * to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
@@ -98,9 +98,9 @@ class AudioDecoder(
 
     private fun decodeCompressed(file: File, onSamples: (FloatArray, Int) -> Unit, onProgress: (Long, Long?) -> Unit, retainPcm: Boolean, startSample: Long): PcmAudio {
         val opus = try { OggOpus.scan(file).also { it.digest() } } catch (_: Exception) { null }
-        if (included && !retainPcm && opus != null) {
+        if (!retainPcm && opus != null) {
             Limits.requireDuration(opus.durationMs, false)
-            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, onSamples, onProgress)) {
+            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, included, onSamples, onProgress)) {
                 return PcmAudio(FloatArray(0), Limits.ASR_RATE)
             }
         }

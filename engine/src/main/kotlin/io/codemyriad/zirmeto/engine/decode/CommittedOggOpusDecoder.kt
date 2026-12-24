@@ -42,7 +42,7 @@ interface CommittedPrefixDecoder : AutoCloseable {
 
 /**
  * Read-only committed Ogg Opus prefix decoder with the same decoder and [DecoderResampler] policy as [AudioDecoder]
- * (D-1124): the app's own Opus decoder ([AppOpusStream]) for its recordings when [included], else `MediaCodec`.
+ * (D-1124): the app's own Opus decoder ([AppOpusStream]) for its recordings, else `MediaCodec`.
  *
  * Reads only complete, CRC32-valid, non-EOS Ogg Opus pages via [OggOpusPrefixScanner] (`RandomAccessFile(..., "r")`),
  * staying [trailingPagesMargin] complete pages behind the writer head so decoder lookahead and resampler history
@@ -122,10 +122,8 @@ class CommittedOggOpusDecoder internal constructor(
         val tags = scanner.tags
         if (!chosen && head != null && tags != null) {
             chosen = true
-            if (included) {
-                own = AppOpusStream.open(head, tags, decoders, startSample) { samples, size ->
-                    emit(samples, size, receive)
-                }
+            own = AppOpusStream.open(head, tags, decoders, startSample, included) { samples, size ->
+                emit(samples, size, receive)
             }
         }
         receive = onSamples
