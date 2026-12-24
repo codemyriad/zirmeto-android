@@ -418,6 +418,11 @@ class TranscriptionJobTest {
         assertEquals(JobOutcome.Done, short.run().first)
         assertNull(short.storage.adoptions.single().speed)
 
+        val headStart = Harness(source = "source.mp3", totalMs = 200_000, speechModel = SpeechModel.COHERE_NANO)
+        headStart.script.reusedWork = true
+        assertEquals(JobOutcome.Done, headStart.run().first)
+        assertNull(headStart.storage.adoptions.single().speed)
+
         val stopped = Harness(source = "source.mp3", totalMs = 200_000)
         val first = stopped.job()
         stopped.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }

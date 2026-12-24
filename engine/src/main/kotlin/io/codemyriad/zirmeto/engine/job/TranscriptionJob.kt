@@ -632,7 +632,7 @@ class TranscriptionJob(
             it.close()
         }
         val analysis = run.diarizer?.let { SpeakerAttribution.Analysis(it.turns, it.elapsedMs, it.reportedThreads) }
-        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis, durationMs)
+        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis, durationMs, recognizer.reusedWork)
     }
 
     private fun release(run: Run, keepClips: Boolean) {
@@ -849,7 +849,7 @@ class TranscriptionJob(
             speed = JobSpeed.measured(
                 decoded.durationMs,
                 (now - decoded.run.began) / NANOS_PER_MS,
-                unbroken = decoded.run.resumed == null,
+                unbroken = decoded.run.resumed == null && !decoded.reusedWork,
             ),
         )
         adopting = true
@@ -1055,6 +1055,8 @@ class TranscriptionJob(
         val segmentation: String,
         val analysis: SpeakerAttribution.Analysis?,
         val durationMs: Long,
+        /** Some words came from a saved head start, without a checkpoint (Cohere keeps decoded spans). */
+        val reusedWork: Boolean,
     )
 
     /** Step 6: the closed names, the merged transcript and its provenance records. */
