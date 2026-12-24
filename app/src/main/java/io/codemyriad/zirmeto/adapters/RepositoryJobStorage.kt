@@ -110,8 +110,8 @@ class RepositoryJobStorage(
     /**
      * [SealedAdopter.of]: the document, the row and the cache, a dirty title, the pending prints with the draft's
      * Remember choices (`VoiceRepository.adoptPending` enrols them, so [Adoption.remembered] needs no second
-     * enrolment), then `work/` and the draft names in memory. Then the finalization estimate. Any step that did not
-     * finish throws, so the job ends `AdoptPending` and the marker stays for the next try.
+     * enrolment), then `work/` and the draft names in memory. Then the finalization estimate and the speed of the job.
+     * Any step that did not finish throws, so the job ends `AdoptPending` and the marker stays for the next try.
      */
     override suspend fun adopt(noteId: String, adoption: Adoption) {
         when (val outcome = adopter.adopt(noteId)) {
@@ -121,6 +121,7 @@ class RepositoryJobStorage(
         if (checkpoints.sealedMarker(noteId)) throw IOException("Adopt of $noteId did not finish; the marker stays")
         gate.open(noteId)
         settings.recordFinalization(adoption.finalizationMs)
+        adoption.speed?.let { settings.recordSpeed(adoption.speechModel, it) }
     }
 
     private fun row(noteId: String) = notes.rowBlocking(noteId) ?: throw FileNotFoundException("No note $noteId")

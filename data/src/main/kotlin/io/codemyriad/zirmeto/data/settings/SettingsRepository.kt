@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.codemyriad.zirmeto.core.asr.JobSpeed
 import io.codemyriad.zirmeto.core.asr.TranscriptionMode
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
@@ -275,6 +276,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         return estimate
     }
 
+    /** How fast whole jobs with [model] ran on this phone (`JobSpeed`), or null before the first one that counts. */
+    fun speed(model: SpeechModel): Flow<Long?> = key(Keys.speed(model))
+
+    /** Folds the speed of one finished job into the one kept for [model]. */
+    suspend fun recordSpeed(model: SpeechModel, measured: Long) {
+        store.edit { prefs -> prefs[Keys.speed(model)] = JobSpeed.folded(prefs[Keys.speed(model)], measured) }
+    }
+
     /** The queue hold, or null when the queue may start its next job. An unknown stored value reads as no hold. */
     val queueHold: Flow<QueueHold?> = preferences.map { hold(it) }.distinctUntilChanged()
 
@@ -530,6 +539,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val VOICES_CONSENT_AT = longPreferencesKey("models.voicesConsentAt")
         val DECLINED_AT = longPreferencesKey("models.declinedAt")
         val FINALIZATION_MS = longPreferencesKey("processing.finalizationMs")
+
+        /** One key for each speech model, by its stored setting. */
+        fun speed(model: SpeechModel) = longPreferencesKey("processing.speed.${model.setting}")
         val QUEUE_HOLD = stringPreferencesKey("queue.hold")
         val LAST_FORMAT = stringPreferencesKey("recording.lastFormat")
         val RECOVERED_ACK = longPreferencesKey("notices.recoveredAck")
