@@ -7,7 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The recognizer configuration 0.1.0 used, unchanged: decoding results depend on every value. */
+/** The recognizer configuration 0.1.0 used, except for the threads: decoding results depend on the other values. */
 class ParakeetDecoderConfigTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -19,7 +19,7 @@ class ParakeetDecoderConfigTest {
     )
 
     @Test fun configMatchesTheZeroOneRecognizer() {
-        val config = ParakeetDecoder.config(files)
+        val config = ParakeetDecoder.config(files, threads = 3)
         assertEquals(16000, config.featConfig.sampleRate)
         assertEquals(128, config.featConfig.featureDim)
         assertEquals(0f, config.featConfig.dither)
@@ -30,9 +30,34 @@ class ParakeetDecoderConfigTest {
             assertEquals("/m/tokens.txt", tokens)
             assertEquals("nemo_transducer", modelType)
             assertEquals("cpu", provider)
-            assertEquals(2, numThreads)
+            assertEquals(3, numThreads)
         }
         assertEquals("greedy_search", config.decodingMethod)
+    }
+
+    @Test fun threadsCountOnlyTheFastCores() {
+        fun cores(name: String, vararg capacities: Int?): Int {
+            val sys = folder.newFolder(name)
+            capacities.forEachIndexed { index, capacity ->
+                val cpu = sys.resolve("cpu$index").apply { mkdirs() }
+                capacity?.let { cpu.resolve("cpu_capacity").writeText("$it\n") }
+            }
+            sys.resolve("cpufreq").mkdirs()
+            return ParakeetDecoder.threads(sys)
+        }
+        // Two fast cores and six small ones, as in many low-cost phones.
+        assertEquals(2, cores("two-fast", 400, 400, 400, 400, 400, 400, 1024, 1024))
+        assertEquals(4, cores("pixel-6", 124, 124, 124, 124, 427, 427, 1024, 1024))
+        assertEquals(4, cores("pixel-9-pro", 188, 188, 188, 188, 731, 731, 731, 1024))
+        // Six fast cores still get four threads.
+        assertEquals(4, cores("pixel-10", 207, 207, 824, 824, 824, 825, 825, 1024))
+        assertEquals(3, cores("three-fast", 300, 300, 300, 300, 300, 700, 700, 1024))
+        assertEquals(2, cores("one-fast", 300, 300, 300, 1024))
+        // No small cores: two threads were as fast as four.
+        assertEquals(2, cores("galaxy-s25", 765, 765, 765, 765, 765, 765, 1024, 1024))
+        assertEquals(2, cores("all-equal", 1024, 1024, 1024, 1024))
+        assertEquals(2, cores("hidden", null, null, null, null))
+        assertEquals(2, ParakeetDecoder.threads(folder.root.resolve("none")))
     }
 
     @Test fun presentNeedsEveryFile() {

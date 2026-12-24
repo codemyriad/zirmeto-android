@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.format.TimedWord
 import io.codemyriad.zirmeto.core.requireUser
 import java.io.File
+import java.io.IOException
 
 /** The files of an installed Parakeet TDT transducer: three ONNX graphs and the token table. */
 data class ParakeetFiles(val encoder: String, val decoder: String, val joiner: String, val tokens: String) {
@@ -24,7 +25,30 @@ data class ParakeetFiles(val encoder: String, val decoder: String, val joiner: S
  */
 class ParakeetDecoder(models: ParakeetFiles) : NativeWordDecoder {
     companion object {
-        fun config(models: ParakeetFiles) = OfflineRecognizerConfig(
+        private const val MIN_THREADS = 2
+        private const val MAX_THREADS = 4
+        private const val FAST_CORE = 1.5
+        private val CPU = Regex("cpu[0-9]+")
+
+        /**
+         * One thread for each fast core, from 2 to 4. Every step waits for its slowest thread, so a thread on a small
+         * core makes the whole transcription slower. A fast core has more than 1.5 times the capacity of the slowest
+         * one, as the kernel reports it. Two threads where the cores are alike or the kernel does not tell: phones
+         * without small cores were no faster with four.
+         */
+        fun threads(root: File = File("/sys/devices/system/cpu")): Int {
+            val capacities = root.listFiles { file -> file.name.matches(CPU) }.orEmpty().mapNotNull { cpu ->
+                try {
+                    File(cpu, "cpu_capacity").readText().trim().toIntOrNull()
+                } catch (_: IOException) {
+                    null
+                }
+            }
+            val slowest = capacities.minOrNull() ?: return MIN_THREADS
+            return capacities.count { it > slowest * FAST_CORE }.coerceIn(MIN_THREADS, MAX_THREADS)
+        }
+
+        fun config(models: ParakeetFiles, threads: Int = threads()) = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = 16000, featureDim = 128, dither = 0f),
             modelConfig = OfflineModelConfig(
                 transducer = OfflineTransducerModelConfig(
@@ -35,7 +59,7 @@ class ParakeetDecoder(models: ParakeetFiles) : NativeWordDecoder {
                 tokens = models.tokens,
                 modelType = "nemo_transducer",
                 provider = "cpu",
-                numThreads = 2,
+                numThreads = threads,
             ),
             decodingMethod = "greedy_search",
         )
