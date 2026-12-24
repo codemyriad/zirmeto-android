@@ -9,6 +9,12 @@ class TurnHistory(restored: List<SpeakerTurn> = emptyList()) {
 
     val turns: List<SpeakerTurn> get() = history.toList()
 
+    /** The turns so far between [startMs] and [endMs], each relative to [startMs]. */
+    fun between(startMs: Long, endMs: Long): List<SpeakerTurn> =
+        history.map {
+            it.copy(startMs = maxOf(it.startMs, startMs) - startMs, endMs = minOf(it.endMs, endMs) - startMs)
+        }.filter { it.endMs > it.startMs }
+
     /** Adds the turns [found] in the window that starts at [startMs], each relative to that start. */
     fun add(found: List<SpeakerTurn>, startMs: Long, overlapping: Boolean) {
         val cut = startMs + SpeakerBudget.sharedPrefixMs(startMs, overlapping)
