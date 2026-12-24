@@ -16,6 +16,7 @@ import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
+import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import io.codemyriad.zirmeto.engine.decode.CommittedPrefixDecoder
@@ -332,13 +333,37 @@ class RecordingPrecomputerEquivalenceTest {
             style = style,
         ).run()
 
-    private fun assertEquivalentSealedOutputs(batch: Lane, pre: Lane) {
+    /** Touching turns of one speaker are one turn. */
+    private fun joined(turns: List<SpeakerTurn>): List<SpeakerTurn> = turns.fold(emptyList()) { done, turn ->
+        val last = done.lastOrNull()
+        if (last?.speaker == turn.speaker && last.endMs == turn.startMs) {
+            done.dropLast(1) + last.copy(endMs = turn.endMs)
+        } else {
+            done + turn
+        }
+    }
+
+    private fun assertEquivalentSealedOutputs(batch: Lane, pre: Lane, sameTurns: Boolean = true) {
         val preDoc = ZirmetoDocument.read(pre.storage.sealTarget(pre.noteId))
         val batchDoc = ZirmetoDocument.read(batch.storage.sealTarget(batch.noteId))
         assertEquals(batchDoc.selected(null)!!.transcript!!.language, preDoc.selected(null)!!.transcript!!.language)
         assertEquals(batchDoc.selected(null)!!.transcript!!.words, preDoc.selected(null)!!.transcript!!.words)
-        assertEquals(diarizationCounts(batchDoc), diarizationCounts(preDoc))
-        assertEquals(batch.script.diarizers.last().turns, pre.script.diarizers.last().turns)
+        val batchTurns = batch.script.diarizers.last().turns
+        val preTurns = pre.script.diarizers.last().turns
+        if (sameTurns) {
+            assertEquals(diarizationCounts(batchDoc), diarizationCounts(preDoc))
+            assertEquals(batchTurns, preTurns)
+        } else {
+            assertEquals(diarizationCounts(batchDoc).second, diarizationCounts(preDoc).second)
+            // A finished track also has turns in the pauses, where a recording made no speaker call.
+            val whole = joined(batchTurns)
+            for (turn in joined(preTurns)) {
+                assertTrue(
+                    "$turn is not in $whole",
+                    whole.any { it.speaker == turn.speaker && it.startMs <= turn.startMs && it.endMs >= turn.endMs },
+                )
+            }
+        }
         assertEquals(speakerLabels(batchDoc), speakerLabels(preDoc))
         assertEquals(batch.voices.pendingFile!!.prints.keys, pre.voices.pendingFile!!.prints.keys)
         batch.voices.pendingFile!!.prints.forEach { (speaker, expectedPrint) ->
@@ -456,17 +481,18 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(JobOutcome.Done, runBatchJob(batch, model, engines, preference))
         assertEquals(listOf(false, false), cold.verbatimRuns)
         assertEquals(2, cold.runs.size)
-        assertEquals(listOf(false, false), batch.script.diarizers.single().overlaps)
+        // Batch follows the whole 21 s track in one call. The recording made one call for each phrase.
+        assertEquals(listOf(false), batch.script.diarizers.single().overlaps)
         assertTrue(live.runs.single().contentEquals(cold.runs.first()))
         assertTrue(warm.runs.single().contentEquals(cold.runs.last()))
-        assertEquivalentSealedOutputs(batch, pre)
+        assertEquivalentSealedOutputs(batch, pre, sameTurns = false)
         for (lane in listOf(pre, batch)) {
             val doc = ZirmetoDocument.read(lane.storage.sealTarget(lane.noteId))
             val speech = doc.manifest!!.getJSONObject("provenance").getJSONObject("speechToText")
             val record = speech.getJSONObject(doc.defaultId!!)
             assertEquals("cohere-vad-final-v1", record.getString("x-recognitionProfile"))
             assertEquals(
-                "desktop Silero SpeechGate segments, persistent Sortformer speaker cache",
+                "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
                 record.getString("x-incrementalDiarization"),
             )
         }
@@ -515,7 +541,7 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals("The later complete phrases are reused", 2, warm.runs.size)
         val cold = newLane("partial-cold", "note", audio, model, "diar_pair_")
         assertEquals(JobOutcome.Done, runBatchJob(cold, model, cohereEngines(cold, track, FakeTranscribe())))
-        assertEquivalentSealedOutputs(cold, lane)
+        assertEquivalentSealedOutputs(cold, lane, sameTurns = false)
     }
 
     @Test fun cohereWaitsAtBadCrcAndCaptureCanSealWhilePreviewIsStalled() = runBlocking {

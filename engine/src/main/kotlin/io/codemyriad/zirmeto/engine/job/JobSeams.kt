@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.engine.job
 
+import io.codemyriad.zirmeto.core.asr.CohereSpan
 import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmSource
 import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
@@ -64,6 +65,8 @@ interface Recognizer : AutoCloseable {
         val onProgress: (Parakeet.Progress) -> Unit,
         val checkReplayActive: () -> Unit = {},
         val onCheckpoint: () -> Unit = {},
+        // A finished recording offers its whole track before the first onChunk. Live audio has no look-ahead to offer.
+        val onTrack: (SpeechTrack) -> Unit = {},
         val recordingJob: Job? = null,
         // Both modes can abort a native call. Only recordingJob selects live audio and cache writes.
         val cancellationJob: Job? = recordingJob,
@@ -99,11 +102,31 @@ interface StreamingDiarizer : AutoCloseable {
      */
     fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn>
 
+    /** End of the track audio already followed by [processTrack], or null when only speech windows were processed. */
+    val trackSamples: Long? get() = null
+
+    /**
+     * Follows continuous 16 kHz track [audio] from [startSample]. Only the first [keep] samples count: the rest is
+     * look-ahead, which the next call supplies again. Adds the turns to [turns].
+     */
+    fun processTrack(audio: PcmAudio, startSample: Long, keep: Int)
+
     /** The `diarizer` member of checkpoint.json. */
     fun checkpoint(): DiarizerState
 
     override fun close()
 }
+
+/**
+ * A finished 16 kHz track of [samples] samples: its speech [spans] in order, and [read] for `[start, end)`. The words
+ * up to [doneSample] came from a checkpoint.
+ */
+class SpeechTrack(
+    val spans: List<CohereSpan>,
+    val samples: Long,
+    val doneSample: Long,
+    val read: (start: Long, end: Long) -> FloatArray,
+)
 
 /** Opens a [StreamingDiarizer] over the installed diarizer model. */
 fun interface DiarizerFactory {

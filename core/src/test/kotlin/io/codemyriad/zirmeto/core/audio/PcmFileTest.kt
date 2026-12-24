@@ -22,6 +22,25 @@ class PcmFileTest {
         assertFalse(file.exists())
     }
 
+    @Test fun twoThreadsCanReadDifferentWindowsAtOnce() {
+        val samples = FloatArray(400_000) { it.toFloat() }
+        PcmFile(File.createTempFile("pcm-test", ".pcm")).use { audio ->
+            audio.append(samples, samples.size)
+            val wrong = java.util.concurrent.atomic.AtomicInteger()
+            val readers = listOf(0, 200_000).map { base ->
+                kotlin.concurrent.thread {
+                    repeat(300) { i ->
+                        val start = base + i * 100
+                        val expected = samples.copyOfRange(start, start + 100_000)
+                        if (!audio.read(start, 100_000).contentEquals(expected)) wrong.incrementAndGet()
+                    }
+                }
+            }
+            readers.forEach { it.join() }
+            assertEquals(0, wrong.get())
+        }
+    }
+
     @Test fun bulkPcmPreservesLittleEndianSamplesAndWindowOffsets() {
         val file = File.createTempFile("pcm-test", ".pcm")
         val samples = FloatArray(240_009) { (it % 256 - 128) / 128f }

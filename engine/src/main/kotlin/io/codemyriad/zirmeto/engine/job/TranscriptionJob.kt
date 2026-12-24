@@ -38,6 +38,7 @@ import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
 import io.codemyriad.zirmeto.core.speakers.VoiceMatcher
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
+import io.codemyriad.zirmeto.engine.speakers.TrackSpeakers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -466,6 +467,7 @@ class TranscriptionJob(
                 emit(JobEvent.WindowDone(progress.doneMs, progress.totalMs, progress.words))
             },
             onCheckpoint = onCheckpoint,
+            onTrack = { run.track = it },
         )
     }
 
@@ -521,7 +523,8 @@ class TranscriptionJob(
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
             val diarizer = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
             val overlapping = speechModel.overlappingWindows
-            val found = diarizer.process(chunk, startMs, overlapping)
+            val speakers = run.trackSpeakers ?: run.track?.let { TrackSpeakers(it, diarizer) }.also { run.trackSpeakers = it }
+            val found = speakers?.window(chunk, startMs, ::checkActive) ?: diarizer.process(chunk, startMs, overlapping)
             val assigned = if (found.isEmpty()) {
                 oneVoice(run, words).words
             } else {
@@ -676,7 +679,8 @@ class TranscriptionJob(
         val diarization = if (analysis == null || analysis.turns.isEmpty() || transcript.words.isEmpty()) {
             null
         } else {
-            JobProvenance.diarization(transcript.words, analysis, recognition, speechModel)
+            val followedTrack = decoded.run.trackSpeakers != null
+            JobProvenance.diarization(transcript.words, analysis, recognition, speechModel, followedTrack)
         }
         checkActive()
         val matching = diarization != null && decoded.run.printsReady
@@ -1032,6 +1036,8 @@ class TranscriptionJob(
         val initialTotalMs: Long get() = resumed?.durationMs?.takeIf { it > 0 } ?: prepared.knownMs ?: 0L
         var encoder: OpusSink? = null
         var diarizer: StreamingDiarizer? = null
+        var track: SpeechTrack? = null
+        var trackSpeakers: TrackSpeakers? = null
         var speakerFailure = false
         var previousSaved = -1L
         var lastReading = Long.MIN_VALUE / 2

@@ -42,11 +42,16 @@ object JobProvenance {
         analysis: SpeakerAttribution.Analysis,
         recognition: JSONObject,
         speechModel: SpeechModel = SpeechModel.PARAKEET,
+        followedTrack: Boolean = false,
     ): JSONObject =
         SpeakerAttribution.record(words, analysis, recognition, null)
             .put(
                 "x-incrementalDiarization",
-                if (speechModel.overlappingWindows) INCREMENTAL_DIARIZATION else SPEECH_GATE_DIARIZATION,
+                when {
+                    followedTrack -> TRACK_DIARIZATION
+                    speechModel.overlappingWindows -> INCREMENTAL_DIARIZATION
+                    else -> SPEECH_GATE_DIARIZATION
+                },
             )
 
     /**
@@ -104,6 +109,9 @@ object JobProvenance {
         .put("device", "Android CPU")
         .put("source", "recording")
         .put("version", "sherpa-onnx 1.13.7; model revision ${ModelCatalog.PARAKEET_REVISION}")
+
+    private const val TRACK_DIARIZATION =
+        "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache"
 
     private const val SPEECH_GATE_DIARIZATION = "desktop Silero SpeechGate segments, persistent Sortformer speaker cache"
     private const val PRINT_MODEL_NAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k"
