@@ -46,7 +46,11 @@ class TurnHistoryTest {
     }
 
     @Test fun turnsInsideAStretchAreCutToItAndRelativeToItsStart() {
-        val turns = listOf(SpeakerTurn(20_000, 26_300, 1), SpeakerTurn(26_300, 28_000, 0), SpeakerTurn(26_810, 27_500, 2))
+        val turns = listOf(
+            SpeakerTurn(20_000, 26_300, 1),
+            SpeakerTurn(26_300, 28_000, 0),
+            SpeakerTurn(26_810, 27_500, 2),
+        )
         val history = TurnHistory(turns)
         assertEquals(
             listOf(SpeakerTurn(0, 300, 1), SpeakerTurn(300, 810, 0)),
