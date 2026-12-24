@@ -632,7 +632,15 @@ class TranscriptionJob(
             it.close()
         }
         val analysis = run.diarizer?.let { SpeakerAttribution.Analysis(it.turns, it.elapsedMs, it.reportedThreads) }
-        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis, durationMs, recognizer.reusedWork)
+        return Decoded(
+            run,
+            transcript,
+            inferenceMs,
+            recognizer.segmentation,
+            analysis,
+            durationMs,
+            recognizer.reusedWork,
+        )
     }
 
     private fun release(run: Run, keepClips: Boolean) {
