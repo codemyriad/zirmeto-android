@@ -11,9 +11,9 @@ class TurnHistory(restored: List<SpeakerTurn> = emptyList()) {
 
     /** The turns so far between [startMs] and [endMs], each relative to [startMs]. */
     fun between(startMs: Long, endMs: Long): List<SpeakerTurn> =
-        history.filter { it.startMs < endMs && it.endMs > startMs }.map {
+        history.map {
             it.copy(startMs = maxOf(it.startMs, startMs) - startMs, endMs = minOf(it.endMs, endMs) - startMs)
-        }
+        }.filter { it.endMs > it.startMs }
 
     /** Adds the turns [found] in the window that starts at [startMs], each relative to that start. */
     fun add(found: List<SpeakerTurn>, startMs: Long, overlapping: Boolean) {
