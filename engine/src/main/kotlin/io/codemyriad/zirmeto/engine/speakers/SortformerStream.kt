@@ -94,18 +94,26 @@ class SortformerStream(
 
     val turns: List<SpeakerTurn> get() = history.turns
 
+    /**
+     * The turns of one window, relative to its start. A full window that overlaps the one before is a little longer than
+     * one model call, so the model skips the first 0.81 s. The turns there are those of the window before.
+     */
     fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
         require(audio.sampleRate == Limits.ASR_RATE && audio.durationMs <= 28_000)
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         val began = System.nanoTime()
-        val found = diarizer.processStreamingChunk(audio.samples).filter {
+        val skip = SpeakerBudget.repeatToSkip(audio.samples.size, startMs, overlapping)
+        val skipMs = skip * 1000L / Limits.ASR_RATE
+        val samples = if (skip == 0) audio.samples else audio.samples.copyOfRange(skip, audio.samples.size)
+        val fresh = diarizer.processStreamingChunk(samples).filter {
             it.start.isFinite() && it.end.isFinite() && it.speaker in 0 until SpeakerBudget.MAX_SPEAKERS
         }.map {
-            SpeakerTurn((it.start * 1000).toLong().coerceIn(0, audio.durationMs),
-                (it.end * 1000).toLong().coerceIn(0, audio.durationMs), it.speaker)
+            SpeakerTurn((skipMs + (it.start * 1000).toLong()).coerceIn(skipMs, audio.durationMs),
+                (skipMs + (it.end * 1000).toLong()).coerceIn(skipMs, audio.durationMs), it.speaker)
         }.filter { it.endMs > it.startMs }
         elapsedMs += (System.nanoTime() - began) / 1_000_000
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
+        val found = history.between(startMs, startMs + skipMs) + fresh
         history.add(found, startMs, overlapping)
         return found
     }
