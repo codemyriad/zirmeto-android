@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.engine.job
 
+import io.codemyriad.zirmeto.core.asr.CohereWords
 import io.codemyriad.zirmeto.core.asr.FileCohereRawCache
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
@@ -351,7 +352,7 @@ class RecordingPrecomputerEquivalenceTest {
         runtime: FakeTranscribe,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
     ): JobEngines {
-        val base = parakeetEngines(lane.script, track, 21)
+        val base = parakeetEngines(lane.script, track, track.size / Limits.ASR_RATE)
         return JobEngines(
             recognizers = CohereRecognizers(
                 style = style,
@@ -488,6 +489,31 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals("The closed phrase is not recognized again", 1, warm.runs.size)
         assertEquals(0, lane.storage.discardedCount)
         val cold = newLane("late-cold", "note", audio, model, "diar_pair_")
+        assertEquals(JobOutcome.Done, runBatchJob(cold, model, cohereEngines(cold, track, FakeTranscribe())))
+        assertEquivalentSealedOutputs(cold, lane)
+    }
+
+    @Test fun cohereDecodesAPartialLivePhraseAgainAtStop() = runBlocking {
+        val model = SpeechModel.COHERE_NANO
+        val packets = 60 * 50
+        val (audio, out, muxer) = openLiveOpus("partial.opus", packets)
+        val track = FloatArray(60 * Limits.ASR_RATE) { (it % 401) / 512f }
+        val lane = newLane("partial", "note", audio, model, "diar_pair_")
+        var calls = 0
+        val live = FakeTranscribe(
+            statusForPcm = { if (++calls == 2) CohereWords.STATUS_OUTPUT_TRUNCATED else 0 },
+            losesWords = true,
+        )
+        runSinglePassPrecompute(lane, audio, model, cohereEngines(lane, track, live), track)
+        assertTrue("The preview goes on after the partial phrase", live.runs.size > 3)
+        assertEquals(listOf(1), lane.storage.saved.map { it.recognition.cohere!!.completedGroups }.distinct())
+        finishLiveOpus(out, muxer, packets, packets + 1)
+
+        val warm = FakeTranscribe()
+        assertEquals(JobOutcome.Done, runBatchJob(lane, model, cohereEngines(lane, track, warm)))
+        assertTrue("The partial phrase is recognized again", warm.runs.any { it.contentEquals(live.runs[1]) })
+        assertEquals("The later complete phrases are reused", 2, warm.runs.size)
+        val cold = newLane("partial-cold", "note", audio, model, "diar_pair_")
         assertEquals(JobOutcome.Done, runBatchJob(cold, model, cohereEngines(cold, track, FakeTranscribe())))
         assertEquivalentSealedOutputs(cold, lane)
     }
