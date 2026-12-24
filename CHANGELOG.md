@@ -8,6 +8,10 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 ## [Unreleased]
 
+### Changed
+
+- Parakeet Ultra transcribes faster on phones with three or more fast cores, such as the Galaxy A54 and Pixel 6 to 10. It now uses one thread for each fast core, up to four, instead of always two.
+
 ## [0.4.2] - 2026-12-10
 
 Stable release, version code 60. The universal APK is `cassini-android-0.4.2.apk`; smaller packages end in `-arm64-v8a.apk` or `-x86_64.apk`. Requires Android 8.0 or later and a 64-bit device. The APKs use the existing release signing identity. Native sources, notices and checksums accompany them.
