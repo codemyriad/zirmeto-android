@@ -1,6 +1,6 @@
 # Native runtime
 
-Zirmeto uses two native libraries: a sherpa-onnx AAR that Zirmeto builds itself, and `libzirmeto_opus.so`. This file tells where they come from, how the repository pins them and how to build them from source.
+Zirmeto uses a sherpa-onnx AAR that Zirmeto builds itself, and two libraries built from libopus: `libzirmeto_opus.so` and `libzirmeto_opus_decoder.so`. This file tells where they come from, how the repository pins them and how to build them from source.
 
 ## The sherpa-onnx AAR
 
@@ -101,6 +101,17 @@ The GitHub release `native-sherpa-onnx-1.13.7-nemotron.1` (SHA-256 `d03a06f8…`
 The same pass that recognizes the words also encodes the Opus audio with libopus 1.5.2. `scripts/fetch-opus-source.sh` downloads the pinned source into `.tools/opus/source`, and `scripts/setup.sh` runs it. The `:engine` module compiles `libzirmeto_opus.so` from this source for arm64-v8a and x86_64 (`externalNativeBuild`, CMake 3.22.1, NDK 28.2.13676358, `engine/src/main/cpp/CMakeLists.txt`).
 
 Each variant, debug included, compiles with the CMake Release flags (`-O3 -DNDEBUG`). Thus the encoder gives the same output in each build. If the source is not there, the `checkOpusSource` task stops the build with the message "Missing libopus source … Run scripts/setup.sh."
+
+### The decoder of the app's own recordings
+
+`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it when a Cohere Transcribe 2 Nano job reads a recording that the app wrote: one channel, mapping family 0, no output gain, the vendor string `zirmeto-android/` and packets that `OggOpus.scan` can verify. All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
+
+- **Why it exists.** MediaCodec needs at least one exchange with another process for each 20 ms packet. On a Galaxy A56 it took 11 to 13 s to read five minutes of audio. libopus takes less than 1 s.
+- **Why fixed point.** Android's decoder is libopus in fixed point. The samples were equal on the Android 14 and 15 phones that we measured. They were different on a phone with Android 16. A floating-point build changed a word in a test transcript.
+- **Why a separate library.** The encoder must keep its floating-point build, and a CMake project can hold libopus only once. `ExternalProject_Add` configures the second build with the same NDK toolchain, ABI and Release flags.
+- **Two readers, one decoder.** `AudioDecoder` reads the finished file and `CommittedOggOpusDecoder` reads the recording while it grows. Both use `AppOpusStream`, so the work done during a recording agrees with the final job sample for sample. The decoder is chosen before the first sample and does not change. A packet that does not decode to its exact length stops the job.
+
+`OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator.
 
 ## Cohere Transcribe 2 Nano
 

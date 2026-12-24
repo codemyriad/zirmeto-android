@@ -1,0 +1,236 @@
+package io.codemyriad.zirmeto.engine.decode
+
+import io.codemyriad.zirmeto.core.Failure
+import io.codemyriad.zirmeto.core.UserFacingException
+import io.codemyriad.zirmeto.core.audio.DecoderResampler
+import io.codemyriad.zirmeto.core.format.OggOpus
+import io.codemyriad.zirmeto.core.format.ZirmetoDocument
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** The two readers of the app's own recordings, with a decoder that needs no native library. */
+class AppOpusStreamTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    /** Every sample depends on the packet and on all packets before it, as in a real Opus stream. */
+    private class FakeDecoder(private val refuse: Int = -1, private val shortBy: Int = 0) : OpusPacketDecoder {
+        private var state = 1
+        private var packets = 0
+        var closed = 0
+
+        override fun decode(packet: ByteArray, pcm: ShortArray): Int {
+            check(closed == 0)
+            if (packets++ == refuse) return if (shortBy > 0) OggOpus.packetSamples(packet) - shortBy else -4
+            packet.forEach { state = state * 31 + it }
+            val size = OggOpus.packetSamples(packet)
+            for (i in 0 until size) {
+                state = state * 1_103_515_245 + 12_345
+                pcm[i] = (state shr 16).toShort()
+            }
+            return size
+        }
+
+        override fun close() {
+            closed++
+        }
+    }
+
+    private fun head(channels: Int = 1) = ByteArray(19).also {
+        "OpusHead".toByteArray().copyInto(it)
+        it[8] = 1
+        it[9] = channels.toByte()
+        it[10] = PRE_SKIP.toByte()
+        it[11] = (PRE_SKIP shr 8).toByte()
+        OggOpus.put32(it, 12, 48_000)
+    }
+
+    /** 20 ms packets, with one of 10 ms and one of 60 ms among them. */
+    private fun packet(index: Int) = ByteArray(40 + index % 7) { ((index * 17 + it) and 0xff).toByte() }.also {
+        it[0] = when (index) {
+            5 -> 0x70
+            9 -> 0x58
+            else -> 0x78
+        }
+    }
+
+    private fun recording(samples: Long, packets: Int = PACKETS, headBytes: ByteArray = head(), finish: Boolean = true): File {
+        val file = temp.newFile()
+        file.outputStream().buffered().use { out ->
+            val muxer = OggOpus.LiveMuxer(out, headBytes, ZirmetoDocument.tagsPacket(emptyList()), serial = 7)
+            repeat(packets) { muxer.add(packet(it)) }
+            if (finish) muxer.finish(PRE_SKIP + samples)
+        }
+        return file
+    }
+
+    private class Sink : (FloatArray, Int) -> Unit {
+        private val parts = ArrayList<FloatArray>()
+        val all: FloatArray get() = parts.fold(FloatArray(0)) { all, part -> all + part }
+
+        override fun invoke(samples: FloatArray, size: Int) {
+            parts += samples.copyOf(size)
+        }
+    }
+
+    private fun finished(file: File, start: Long = 0, decoder: OpusPacketDecoder = FakeDecoder()): FloatArray {
+        val sink = Sink()
+        val info = OggOpus.scan(file).also { it.digest() }
+        assertTrue(AppOpusStream.decode(file, info, { decoder }, start, sink) { _, _ -> })
+        return sink.all
+    }
+
+    /** The whole stream decoded in one array, cut by hand, then resampled in one call. */
+    private fun expected(samples: Int, packets: Int = PACKETS): FloatArray {
+        val decoder = FakeDecoder()
+        val pcm = ShortArray(5760)
+        val raw = ArrayList<Float>()
+        repeat(packets) { index -> repeat(decoder.decode(packet(index), pcm)) { raw += pcm[it] / 32_768f } }
+        val sink = Sink()
+        DecoderResampler(48_000, 0, 0, true, sink).apply {
+            push(raw.subList(PRE_SKIP, PRE_SKIP + samples).toFloatArray(), 0, samples)
+            finish()
+        }
+        return sink.all
+    }
+
+    @Test fun removesThePreSkipAndTheEnd() {
+        // The last packet ends one sample in, in the middle, and exactly at its end.
+        val total = (0 until PACKETS).sumOf { OggOpus.packetSamples(packet(it)) } - PRE_SKIP
+        for (samples in listOf(total, total - 1, total - 480, total - 959)) {
+            val audio = finished(recording(samples.toLong()))
+            assertArrayEquals("$samples samples", expected(samples), audio, 0f)
+        }
+    }
+
+    @Test fun aPreSkipLongerThanAPacketIsRemovedInFull() {
+        val file = temp.newFile()
+        val long = head().also {
+            it[10] = (1500 and 255).toByte()
+            it[11] = (1500 shr 8).toByte()
+        }
+        file.outputStream().use { out ->
+            val muxer = OggOpus.LiveMuxer(out, long, ZirmetoDocument.tagsPacket(emptyList()))
+            repeat(4) { muxer.add(packet(it)) }
+            muxer.finish(null)
+        }
+        assertEquals((4 * 960 - 1500) / 3, finished(file).size)
+    }
+
+    @Test fun aResumeGivesTheRestOfTheSameAudio() {
+        val file = recording(SAMPLES)
+        val whole = finished(file)
+        for (start in listOf(1L, 319L, 320L, 5_000L, whole.size - 1L)) {
+            assertArrayEquals("from $start", whole.copyOfRange(start.toInt(), whole.size), finished(file, start), 0f)
+        }
+    }
+
+    @Test fun aGrowingRecordingGivesTheFinishedAudio() {
+        val bytes = recording(SAMPLES).readBytes()
+        val whole = finished(recording(SAMPLES))
+        for (start in listOf(0L, 777L)) {
+            val growing = temp.newFile()
+            val sink = Sink()
+            val fake = FakeDecoder()
+            CommittedOggOpusDecoder(growing, true, start, 1) { fake }.use { reader ->
+                var at = 0
+                // Pieces that end inside pages, as a write in progress does.
+                while (at < bytes.size) {
+                    val size = minOf(333, bytes.size - at)
+                    growing.appendBytes(bytes.copyOfRange(at, at + size))
+                    at += size
+                    reader.poll(sink)
+                }
+                assertTrue(reader.sawEos)
+                assertFalse(reader.corrupt)
+            }
+            val live = sink.all
+            assertTrue("Decoded only ${live.size}", live.size > whole.size - start - 2_000)
+            assertArrayEquals(whole.copyOfRange(start.toInt(), start.toInt() + live.size), live, 0f)
+            assertEquals(1, fake.closed)
+        }
+    }
+
+    @Test fun aPacketThatDoesNotDecodeFailsInsteadOfLeavingAGap() {
+        val file = recording(SAMPLES)
+        for (decoder in listOf(FakeDecoder(refuse = 12), FakeDecoder(refuse = 12, shortBy = 120))) {
+            val error = assertThrows(UserFacingException::class.java) { finished(file, decoder = decoder) }
+            assertEquals(Failure.AUDIO, error.failure)
+            assertEquals(1, decoder.closed)
+        }
+        val growing = FakeDecoder(refuse = 12)
+        CommittedOggOpusDecoder(file, true, 0, 1) { growing }.use { reader ->
+            assertThrows(UserFacingException::class.java) { while (reader.poll(Sink()) > 0) Unit }
+        }
+        assertEquals(1, growing.closed)
+    }
+
+    @Test fun cancellationStopsAndCloses() {
+        val file = recording(SAMPLES)
+        val decoder = FakeDecoder()
+        val info = OggOpus.scan(file)
+        try {
+            val error = assertThrows(UserFacingException::class.java) {
+                val interrupt = { _: FloatArray, _: Int -> Thread.currentThread().interrupt() }
+                AppOpusStream.decode(file, info, { decoder }, 0, interrupt) { _, _ -> }
+            }
+            assertEquals(Failure.CANCELLED, error.failure)
+        } finally {
+            assertTrue(Thread.interrupted())
+        }
+        assertEquals(1, decoder.closed)
+    }
+
+    @Test fun anEmptyRecordingFails() {
+        val decoder = FakeDecoder()
+        val file = recording(0, packets = 1)
+        val error = assertThrows(UserFacingException::class.java) { finished(file, decoder = decoder) }
+        assertEquals(Failure.EMPTY, error.failure)
+        assertEquals(1, decoder.closed)
+    }
+
+    @Test fun progressEndsAtTheDuration() {
+        val file = recording(SAMPLES)
+        val info = OggOpus.scan(file)
+        val seen = ArrayList<Long>()
+        AppOpusStream.decode(file, info, { FakeDecoder() }, 0, Sink()) { at, duration ->
+            seen += at
+            assertEquals(info.durationMs, duration)
+        }
+        assertEquals(seen.sorted(), seen)
+        assertEquals(info.durationMs, seen.last())
+    }
+
+    @Test fun otherAudioIsLeftToThePlatform() {
+        val never = OpusDecoderFactory { error("must not open") }
+        val stereo = recording(SAMPLES, headBytes = head(channels = 2))
+        val foreign = temp.newFile()
+        OggOpus.rewrite(recording(SAMPLES), "OpusTags".toByteArray() + ByteArray(8), foreign)
+        for (file in listOf(stereo, foreign)) {
+            assertFalse(refused(file, never))
+        }
+    }
+
+    @Test fun aMissingLibraryLeavesTheWholeStreamToThePlatform() {
+        val file = recording(SAMPLES)
+        assertFalse(refused(file) { null })
+    }
+
+    /** Nothing may be passed on before the platform's decoder takes over. */
+    private fun refused(file: File, decoders: OpusDecoderFactory): Boolean =
+        AppOpusStream.decode(file, OggOpus.scan(file), decoders, 0, { _, _ -> error("no audio") }) { _, _ ->
+            error("no progress")
+        }
+
+    private companion object {
+        const val PRE_SKIP = 312
+        const val PACKETS = 40
+        const val SAMPLES = 39_000L
+    }
+}
