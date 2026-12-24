@@ -137,7 +137,7 @@ class AppOpusStreamTest {
             val whole = finished(file, included = included)
             for (start in listOf(1L, 319L, 320L, 5_000L, whole.size - 1L)) {
                 val rest = finished(file, start, included = included)
-                assertArrayEquals("from $start, included $included", whole.copyOfRange(start.toInt(), whole.size), rest, 0f)
+                assertArrayEquals("from $start, $included", whole.copyOfRange(start.toInt(), whole.size), rest, 0f)
             }
         }
     }
@@ -162,7 +162,9 @@ class AppOpusStreamTest {
                 assertFalse(reader.corrupt)
             }
             val live = sink.all
-            assertTrue("Decoded only ${live.size}", live.size > whole.size - start - 2_000)
+            // Parakeet's resampler passes on whole blocks, so up to one more block can wait for the next page.
+            val waiting = if (included) 2_000 else 2_000 + PARAKEET_BLOCK
+            assertTrue("Decoded only ${live.size}, included $included", live.size > whole.size - start - waiting)
             assertArrayEquals(whole.copyOfRange(start.toInt(), start.toInt() + live.size), live, 0f)
             assertEquals(1, fake.closed)
         }
@@ -242,6 +244,7 @@ class AppOpusStreamTest {
     private companion object {
         /** Cohere's conversion to 16 kHz, then Parakeet's. */
         val MODELS = listOf(true, false)
+        const val PARAKEET_BLOCK = 4_096
         const val PRE_SKIP = 312
         const val PACKETS = 40
         const val SAMPLES = 39_000L
