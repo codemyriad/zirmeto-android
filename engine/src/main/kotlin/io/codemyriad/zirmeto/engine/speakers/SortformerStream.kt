@@ -27,6 +27,8 @@ class SortformerStream(
     threads: Int = 2,
 ) : AutoCloseable {
     companion object {
+        private const val MS_PER_SECOND = 1000L
+
         /** Speaker turns of a whole recording in one native call. Takes [NativeBudget] itself. */
         fun turns(audio: PcmAudio, model: String, threads: Int = 2, progress: (Int, Int) -> Unit = { _, _ -> }): List<SpeakerTurn> {
             require(threads > 0)
@@ -103,13 +105,14 @@ class SortformerStream(
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         val began = System.nanoTime()
         val skip = SpeakerBudget.repeatToSkip(audio.samples.size, startMs, overlapping)
-        val skipMs = skip * 1000L / Limits.ASR_RATE
+        val skipMs = skip * MS_PER_SECOND / Limits.ASR_RATE
         val samples = if (skip == 0) audio.samples else audio.samples.copyOfRange(skip, audio.samples.size)
         val fresh = diarizer.processStreamingChunk(samples).filter {
             it.start.isFinite() && it.end.isFinite() && it.speaker in 0 until SpeakerBudget.MAX_SPEAKERS
         }.map {
-            SpeakerTurn((skipMs + (it.start * 1000).toLong()).coerceIn(skipMs, audio.durationMs),
-                (skipMs + (it.end * 1000).toLong()).coerceIn(skipMs, audio.durationMs), it.speaker)
+            val start = skipMs + (it.start * MS_PER_SECOND).toLong()
+            val end = skipMs + (it.end * MS_PER_SECOND).toLong()
+            SpeakerTurn(start.coerceIn(skipMs, audio.durationMs), end.coerceIn(skipMs, audio.durationMs), it.speaker)
         }.filter { it.endMs > it.startMs }
         elapsedMs += (System.nanoTime() - began) / 1_000_000
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)

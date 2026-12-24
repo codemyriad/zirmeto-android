@@ -29,7 +29,7 @@ object SpeakerBudget {
      * call. Only audio that the preceding window already labelled is skipped, never more than [sharedPrefixMs].
      */
     fun repeatToSkip(size: Int, startMs: Long, overlapping: Boolean): Int {
-        val shared = (sharedPrefixMs(startMs, overlapping) * Limits.ASR_RATE / 1000).toInt()
+        val shared = (sharedPrefixMs(startMs, overlapping) * Limits.ASR_RATE / MS_PER_SECOND).toInt()
         return (size - ONE_CALL_SAMPLES).coerceIn(0, shared)
     }
 
@@ -39,4 +39,6 @@ object SpeakerBudget {
      * the AAR, so it does not name this constant, and SpeakerBudgetTest fails when the two differ.
      */
     const val DIARIZER_STATE_FLOATS = 200_000
+
+    private const val MS_PER_SECOND = 1000L
 }
