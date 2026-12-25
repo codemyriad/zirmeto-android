@@ -251,27 +251,31 @@ class GalaxySessionTest {
         assertFalse(GalaxyGpu.XCLIPSE.supports("other", "SM-A566U1", 35, os, "s5e8855"))
     }
 
+    private fun statuses(gpu: GalaxyGpu, starting: Boolean) =
+        (-1..6).filter { galaxyPowerReady(true, false, it, starting, gpu) }
+
     @Test
-    fun onlyChargingCoolPhonesMayStartOnTheGpu() {
-        assertTrue(galaxyPowerReady(true, false, 0))
-        assertFalse(galaxyPowerReady(true, false, 1))
-        assertFalse(galaxyPowerReady(false, false, 0))
-        assertFalse(galaxyPowerReady(true, true, 0))
-        assertFalse(galaxyPowerReady(true, false, 2))
-        assertFalse(galaxyPowerReady(true, false, -1))
-        assertFalse(galaxyPowerReady(null, false, 0))
-        assertFalse(galaxyPowerReady(true, null, 0))
-        assertFalse(galaxyPowerReady(true, false, null))
+    fun adrenoStartsOnAWarmPhoneAndContinuesUntilCritical() {
+        assertEquals(listOf(0, 1), statuses(GalaxyGpu.ADRENO, starting = true))
+        assertEquals(listOf(0, 1, 2, 3), statuses(GalaxyGpu.ADRENO, starting = false))
     }
 
     @Test
-    fun aRunningWorkerCanFinishUnderLightThermalPressureWhileCharging() {
-        assertTrue(galaxyPowerReady(true, false, 0, starting = false))
-        assertTrue(galaxyPowerReady(true, false, 1, starting = false))
-        assertFalse(galaxyPowerReady(true, false, 2, starting = false))
-        assertFalse(galaxyPowerReady(true, false, null, starting = false))
-        assertFalse(galaxyPowerReady(false, false, 0, starting = false))
-        assertFalse(galaxyPowerReady(true, true, 0, starting = false))
+    fun xclipseStartsOnlyOnACoolPhoneAndStopsAtModerate() {
+        assertEquals(listOf(0), statuses(GalaxyGpu.XCLIPSE, starting = true))
+        assertEquals(listOf(0, 1), statuses(GalaxyGpu.XCLIPSE, starting = false))
+    }
+
+    @Test
+    fun theGpuNeedsAChargingPhoneWithoutBatterySaverAndAKnownThermalStatus() {
+        for (gpu in GalaxyGpu.entries) for (starting in listOf(true, false)) {
+            assertTrue(galaxyPowerReady(true, false, 0, starting, gpu))
+            assertFalse(galaxyPowerReady(false, false, 0, starting, gpu))
+            assertFalse(galaxyPowerReady(null, false, 0, starting, gpu))
+            assertFalse(galaxyPowerReady(true, true, 0, starting, gpu))
+            assertFalse(galaxyPowerReady(true, null, 0, starting, gpu))
+            assertFalse(galaxyPowerReady(true, false, null, starting, gpu))
+        }
     }
 
     private class Worker : EncoderWorker {

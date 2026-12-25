@@ -19,15 +19,23 @@ internal fun galaxyEncoder(context: Context): FinalEncoder? {
     return if (eligible) GalaxyEncoder(context.applicationContext) else null
 }
 
-// Starting the worker on an already warm phone can mean paying for two model
-// loads if Android soon raises the thermal status and we have to switch to CPU.
-internal fun galaxyPowerReady(charging: Boolean?, saving: Boolean?, thermal: Int?, starting: Boolean = true): Boolean {
-    if (charging != true || saving != false) return false
-    return when (thermal) {
-        PowerManager.THERMAL_STATUS_NONE -> true
-        PowerManager.THERMAL_STATUS_LIGHT -> !starting
-        else -> false
+// On a hot phone the CPU has to do the same work for longer, so leaving the GPU
+// neither saves time nor cools the phone. On the Galaxy S25 and S26 family the
+// GPU therefore keeps going until Android reports CRITICAL. That is not measured
+// on Xclipse, which leaves the GPU earlier and does not start on a warm phone.
+internal fun galaxyPowerReady(
+    charging: Boolean?,
+    saving: Boolean?,
+    thermal: Int?,
+    starting: Boolean = true,
+    gpu: GalaxyGpu = packagedGpu,
+): Boolean {
+    if (charging != true || saving != false || thermal == null) return false
+    val hottest = when (gpu) {
+        GalaxyGpu.ADRENO -> if (starting) PowerManager.THERMAL_STATUS_LIGHT else PowerManager.THERMAL_STATUS_SEVERE
+        GalaxyGpu.XCLIPSE -> if (starting) PowerManager.THERMAL_STATUS_NONE else PowerManager.THERMAL_STATUS_LIGHT
     }
+    return thermal in PowerManager.THERMAL_STATUS_NONE..hottest
 }
 
 // Even on the supported phones, compiling GPU programs can cost more than
