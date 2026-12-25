@@ -17,7 +17,9 @@ import io.codemyriad.zirmeto.engine.cohere.WeightVerification
 import io.codemyriad.zirmeto.engine.job.CohereRecognizers
 import io.codemyriad.zirmeto.engine.job.NativeBudget
 import io.codemyriad.zirmeto.engine.job.Recognizer
+import io.codemyriad.zirmeto.engine.job.SortformerDiarizers
 import io.codemyriad.zirmeto.engine.speakers.SortformerStream
+import io.codemyriad.zirmeto.engine.speakers.TrackSpeakers
 import io.codemyriad.zirmeto.test.Manual
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,14 +83,16 @@ class MeetingInferenceDeviceTest {
             val start = SystemClock.elapsedRealtime()
             NativeBudget.holding {
                 val threads = speakerThreads(test.targetContext)
-                SortformerStream(speakers.path, threads = threads).use { stream ->
+                SortformerDiarizers({ threads }) { speakers.path }.open(null).use { stream ->
+                    var follower: TrackSpeakers? = null
                     var windows = 0
                     var snapshotNs = 0L
                     val comparison = windowComparison()
                     val callbacks = Recognizer.Callbacks(
                         onChunk = { chunk, offset, transcript ->
                             comparison?.record(chunk.samples.size)
-                            val found = stream.process(chunk, offset, overlapping = false)
+                            val found = follower?.window(chunk, offset)
+                                ?: stream.process(chunk, offset, overlapping = false)
                             val assigned = Diarization.assign(transcript.words, found, stableIds = true)
                             val before = System.nanoTime()
                             val state = stream.checkpoint()
@@ -99,6 +103,7 @@ class MeetingInferenceDeviceTest {
                         },
                         onStage = { _, _, _ -> },
                         onProgress = {},
+                        onTrack = { track -> if (!speakerWindows()) follower = TrackSpeakers(track, stream) },
                     )
                     factory.open(null, callbacks).use { rec ->
                         comparison?.recognizer = rec
@@ -137,6 +142,9 @@ class MeetingInferenceDeviceTest {
         val checks = ModelCheck()
         return InstalledEngines.cohere(modelRoot = root, check = { checks.require(it, root) }, context = context)
     }
+
+    /** `-e speakerWindows true` times the former one model call per speech window. */
+    private fun speakerWindows() = InstrumentationRegistry.getArguments().getString("speakerWindows") == "true"
 
     private fun windowComparison(): WindowComparison? =
         if (InstrumentationRegistry.getArguments().getString("compareWindows") == "true") WindowComparison() else null

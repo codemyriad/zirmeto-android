@@ -20,14 +20,15 @@ class CohereDecodeAheadTest {
     private val caller = Thread.currentThread()
 
     @Test
-    fun onlyOneWindowRunsAheadAndAllPublicationsStayOnTheCaller() {
+    fun aBoundedNumberOfWindowsRunsAheadAndAllPublicationsStayOnTheCaller() {
+        val last = COHERE_WINDOWS_AHEAD + 5
         val decoded = AtomicInteger()
-        val finished = List(4) { CountDownLatch(1) }
+        val finished = List(last + 1) { CountDownLatch(1) }
         val published = mutableListOf<Int>()
-        withExecutor { executor ->
+        withExecutor { worker ->
             processCohereWindows(
-                indices = 0..3,
-                worker = executor,
+                indices = 0..last,
+                worker = worker,
                 checkActive = { assertSame(caller, Thread.currentThread()) },
                 prepare = { i ->
                     assertFalse(caller === Thread.currentThread())
@@ -38,12 +39,55 @@ class CohereDecodeAheadTest {
             ) { i, result ->
                 assertSame(caller, Thread.currentThread())
                 assertEquals(i, result)
-                if (i < 3) assertTrue(finished[i + 1].await(10, TimeUnit.SECONDS))
-                assertEquals(minOf(i + 2, 4), decoded.get())
+                val furthest = minOf(i + COHERE_WINDOWS_AHEAD, last)
+                assertTrue(finished[furthest].await(10, TimeUnit.SECONDS))
+                worker.executor.submit {}.get(10, TimeUnit.SECONDS)
+                assertEquals(furthest + 1, decoded.get())
                 published += result
             }
         }
-        assertEquals(listOf(0, 1, 2, 3), published)
+        assertEquals((0..last).toList(), published)
+    }
+
+    @Test
+    fun theWindowsAheadStopWhenTheHardwareStopsBeingReadyAndContinueWhenItRecovers() {
+        val decoded = mutableListOf<Int>() // Written by the decoder thread, read behind its queue.
+        val seen = mutableListOf<Int>()
+        withExecutor(ready = { decoded.last() != 2 }) { worker ->
+            processCohereWindows(0..7, worker, checkActive = {}, prepare = { it.also(decoded::add) }) { i, result ->
+                assertEquals(i, result)
+                worker.executor.submit {}.get(10, TimeUnit.SECONDS)
+                seen += decoded.size
+            }
+        }
+        assertEquals((0..7).toList(), decoded)
+        // Window 2 loses the hardware: 3 waits for the caller, then the rest runs ahead again.
+        assertEquals(listOf(3, 3, 3, 8, 8, 8, 8, 8), seen)
+    }
+
+    @Test
+    fun aFailedPublicationDoesNotStartTheQueuedWindows() {
+        val expected = IllegalStateException("checkpoint")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val decoded = mutableListOf<Int>()
+        withExecutor(abandon = { release.countDown() }) { worker ->
+            val failure = assertThrows(IllegalStateException::class.java) {
+                processCohereWindows(0..4, worker, checkActive = {}, prepare = {
+                    decoded += it
+                    if (it == 1) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    it
+                }) { _, _ ->
+                    assertTrue(entered.await(10, TimeUnit.SECONDS))
+                    throw expected
+                }
+            }
+            assertSame(expected, failure)
+            assertEquals(listOf(0, 1), decoded)
+        }
     }
 
     @Test

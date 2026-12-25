@@ -140,6 +140,11 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
     @Volatile var closed = false
 
     override fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
+        speechWindows = true
+        return find(audio, startMs, overlapping)
+    }
+
+    private fun find(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
         overlaps += overlapping
         script.diarizerFailsFrom?.let { check(startMs < it) { "Sortformer failed" } }
         elapsedMs += 100
@@ -153,7 +158,19 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
         }
     }
 
-    override fun checkpoint() = DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads)
+    override var trackSamples: Long? = restored?.trackSamples
+        private set
+
+    override var speechWindows = restored?.speechWindows ?: false
+        private set
+
+    override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) {
+        find(PcmAudio(audio.samples.copyOf(keep), audio.sampleRate), startSample * 1000 / audio.sampleRate, false)
+        trackSamples = startSample + keep
+    }
+
+    override fun checkpoint() =
+        DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads, trackSamples, speechWindows)
 
     override fun close() {
         closed = true
