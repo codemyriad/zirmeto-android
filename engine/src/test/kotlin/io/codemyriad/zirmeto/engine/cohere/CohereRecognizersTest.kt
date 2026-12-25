@@ -19,6 +19,7 @@ import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.engine.job.CohereRecognizers
 import io.codemyriad.zirmeto.engine.job.JobProvenance
 import io.codemyriad.zirmeto.engine.job.Recognizer
+import io.codemyriad.zirmeto.engine.job.SpeechTrack
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.Job
 import org.json.JSONObject
@@ -352,7 +353,14 @@ class CohereRecognizersTest {
             openVad = { RememberingVad { heard += it } },
             replay = { samples, sink -> sink(audio, samples.toInt()) },
         )
-        fun finished(from: RecognitionState?): Transcript = factory.open(from, callbacks).use {
+        val tracks = mutableListOf<SpeechTrack>()
+        val following = Recognizer.Callbacks(
+            onChunk = callbacks.onChunk,
+            onStage = callbacks.onStage,
+            onProgress = callbacks.onProgress,
+            onTrack = tracks::add,
+        )
+        fun finished(from: RecognitionState?): Transcript = factory.open(from, following).use {
             val start = it.positionSamples.toInt()
             it.accept(audio.copyOfRange(start, audio.size), audio.size - start)
             it.finish(audio.size * 1000L / RATE)
@@ -372,6 +380,11 @@ class CohereRecognizersTest {
         heard = 0
         assertEquals(whole, finished(saved))
         assertEquals((audio.size - gate.samples).toInt() / 512, heard)
+        // The speakers go on where the live ones stopped, on the clock of the whole recording.
+        val track = tracks.last()
+        assertEquals(gate.samples, track.doneSample)
+        assertEquals(audio.size.toLong(), track.samples)
+        assertEquals(tracks.first().spans.drop(gate.groups), track.spans)
 
         // A final job that stopped while reading has a later position than the gate: only that part is replayed.
         val later = saved.copy(

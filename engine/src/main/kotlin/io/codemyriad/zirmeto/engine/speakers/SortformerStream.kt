@@ -27,6 +27,8 @@ class SortformerStream(
     threads: Int = 2,
 ) : AutoCloseable {
     companion object {
+        private const val MS_PER_SECOND = 1000L
+
         /** Speaker turns of a whole recording in one native call. Takes [NativeBudget] itself. */
         fun turns(audio: PcmAudio, model: String, threads: Int = 2, progress: (Int, Int) -> Unit = { _, _ -> }): List<SpeakerTurn> {
             require(threads > 0)
@@ -70,6 +72,14 @@ class SortformerStream(
     val reportedThreads = DiarizerState.consistentThreads(restored, threads)
     var elapsedMs = 0L
         private set
+
+    /** See `StreamingDiarizer.trackSamples`. */
+    var trackSamples: Long? = restored?.trackSamples
+        private set
+
+    /** See `StreamingDiarizer.speechWindows`. */
+    var speechWindows = restored?.speechWindows ?: false
+        private set
     private val history: TurnHistory
     init {
         try {
@@ -89,24 +99,55 @@ class SortformerStream(
     fun checkpoint(): DiarizerState {
         val cache = diarizer.saveStreamingState()
         require(cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
-        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads)
+        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads, trackSamples, speechWindows)
     }
 
     val turns: List<SpeakerTurn> get() = history.turns
 
+    /**
+     * The turns of one window, relative to its start. A full window that overlaps the one before is a little longer than
+     * one model call, so the model skips the first 0.81 s. The turns there are those of the window before.
+     */
     fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
         require(audio.sampleRate == Limits.ASR_RATE && audio.durationMs <= 28_000)
+        val skip = SpeakerBudget.repeatToSkip(audio.samples.size, startMs, overlapping)
+        val skipMs = skip * MS_PER_SECOND / Limits.ASR_RATE
+        val found = history.between(startMs, startMs + skipMs) + infer(audio, skip)
+        history.add(found, startMs, overlapping)
+        trackSamples = null
+        speechWindows = true
+        return found
+    }
+
+    /** See `StreamingDiarizer.processTrack`. With look-ahead, [audio] is exactly [SpeakerBudget.TRACK_CALL_SAMPLES]. */
+    fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) {
+        val size = audio.samples.size
+        require(audio.sampleRate == Limits.ASR_RATE && size <= SpeakerBudget.TRACK_CALL_SAMPLES)
+        require(keep == size || (keep == SpeakerBudget.TRACK_KEEP_SAMPLES && size == SpeakerBudget.TRACK_CALL_SAMPLES))
+        val keepMs = keep * MS_PER_SECOND / Limits.ASR_RATE
+        val found = infer(audio).filter { it.startMs < keepMs }.map { it.copy(endMs = minOf(it.endMs, keepMs)) }
+        if (keep < size) {
+            check(diarizer.restoreStreamingState(SpeakerBudget.forgetLookAhead(diarizer.saveStreamingState())))
+        }
+        history.add(found, startSample * MS_PER_SECOND / Limits.ASR_RATE, overlapping = false)
+        trackSamples = startSample + keep
+    }
+
+    /** The turns after the first [skip] samples, relative to the start of [audio]. */
+    private fun infer(audio: PcmAudio, skip: Int = 0): List<SpeakerTurn> {
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         val began = System.nanoTime()
-        val found = diarizer.processStreamingChunk(audio.samples).filter {
+        val skipMs = skip * MS_PER_SECOND / Limits.ASR_RATE
+        val samples = if (skip == 0) audio.samples else audio.samples.copyOfRange(skip, audio.samples.size)
+        val found = diarizer.processStreamingChunk(samples).filter {
             it.start.isFinite() && it.end.isFinite() && it.speaker in 0 until SpeakerBudget.MAX_SPEAKERS
         }.map {
-            SpeakerTurn((it.start * 1000).toLong().coerceIn(0, audio.durationMs),
-                (it.end * 1000).toLong().coerceIn(0, audio.durationMs), it.speaker)
+            val start = skipMs + (it.start * MS_PER_SECOND).toLong()
+            val end = skipMs + (it.end * MS_PER_SECOND).toLong()
+            SpeakerTurn(start.coerceIn(skipMs, audio.durationMs), end.coerceIn(skipMs, audio.durationMs), it.speaker)
         }.filter { it.endMs > it.startMs }
         elapsedMs += (System.nanoTime() - began) / 1_000_000
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        history.add(found, startMs, overlapping)
         return found
     }
 

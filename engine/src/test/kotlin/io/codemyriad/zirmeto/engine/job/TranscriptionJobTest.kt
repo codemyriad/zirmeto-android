@@ -122,61 +122,7 @@ class TranscriptionJobTest {
             listOf(Word("spk_1", 0, 400, "iniziamo"), Word("spk_1", 400, 800, "subito")),
         )
         var decodedGroups = 0
-        val factory = RecognizerFactory { restored, callbacks ->
-            // Span numbering restarts with each recognizer (from its restored progress, if any).
-            var spanIndex = restored?.cohere?.completedGroups ?: 0
-            val wrapped = Recognizer.Callbacks(
-                checkReplayActive = callbacks.checkReplayActive,
-                onChunk = callbacks.onChunk,
-                onStage = callbacks.onStage,
-                onProgress = callbacks.onProgress,
-                onCheckpoint = {
-                    callbacks.onCheckpoint()
-                    if (pauseAfterFirstCheckpoint.compareAndSet(true, false)) {
-                        jobRef.get()?.stop(PauseReason.USER)
-                    }
-                },
-            )
-            CohereFinalRecognizer(
-                openDecoder = {
-                    object : NativeWordDecoder {
-                        override fun decode(
-                            audio: io.codemyriad.zirmeto.core.audio.PcmAudio,
-                            start: Int,
-                            length: Int,
-                            headPad: Int,
-                            tailPad: Int,
-                        ): List<TimedWord> {
-                            decodedGroups++
-                            return groupWords[spanIndex++].map { TimedWord(it, 0) }
-                        }
-
-                        override fun close() = Unit
-                    }
-                },
-                openVad = {
-                    var frame = 0
-                    object : FrameProbabilityVad {
-                        override fun probability(frame512: FloatArray): Float {
-                            val sample = frame * 512
-                            frame++
-                            return if (sample < 16_000 || (sample >= 16_000 * 4 && sample < 16_000 * 5)) 0.95f else 0.01f
-                        }
-
-                        override fun reset() = Unit
-
-                        override fun close() = Unit
-                    }
-                },
-                callbacks = wrapped,
-                pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
-                restored = restored,
-                replay = { limit, sink ->
-                    val pcm = FloatArray(limit.toInt()) { 0.1f }
-                    sink(pcm, pcm.size)
-                },
-            )
-        }
+        val factory = cohereInTwoGroups(groupWords, jobRef, pauseAfterFirstCheckpoint) { decodedGroups++ }
         val h = Harness(
             speechModel = SpeechModel.COHERE_NANO,
             totalMs = 6_000L,
@@ -211,6 +157,102 @@ class TranscriptionJobTest {
         assertEquals(TranscriptStyle.CLEAN, sealed.transcriptStyle())
         assertEquals(CohereFinalProfile.VAD_FINAL.id, RecordingDetails.recognitionProfile(sealed.manifest))
         assertEquals(CohereFinalProfile.VAD_FINAL.id, h.provenance().getString("x-recognitionProfile"))
+    }
+
+    private fun cohereInTwoGroups(
+        groupWords: List<List<Word>>,
+        jobRef: AtomicReference<TranscriptionJob?>,
+        pauseAfterFirstCheckpoint: AtomicBoolean,
+        onDecode: () -> Unit,
+    ) = RecognizerFactory { restored, callbacks ->
+        // Span numbering restarts with each recognizer (from its restored progress, if any).
+        var spanIndex = restored?.cohere?.completedGroups ?: 0
+        val wrapped = Recognizer.Callbacks(
+            checkReplayActive = callbacks.checkReplayActive,
+            onChunk = callbacks.onChunk,
+            onStage = callbacks.onStage,
+            onProgress = callbacks.onProgress,
+            onTrack = callbacks.onTrack,
+            onCheckpoint = {
+                callbacks.onCheckpoint()
+                if (pauseAfterFirstCheckpoint.compareAndSet(true, false)) {
+                    jobRef.get()?.stop(PauseReason.USER)
+                }
+            },
+        )
+        CohereFinalRecognizer(
+            openDecoder = {
+                object : NativeWordDecoder {
+                    override fun decode(
+                        audio: io.codemyriad.zirmeto.core.audio.PcmAudio,
+                        start: Int,
+                        length: Int,
+                        headPad: Int,
+                        tailPad: Int,
+                    ): List<TimedWord> {
+                        onDecode()
+                        return groupWords[spanIndex++].map { TimedWord(it, 0) }
+                    }
+
+                    override fun close() = Unit
+                }
+            },
+            openVad = {
+                var frame = 0
+                object : FrameProbabilityVad {
+                    override fun probability(frame512: FloatArray): Float {
+                        val sample = frame * 512
+                        frame++
+                        return if (sample < 16_000 || (sample >= 16_000 * 4 && sample < 16_000 * 5)) 0.95f else 0.01f
+                    }
+
+                    override fun reset() = Unit
+
+                    override fun close() = Unit
+                }
+            },
+            callbacks = wrapped,
+            pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
+            restored = restored,
+            replay = { limit, sink ->
+                val pcm = FloatArray(limit.toInt()) { 0.1f }
+                sink(pcm, pcm.size)
+            },
+        )
+    }
+
+    /** Speakers follow the whole track, so they can be ahead of the words when a run stops. */
+    @Test
+    fun aResumedCohereRunReusesTheSpeakersThatWereAheadOfItsWords() = runBlocking {
+        val jobRef = AtomicReference<TranscriptionJob?>()
+        val groupWords = listOf(listOf(Word("spk_1", 0, 400, "Buongiorno")), listOf(Word("spk_1", 0, 400, "iniziamo")))
+        var decoded = 0
+        val h = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L)
+        h.recognizerFactory = cohereInTwoGroups(groupWords, jobRef, AtomicBoolean(true)) { decoded++ }
+
+        val first = h.job().also(jobRef::set)
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+        assertEquals(1, decoded)
+        val saved = CheckpointState.decode(JSONObject(checkNotNull(h.storage.checkpointJson))).diarizer!!
+        assertEquals(6_000L * 16, saved.trackSamples)
+        assertEquals(100L, saved.elapsedMs)
+
+        val second = h.job().also(jobRef::set)
+        assertEquals(JobOutcome.Done, h.run(second).first)
+        assertEquals(2, decoded)
+        // One call for the whole 6 s, before the pause: none for the second window.
+        val resumed = h.script.diarizers.last()
+        assertEquals(100L, resumed.elapsedMs)
+        assertEquals(saved.turns, resumed.turns)
+        val words = h.sealed().selected(null)!!.transcript!!.words
+        assertEquals(listOf("Buongiorno", "iniziamo"), words.map { it.text })
+        assertEquals(1, words.map { it.speaker }.distinct().size)
+        assertTrue(h.provenance().has("x-speakerDiarization"))
+        // The second run made no speaker call, but the first one followed the track.
+        assertEquals(
+            "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
+            h.provenance().getString("x-incrementalDiarization"),
+        )
     }
 
     @Test fun includedInstallsAuthorisedSpeakerModelsWithoutSpeechConsentOrParakeet() = runBlocking {

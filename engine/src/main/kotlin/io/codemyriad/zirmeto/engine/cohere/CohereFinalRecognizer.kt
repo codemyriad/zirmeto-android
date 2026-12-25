@@ -25,6 +25,7 @@ import io.codemyriad.zirmeto.engine.asr.NativeWordDecoder
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import io.codemyriad.zirmeto.engine.job.Recognizer
+import io.codemyriad.zirmeto.engine.job.SpeechTrack
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
@@ -255,6 +256,9 @@ class CohereFinalRecognizer(
             vad?.close()
             vad = null
             val emittedSoFar = finalizedWords.toPersistentList().builder()
+            // [spans] begins after [baseGroups], so it is not indexed by the whole recording's count.
+            val doneSample = spans.getOrNull(completedGroups - baseGroups - 1)?.endSample ?: baseSample
+            callbacks.onTrack(SpeechTrack(spans, position, doneSample, ::readPcmSlice))
             val result = CohereFinalPipeline.finalizeTrack(
                 originalSpans = spans,
                 readSlice = ::readPcmSlice,

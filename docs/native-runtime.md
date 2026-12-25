@@ -92,6 +92,8 @@ fun restoreStreamingState(values: FloatArray): Boolean
 
 `io.codemyriad.zirmeto.engine.speakers.SortformerStream` uses these calls. The checkpoint keeps the saved array (at most 200000 floats) in `diarizer.cache` ([`data-formats.md`](data-formats.md#checkpointjson)).
 
+One model call takes at most 27.19 s (`SpeakerBudget.ONE_CALL_SAMPLES`). A longer chunk costs a second call for a short remainder, which is slower and can mix speakers up. The Parakeet windows are 28 s and repeat 2 s, so from the second window on `SortformerStream` skips the first 0.81 s, which the window before already labelled.
+
 ## The superseded release .1
 
 The GitHub release `native-sherpa-onnx-1.13.7-nemotron.1` (SHA-256 `d03a06f8…`) holds a build without the streaming patch. It does not have `processStreamingChunk`, `saveStreamingState` or `restoreStreamingState`. The app calls these methods, so it cannot use this build. Do not use it. The releases `native-sherpa-onnx-1.13.7-nemotron.2` and `.3` of zirmeto-android are superseded too: the pin and `scripts/fetch-native-aar.sh` use the fork's release `v1.13.7-cassini-mobile.1`.

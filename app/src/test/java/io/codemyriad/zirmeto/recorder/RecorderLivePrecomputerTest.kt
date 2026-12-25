@@ -783,6 +783,8 @@ class RecorderLivePrecomputerTest {
             }
         }
 
+        override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) = error("Live audio has no look-ahead")
+
         override fun checkpoint() = DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns)
 
         override fun close() = Unit

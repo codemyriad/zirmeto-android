@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -112,6 +113,23 @@ class CheckpointStateTest {
         val back = CheckpointState.decode(stored(state.copy(diarizer = session))).diarizer
         assertEquals(4, DiarizerState.consistentThreads(back, 4))
         assertEquals(null, DiarizerState.consistentThreads(back, 2))
+    }
+
+    @Test fun theSpeakerPositionInTheTrackSurvivesAndIsAbsentInOlderCheckpoints() {
+        val state = Job().state
+        val original = checkNotNull(state.diarizer)
+        val older = CheckpointState.decode(stored(state)).diarizer!!
+        assertEquals(null, older.trackSamples)
+        assertTrue(older.speechWindows)
+        for (position in listOf(0L, 9_000_000_000L)) {
+            val ahead = DiarizerState(original.cache, original.elapsedMs, original.turns, 4, position)
+            val back = CheckpointState.decode(stored(state.copy(diarizer = ahead))).diarizer!!
+            assertEquals(position, back.trackSamples)
+            assertFalse(back.speechWindows)
+        }
+        // A job that continued live audio still knows it after a second pause.
+        val mixed = DiarizerState(original.cache, original.elapsedMs, original.turns, 4, 16_000L, speechWindows = true)
+        assertTrue(CheckpointState.decode(stored(state.copy(diarizer = mixed))).diarizer!!.speechWindows)
     }
 
     @Test fun decodingRestoresEveryMemberBitForBit() {
