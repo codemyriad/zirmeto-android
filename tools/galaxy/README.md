@@ -132,9 +132,12 @@ app can reuse work done during capture. For a GPU test use a new import
 with no saved segments.
 
 Android must report that the phone is charging, including when it is
-fully charged on external power. The worker starts only when Android reports
-no thermal pressure. It can keep going under light pressure. Battery saver,
-moderate or greater thermal pressure and low memory select the CPU. The app
+fully charged on external power. Battery saver and low memory select the CPU.
+The Adreno worker starts under no or light thermal pressure and keeps going
+until Android reports critical pressure. On a hot phone the CPU has to work
+longer for the same recording, so an earlier switch costs time and does not
+cool the phone. This is not measured on Xclipse: its worker starts only
+without thermal pressure and stops at moderate pressure. The app
 checks again before each segment. If the driver crashes, stops answering or returns incomplete word
 times, the app transcribes the affected segment again on CPU and stays
 there for the recording. It also checks empty results on CPU for spans

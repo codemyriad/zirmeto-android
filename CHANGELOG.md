@@ -10,6 +10,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 ### Changed
 
+- Long recordings finish sooner with Cohere Transcribe 2 Nano on a charging Galaxy S25 Ultra, S26 or S26 Ultra that is warm. The app now keeps using the GPU there, unless the phone gets critically hot.
 - Parakeet Ultra transcribes faster on phones with three or more fast cores, such as the Galaxy A54 and Pixel 6 to 10. It now uses one thread for each fast core, up to four, instead of always two.
 
 ## [0.4.2] - 2026-12-10

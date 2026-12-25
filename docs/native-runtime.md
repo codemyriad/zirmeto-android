@@ -163,7 +163,7 @@ against the pin. The detector and speaker models retain their digest checks.
 ### Adreno on long Galaxy recordings
 
 Release builds can [run the Nano audio encoder on a Galaxy GPU](../tools/galaxy/README.md)
-when the phone is cool, charging and has enough memory. This targets
+when the phone is charging, at most slightly warm at the start and has enough memory. This targets
 long jobs where recognition can recover the cost of starting a second
 process. Recordings with saved CPU segments stay on CPU to reuse that
 work. The service runs on the phone and keeps audio in shared memory.
