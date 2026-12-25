@@ -30,12 +30,14 @@ internal fun galaxyPowerReady(
     starting: Boolean = true,
     gpu: GalaxyGpu = packagedGpu,
 ): Boolean {
-    if (charging != true || saving != false || thermal == null) return false
-    val hottest = when (gpu) {
-        GalaxyGpu.ADRENO -> if (starting) PowerManager.THERMAL_STATUS_LIGHT else PowerManager.THERMAL_STATUS_SEVERE
-        GalaxyGpu.XCLIPSE -> if (starting) PowerManager.THERMAL_STATUS_NONE else PowerManager.THERMAL_STATUS_LIGHT
+    if (charging != true || saving != false) return false
+    val adreno = gpu == GalaxyGpu.ADRENO
+    return when (thermal) {
+        PowerManager.THERMAL_STATUS_NONE -> true
+        PowerManager.THERMAL_STATUS_LIGHT -> adreno || !starting
+        PowerManager.THERMAL_STATUS_MODERATE, PowerManager.THERMAL_STATUS_SEVERE -> adreno && !starting
+        else -> false
     }
-    return thermal in PowerManager.THERMAL_STATUS_NONE..hottest
 }
 
 // Even on the supported phones, compiling GPU programs can cost more than
