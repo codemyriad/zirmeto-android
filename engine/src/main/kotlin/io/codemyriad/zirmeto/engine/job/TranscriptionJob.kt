@@ -638,7 +638,8 @@ class TranscriptionJob(
             it.close()
         }
         val analysis = run.diarizer?.let { SpeakerAttribution.Analysis(it.turns, it.elapsedMs, it.reportedThreads) }
-        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis)
+        val followedTrack = run.diarizer?.let(FollowedTrack::of) ?: FollowedTrack.NONE
+        return Decoded(run, transcript, inferenceMs, recognizer.segmentation, analysis, followedTrack)
     }
 
     private fun release(run: Run, keepClips: Boolean) {
@@ -679,8 +680,7 @@ class TranscriptionJob(
         val diarization = if (analysis == null || analysis.turns.isEmpty() || transcript.words.isEmpty()) {
             null
         } else {
-            val followedTrack = decoded.run.trackSpeakers != null
-            JobProvenance.diarization(transcript.words, analysis, recognition, speechModel, followedTrack)
+            JobProvenance.diarization(transcript.words, analysis, recognition, speechModel, decoded.followedTrack)
         }
         checkActive()
         val matching = diarization != null && decoded.run.printsReady
@@ -1052,6 +1052,7 @@ class TranscriptionJob(
         val inferenceMs: Long,
         val segmentation: String,
         val analysis: SpeakerAttribution.Analysis?,
+        val followedTrack: FollowedTrack,
     )
 
     /** Step 6: the closed names, the merged transcript and its provenance records. */

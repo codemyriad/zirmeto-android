@@ -10,6 +10,22 @@ import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
 import org.json.JSONObject
 
+/** How much of a recording `TrackSpeakers` followed. A job resumed from live audio has speech windows first. */
+enum class FollowedTrack {
+    NONE,
+    AFTER_SPEECH_WINDOWS,
+    WHOLE,
+    ;
+
+    companion object {
+        fun of(diarizer: StreamingDiarizer): FollowedTrack = when {
+            diarizer.trackSamples == null -> NONE
+            diarizer.speechWindows -> AFTER_SPEECH_WINDOWS
+            else -> WHOLE
+        }
+    }
+}
+
 /**
  * The `provenance.speechToText.<variant>` record of a transcription, with the keys and values that 0.1.x
  * `MainActivity.transcribe()` wrote after commit ed73e73 (no fixed "it" language). The key order is not part of the
@@ -42,13 +58,14 @@ object JobProvenance {
         analysis: SpeakerAttribution.Analysis,
         recognition: JSONObject,
         speechModel: SpeechModel = SpeechModel.PARAKEET,
-        followedTrack: Boolean = false,
+        followedTrack: FollowedTrack = FollowedTrack.NONE,
     ): JSONObject =
         SpeakerAttribution.record(words, analysis, recognition, null)
             .put(
                 "x-incrementalDiarization",
                 when {
-                    followedTrack -> TRACK_DIARIZATION
+                    followedTrack == FollowedTrack.WHOLE -> TRACK_DIARIZATION
+                    followedTrack == FollowedTrack.AFTER_SPEECH_WINDOWS -> WINDOWS_THEN_TRACK_DIARIZATION
                     speechModel.overlappingWindows -> INCREMENTAL_DIARIZATION
                     else -> SPEECH_GATE_DIARIZATION
                 },
@@ -112,6 +129,10 @@ object JobProvenance {
 
     private const val TRACK_DIARIZATION =
         "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache"
+
+    private const val WINDOWS_THEN_TRACK_DIARIZATION =
+        "desktop Silero SpeechGate segments, then 24 s track steps with 3.2 s look-ahead, " +
+            "persistent Sortformer speaker cache"
 
     private const val SPEECH_GATE_DIARIZATION = "desktop Silero SpeechGate segments, persistent Sortformer speaker cache"
     private const val PRINT_MODEL_NAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k"

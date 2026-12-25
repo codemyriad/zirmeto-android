@@ -105,6 +105,9 @@ interface StreamingDiarizer : AutoCloseable {
     /** End of the track audio already followed by [processTrack], or null when only speech windows were processed. */
     val trackSamples: Long? get() = null
 
+    /** True when [process] found some of the [turns], in this session or before its checkpoint. */
+    val speechWindows: Boolean get() = trackSamples == null
+
     /**
      * Follows continuous 16 kHz track [audio] from [startSample]. Only the first [keep] samples count: the rest is
      * look-ahead, which the next call supplies again. Adds the turns to [turns].

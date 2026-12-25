@@ -248,6 +248,11 @@ class TranscriptionJobTest {
         assertEquals(listOf("Buongiorno", "iniziamo"), words.map { it.text })
         assertEquals(1, words.map { it.speaker }.distinct().size)
         assertTrue(h.provenance().has("x-speakerDiarization"))
+        // The second run made no speaker call, but the first one followed the track.
+        assertEquals(
+            "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
+            h.provenance().getString("x-incrementalDiarization"),
+        )
     }
 
     @Test fun includedInstallsAuthorisedSpeakerModelsWithoutSpeechConsentOrParakeet() = runBlocking {

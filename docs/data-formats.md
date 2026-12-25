@@ -127,6 +127,7 @@ The app writes version 2. Version 2 adds one key, `wordLog`, with `count` and `b
 - `model` is the Hugging Face revision of the Parakeet export, and `speakers` is the SHA-256 of the diarizer model. A checkpoint of Parakeet TDT 0.6B v3 (0.2.0 and earlier) has another revision, so it does not resume with Parakeet Ultra.
 - `diarizer.cache` holds at most 200000 floats.
 - `diarizer.trackSamples` is optional. It is the end of the 16 kHz audio that the speaker cache has followed. The speakers can be ahead of the words, so a resumed job does not process that audio again. If the key is absent, the cache ends with the last completed speech window.
+- `diarizer.speechWindows` is optional. It is `true` when `trackSamples` is present but a live recording found the first speakers with one call for each speech window. The provenance of the transcript then names both methods.
 
 `CheckpointState.validate` compares these values with the note row. It also makes sure that `words.log` holds at least `wordLog.bytes` bytes. If a value is different, the job fails with `CHECKPOINT_MISMATCH` ("Saved progress no longer matches"). A golden `checkpoint.json` from a 0.1.0 device run is in `core/src/test/resources/checkpoint/`.
 

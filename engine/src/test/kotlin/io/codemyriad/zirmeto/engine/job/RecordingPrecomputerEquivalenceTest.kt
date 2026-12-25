@@ -486,15 +486,13 @@ class RecordingPrecomputerEquivalenceTest {
         assertTrue(live.runs.single().contentEquals(cold.runs.first()))
         assertTrue(warm.runs.single().contentEquals(cold.runs.last()))
         assertEquivalentSealedOutputs(batch, pre, sameTurns = false)
-        for (lane in listOf(pre, batch)) {
+        val steps = "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache"
+        for ((lane, method) in listOf(pre to "desktop Silero SpeechGate segments, then $steps", batch to steps)) {
             val doc = ZirmetoDocument.read(lane.storage.sealTarget(lane.noteId))
             val speech = doc.manifest!!.getJSONObject("provenance").getJSONObject("speechToText")
             val record = speech.getJSONObject(doc.defaultId!!)
             assertEquals("cohere-vad-final-v1", record.getString("x-recognitionProfile"))
-            assertEquals(
-                "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
-                record.getString("x-incrementalDiarization"),
-            )
+            assertEquals(method, record.getString("x-incrementalDiarization"))
         }
     }
 

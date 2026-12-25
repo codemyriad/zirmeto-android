@@ -163,6 +163,7 @@ private class SortformerSeam(private val stream: SortformerStream) : StreamingDi
         stream.process(audio, startMs, overlapping)
 
     override val trackSamples: Long? get() = stream.trackSamples
+    override val speechWindows: Boolean get() = stream.speechWindows
 
     override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) =
         stream.processTrack(audio, startSample, keep)

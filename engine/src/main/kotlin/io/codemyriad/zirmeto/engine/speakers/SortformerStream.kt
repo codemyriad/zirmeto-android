@@ -76,6 +76,10 @@ class SortformerStream(
     /** See `StreamingDiarizer.trackSamples`. */
     var trackSamples: Long? = restored?.trackSamples
         private set
+
+    /** See `StreamingDiarizer.speechWindows`. */
+    var speechWindows = restored?.speechWindows ?: false
+        private set
     private val history: TurnHistory
     init {
         try {
@@ -95,7 +99,7 @@ class SortformerStream(
     fun checkpoint(): DiarizerState {
         val cache = diarizer.saveStreamingState()
         require(cache.size <= SpeakerBudget.DIARIZER_STATE_FLOATS)
-        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads, trackSamples)
+        return DiarizerState(cache, elapsedMs, history.turns, reportedThreads, trackSamples, speechWindows)
     }
 
     val turns: List<SpeakerTurn> get() = history.turns
@@ -111,6 +115,7 @@ class SortformerStream(
         val found = history.between(startMs, startMs + skipMs) + infer(audio, skip)
         history.add(found, startMs, overlapping)
         trackSamples = null
+        speechWindows = true
         return found
     }
 

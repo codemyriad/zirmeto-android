@@ -69,6 +69,8 @@ class DiarizerState(
     val threads: Int? = null,
     /** How far the cache has followed the whole track, ahead of the words. Absent when it followed speech windows. */
     val trackSamples: Long? = null,
+    /** Some speaker calls covered one speech window each, as in live audio, before any that followed the track. */
+    val speechWindows: Boolean = trackSamples == null,
 ) {
     companion object {
         /** Metadata only. A resumed session always chooses its own worker count from current conditions. */
@@ -434,6 +436,7 @@ data class CheckpointState(
                 },
                 json.optInt("threads").takeIf { it > 0 },
                 json.optLong("trackSamples", -1).takeIf { it >= 0 },
+                json.optBoolean("speechWindows", !json.has("trackSamples")),
             )
         }
 
@@ -441,6 +444,7 @@ data class CheckpointState(
             .put("elapsedMs", diarizer.elapsedMs)
             .put("threads", diarizer.threads)
             .put("trackSamples", diarizer.trackSamples)
+            .put("speechWindows", if (diarizer.trackSamples != null && diarizer.speechWindows) true else null)
             .put("turns", JSONArray(diarizer.turns.map { JSONArray(listOf(it.startMs, it.endMs, it.speaker)) }))
 
         fun voiceClips(json: JSONObject): Map<String, List<PrintWindow>> = json.keys().asSequence().associateWith { id ->
