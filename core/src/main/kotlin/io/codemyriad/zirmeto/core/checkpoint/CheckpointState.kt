@@ -36,6 +36,7 @@ data class CohereResume(
     val language: String,
     val pcmVersion: Int = CURRENT_PCM_VERSION,
     val transcriptStyle: String? = null,
+    val gate: SpeechGateState? = null,
 ) {
     companion object {
         /** Checkpoints written before Stage 1 FIR 48 kHz decoding omitted `pcmVersion`. */
@@ -43,6 +44,25 @@ data class CohereResume(
 
         /** Stage 1 canonical PCM decoding pipeline (48 kHz FIR resampler, parity contract D-1357). */
         const val CURRENT_PCM_VERSION = 2
+    }
+}
+
+/**
+ * Speech detection right after a closed span, so that a resume need not hear the audio before it again. The gate itself
+ * starts over there ([WhistleSpeechGate][io.codemyriad.zirmeto.core.asr.whistle.WhistleSpeechGate]): only the input
+ * [filter] and the [detector] carry history. [samples] is the end of the span and [groups] the spans up to it.
+ * [detectorModel] is the SHA-256 of the detector's weights: another detector cannot continue from this state.
+ */
+class SpeechGateState(
+    val samples: Long,
+    val groups: Int,
+    val filter: DoubleArray,
+    val detector: FloatArray,
+    val detectorModel: String,
+) {
+    companion object {
+        /** The recurrent state (2 x 128) and the 64 samples of context of Silero VAD v6.3. */
+        const val DETECTOR_FLOATS = 320
     }
 }
 
@@ -361,6 +381,7 @@ data class CheckpointState(
                         it.getString("language"),
                         it.optInt("pcmVersion", CohereResume.LEGACY_PCM_VERSION),
                         it.opt("transcriptStyle") as? String,
+                        it.optJSONObject("gate")?.let(::gate),
                     )
                 }
             } else {
@@ -389,10 +410,30 @@ data class CheckpointState(
                         .put("language", it.language)
                         .put("pcmVersion", it.pcmVersion)
                         .put("transcriptStyle", it.transcriptStyle)
+                    it.gate?.let { gate -> marker.put("gate", json(gate)) }
                     put("cohere", marker)
                 }
             }
         }
+
+        /** The filter's values are written as their bits, so that they come back exactly. */
+        fun gate(json: JSONObject): SpeechGateState {
+            val filter = json.getJSONArray("filter")
+            return SpeechGateState(
+                samples = json.getLong("samples"),
+                groups = json.getInt("groups"),
+                filter = DoubleArray(filter.length()) { Double.fromBits(filter.getString(it).toLong()) },
+                detector = CheckpointData.floats(json.getString("detector"), SpeechGateState.DETECTOR_FLOATS),
+                detectorModel = json.getString("detectorModel"),
+            )
+        }
+
+        fun json(gate: SpeechGateState): JSONObject = JSONObject()
+            .put("samples", gate.samples)
+            .put("groups", gate.groups)
+            .put("filter", JSONArray(gate.filter.map { it.toRawBits().toString() }))
+            .put("detector", CheckpointData.floats(gate.detector))
+            .put("detectorModel", gate.detectorModel)
 
         fun incremental(json: JSONObject) = IncrementalState(
             json.getLong("start"),

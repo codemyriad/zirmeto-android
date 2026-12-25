@@ -17,6 +17,7 @@ import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.core.speakers.Diarization
 import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
+import io.codemyriad.zirmeto.engine.cohere.usableGate
 import io.codemyriad.zirmeto.engine.decode.CommittedOggOpusDecoder
 import io.codemyriad.zirmeto.engine.decode.CommittedPrefixDecoder
 import kotlinx.coroutines.CancellationException
@@ -225,8 +226,9 @@ class RecordingPrecomputer(
             if (resumed == null) {
                 storage.mutateNames(noteId) { CheckpointNames(emptyMap(), emptyMap(), generation = generation) }
             }
-            // Cohere rebuilds its speech gate from sample zero, and skips the spans that the checkpoint holds.
-            val start = if (speechModel == SpeechModel.COHERE_NANO) 0L else resumed?.positionSamples ?: 0L
+            // Cohere without a saved speech gate rebuilds it from sample zero, and skips the spans that the checkpoint holds.
+            val rebuild = speechModel == SpeechModel.COHERE_NANO && resumed?.recognition?.cohere?.usableGate() == null
+            val start = if (rebuild) 0L else resumed?.positionSamples ?: 0L
             decoder = openDecoder(audioFile, !speechModel.needsParakeet, start)
             diarizer = resumed?.diarizer?.takeIf { inference() >= RecordingInference.DIARIZATION }?.let(engines.diarizers::open)
             val state = buildSession(resumed, files, clips, decoder, diarizer)

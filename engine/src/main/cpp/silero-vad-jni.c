@@ -169,6 +169,35 @@ Java_io_codemyriad_zirmeto_engine_cohere_SileroFrameVadNative_nativeReset(
     memset(h->context, 0, sizeof(h->context));
 }
 
+// The recurrent state, then the context: everything one frame leaves for the next.
+JNIEXPORT void JNICALL
+Java_io_codemyriad_zirmeto_engine_cohere_SileroFrameVadNative_nativeState(
+        JNIEnv *env, jclass clazz, jlong ptr, jfloatArray out) {
+    (void)clazz;
+    SileroVadHandle *h = (SileroVadHandle *)(intptr_t)ptr;
+    if (h == NULL || out == NULL) {
+        throw_illegal_state(env, "Expected open Silero VAD");
+        return;
+    }
+    (*env)->SetFloatArrayRegion(env, out, 0, 256, h->state);
+    if ((*env)->ExceptionCheck(env)) return;
+    (*env)->SetFloatArrayRegion(env, out, 256, 64, h->context);
+}
+
+JNIEXPORT void JNICALL
+Java_io_codemyriad_zirmeto_engine_cohere_SileroFrameVadNative_nativeRestore(
+        JNIEnv *env, jclass clazz, jlong ptr, jfloatArray in) {
+    (void)clazz;
+    SileroVadHandle *h = (SileroVadHandle *)(intptr_t)ptr;
+    if (h == NULL || in == NULL) {
+        throw_illegal_state(env, "Expected open Silero VAD");
+        return;
+    }
+    (*env)->GetFloatArrayRegion(env, in, 0, 256, h->state);
+    if ((*env)->ExceptionCheck(env)) return;
+    (*env)->GetFloatArrayRegion(env, in, 256, 64, h->context);
+}
+
 JNIEXPORT void JNICALL
 Java_io_codemyriad_zirmeto_engine_cohere_SileroFrameVadNative_nativeClose(
         JNIEnv *env, jclass clazz, jlong ptr) {

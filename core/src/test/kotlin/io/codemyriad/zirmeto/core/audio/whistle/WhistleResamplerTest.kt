@@ -99,6 +99,26 @@ class WhistleResamplerTest {
         assertThrows(IllegalStateException::class.java) { filter.finish() }
     }
 
+    @Test
+    fun `a skipped beginning leaves the rest as it was`() {
+        for (rate in listOf(48000, 16000)) {
+            val input = FloatArray(20_011) { ((it * 193L) % 16384 - 8192) / 32768f }
+            fun run(skip: Long, chunk: Int): List<Float> {
+                val out = ArrayList<Float>()
+                val filter = WhistleResampler(rate, skip) { data, count -> out.addAll(data.take(count)) }
+                input.asList().chunked(chunk).forEach { filter.accept(it.toFloatArray()) }
+                filter.finish()
+                return out
+            }
+            val whole = run(0, 960)
+            for (skip in listOf(1, 2, 319, 320, 1023, 1024, 1025, 5000, whole.size - 1, whole.size, whole.size + 9)) {
+                for (chunk in listOf(1, 97, 960, 20_011)) {
+                    assertEquals("rate $rate skip $skip chunk $chunk", whole.drop(skip), run(skip.toLong(), chunk))
+                }
+            }
+        }
+    }
+
     companion object {
         fun resample(input: FloatArray, chunk: Int): FloatArray {
             val out = ArrayList<Float>()
