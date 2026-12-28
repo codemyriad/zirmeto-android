@@ -28,7 +28,8 @@ internal fun speakerThreads(soc: String, charging: Boolean, saver: Boolean, cool
 }
 
 // Parakeet and the speaker model each keep only a few cores busy, so a long job ends sooner when they work on the same
-// window at once. It is the same work in less time. Battery saver and low memory keep them in turns.
+// window at once. That took about a third more processor time than in turns on two phones, so battery saver keeps them in
+// turns. Low memory does too.
 internal fun speakersDuringWords(context: Context): Boolean = speakersDuringWords(
     cores = Runtime.getRuntime().availableProcessors(),
     saver = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode != false,
