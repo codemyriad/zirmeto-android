@@ -763,7 +763,7 @@ The seams are interfaces in the `job/` package of `:engine` (section 2): `Recogn
 | 4a | Decode until the first 28 s window is full | inference | READING | Reading |
 | 4b | The Parakeet decoder loads | inference | PREPARING | Preparing |
 | 4c | For each window: recognition | inference | WORDS | Words & voices |
-| 4d | For each window: Sortformer, assignment, clip cache, live voice matching. With Parakeet, Sortformer starts together with 4c unless battery saver, low memory or few cores keep them in turns. | inference; Sortformer beside 4c on `zirmeto-speakers` | SPEAKERS | Words & voices |
+| 4d | For each window: Sortformer, assignment, clip cache, live voice matching. With Parakeet, Sortformer starts together with 4c unless battery saver, severe heat, low memory or few cores keep them in turns. | inference; Sortformer beside 4c on `zirmeto-speakers` | SPEAKERS | Words & voices |
 | 4e | Progress, and the checkpoint save (only after the first window is done, so a stop before that leaves no checkpoint) | inference | – | – |
 | 5 | `finish`: the last partial window, the final checkpoint, the end of the encoder | inference | WORDS/SPEAKERS | Words & voices |
 | 6 | `attribute`: close naming, merges, attribution | inference | – | → Matching |

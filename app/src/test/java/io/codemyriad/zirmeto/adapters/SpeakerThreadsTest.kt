@@ -19,10 +19,11 @@ class SpeakerThreadsTest {
         }
     }
 
-    @Test fun wordsAndSpeakersTakeTurnsOnFewCoresInBatterySaverOrWithLowMemory() {
-        assertTrue(speakersDuringWords(cores = 8, saver = false, lowMemory = false))
-        assertFalse(speakersDuringWords(cores = 4, saver = false, lowMemory = false))
-        assertFalse(speakersDuringWords(cores = 8, saver = true, lowMemory = false))
-        assertFalse(speakersDuringWords(cores = 8, saver = false, lowMemory = true))
+    @Test fun wordsAndSpeakersTakeTurnsOnFewCoresInBatterySaverWhenHotOrWithLowMemory() {
+        assertTrue(speakersDuringWords(cores = 8, saver = false, hot = false, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 4, saver = false, hot = false, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 8, saver = true, hot = false, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 8, saver = false, hot = true, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 8, saver = false, hot = false, lowMemory = true))
     }
 }
