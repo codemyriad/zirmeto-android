@@ -5,16 +5,21 @@ import androidx.test.core.app.ApplicationProvider
 import io.codemyriad.zirmeto.core.asr.CohereRawCache
 import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
+import io.codemyriad.zirmeto.engine.job.AudioSource
+import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 /** The app's part of a job (architecture 5.7): the memory preflight and the placeholder label. */
 @RunWith(RobolectricTestRunner::class)
@@ -49,5 +54,55 @@ class InstalledEnginesTest {
 
     @Test fun thePlaceholderLabelUsesTheAppStrings() {
         assertEquals("Speaker 2", InstalledEngines.environment(context).placeholderLabel(2))
+    }
+
+    @Test fun replayPrefixStartsFromBaseSampleAndForwardsReadingProgress() {
+        val track = FloatArray(32_000) { it.toFloat() }
+        var observedStart = -1L
+        val source = object : AudioSource {
+            override fun stream(
+                file: File,
+                startSample: Long,
+                onSamples: (FloatArray, Int) -> Unit,
+                onProgress: (Long, Long?) -> Unit,
+            ): Long {
+                observedStart = startSample
+                onProgress(startSample * 1000L / 16_000L, 2_000L)
+                var pos = startSample.toInt()
+                while (pos < track.size) {
+                    val chunk = minOf(3_000, track.size - pos)
+                    onProgress((pos + chunk) * 1000L / 16_000L, 2_000L)
+                    onSamples(track.copyOfRange(pos, pos + chunk), chunk)
+                    pos += chunk
+                }
+                return 2_000L
+            }
+        }
+        val received = ArrayList<Float>()
+        val progress = ArrayList<Pair<Long, Long?>>()
+        replayPrefix(
+            source = source,
+            file = File("note.opus"),
+            startSample = 16_000L,
+            endSample = 24_000L,
+            sink = { block, count -> for (i in 0 until count) received += block[i] },
+            onProgress = { readMs, totalMs -> progress += readMs to totalMs },
+        )
+
+        assertEquals(16_000L, observedStart)
+        assertArrayEquals(track.copyOfRange(16_000, 24_000), received.toFloatArray(), 0f)
+        assertTrue("Expected reading progress to be forwarded during replay", progress.isNotEmpty())
+        assertEquals(1_000L to 2_000L, progress.first())
+        assertEquals(1_562L to 2_000L, progress.last())
+
+        assertThrows(RecognitionCheckpointMismatch::class.java) {
+            replayPrefix(
+                source = source,
+                file = File("note.opus"),
+                startSample = 16_000L,
+                endSample = 40_000L,
+                sink = { _, _ -> },
+            )
+        }
     }
 }

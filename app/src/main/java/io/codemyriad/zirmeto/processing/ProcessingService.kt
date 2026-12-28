@@ -190,20 +190,22 @@ class ProcessingService : LifecycleService() {
     }
 
     /**
-     * PARTIAL_WAKE_LOCK while inference runs: renewed as the reader advances and at each completed window. A
-     * cancelled job can still decode (WaitingForPrevious). Stopping keeps the lock as it is: after a Stop the job decodes
-     * up to its next block, but a stopped download holds none. Released on any other phase and when the service stops.
+     * PARTIAL_WAKE_LOCK while inference runs: renewed as the reader advances, at each completed window, and on each
+     * step transition (including finalization steps where `doneMs` is fixed at `durationMs`). A cancelled job can still
+     * decode (WaitingForPrevious). Stopping keeps the lock as it is: after a Stop the job decodes up to its next block,
+     * but a stopped download holds none. Released on any other phase and when the service stops.
      */
     private suspend fun followWakeLock() {
         coordinator.state
             .map { state ->
                 when (val phase = state.running?.phase) {
                     is JobPhase.Transcribing -> with(phase.progress) {
-                        // Cohere can spend longer than the lock timeout reading before doneMs first advances.
-                        if (step == Step.READING) rangeEndMs else doneMs
+                        // Cohere can spend longer than the lock timeout reading before doneMs first advances,
+                        // and finalization steps keep doneMs fixed at durationMs.
+                        WakeTick.Active(step, if (step == Step.READING) rangeEndMs else doneMs)
                     }
-                    JobPhase.WaitingForPrevious -> WAKE_HOLD
-                    is JobPhase.Stopping -> WAKE_KEEP
+                    JobPhase.WaitingForPrevious -> WakeTick.Hold
+                    is JobPhase.Stopping -> WakeTick.Keep
                     else -> null
                 }
             }
@@ -211,7 +213,7 @@ class ProcessingService : LifecycleService() {
             .collect { tick ->
                 when (tick) {
                     null -> releaseWakeLock()
-                    WAKE_KEEP -> Unit
+                    WakeTick.Keep -> Unit
                     else -> acquireWakeLock()
                 }
             }
@@ -260,6 +262,12 @@ class ProcessingService : LifecycleService() {
         releaseWakeLock()
     }
 
+    private sealed interface WakeTick {
+        data class Active(val step: Step, val positionMs: Long) : WakeTick
+        data object Hold : WakeTick
+        data object Keep : WakeTick
+    }
+
     companion object {
         const val ACTION_DRAIN = "io.codemyriad.zirmeto.processing.DRAIN"
         const val ACTION_STOP_ALL = "io.codemyriad.zirmeto.processing.STOP_ALL"
@@ -271,10 +279,6 @@ class ProcessingService : LifecycleService() {
         private const val WAKE_LOCK_TAG = "Zirmeto:processing"
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
         private const val MIN_UPDATE_MS = 1_000L
-
-        /** [followWakeLock] ticks that are no window position: acquire the lock, or keep it as it is. */
-        private const val WAKE_HOLD = -1L
-        private const val WAKE_KEEP = -2L
 
         /** The service of this process while it exists (between onCreate and onDestroy). */
         @Volatile

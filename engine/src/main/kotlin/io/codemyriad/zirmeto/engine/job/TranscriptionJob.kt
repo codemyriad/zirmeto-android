@@ -456,6 +456,7 @@ class TranscriptionJob(
                 checkActive()
                 if (stopReason.get() != null) throw ProcessingPaused()
             },
+            onReading = { readMs, totalMs -> reportReading(run, readMs, totalMs) },
             onChunk = { chunk, startMs, words -> onWindow(run, chunk, startMs, words) },
             onStage = { startMs, endMs, loading ->
                 checkActive()
@@ -481,11 +482,15 @@ class TranscriptionJob(
         return reading { decodeAudio(run, recognizer) }
     }
 
-    private fun decodeAudio(run: Run, recognizer: Recognizer): Long =
-        engines.audio.stream(
+    private fun decodeAudio(run: Run, recognizer: Recognizer): Long {
+        val startSample = run.resumed?.positionSamples ?: 0L
+        var skippingPrefix = startSample > 0L
+        checkPrefixSkipActive(skippingPrefix)
+        return engines.audio.stream(
             run.prepared.audioFile,
-            run.resumed?.positionSamples ?: 0L,
+            startSample,
             { samples, count ->
+                if (count > 0) skippingPrefix = false
                 checkActive()
                 run.encoder?.let { writing { it.accept(samples, count) } }
                 recognizer.accept(samples, count)
@@ -496,17 +501,31 @@ class TranscriptionJob(
                 if (stopping) throw ProcessingPaused()
             },
         ) { readMs, totalMs ->
-            checkActive()
-            totalMs?.let {
-                requireUser(it <= env.maxDurationMs, Failure.LONG)
-                recognizer.totalMs = it
-            }
-            val now = env.nanoTime()
-            if (now - run.lastReading >= READING_INTERVAL_NS) {
-                run.lastReading = now
-                emit(JobEvent.Reading(readMs, totalMs ?: recognizer.totalMs.takeIf { it > 0 }))
-            }
+            checkPrefixSkipActive(skippingPrefix)
+            reportReading(run, readMs, totalMs, recognizer)
         }
+    }
+
+    private fun checkPrefixSkipActive(skippingPrefix: Boolean) {
+        checkActive()
+        if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
+    }
+
+    private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer? = null) {
+        checkActive()
+        totalMs?.let {
+            requireUser(it <= env.maxDurationMs, Failure.LONG)
+            recognizer?.totalMs = it
+        }
+        val now = env.nanoTime()
+        if (now - run.lastReading >= READING_INTERVAL_NS) {
+            run.lastReading = now
+            val knownTotal = totalMs
+                ?: recognizer?.totalMs?.takeIf { it > 0 }
+                ?: run.initialTotalMs.takeIf { it > 0 }
+            emit(JobEvent.Reading(readMs, knownTotal))
+        }
+    }
 
     /**
      * Step 4, per window: Sortformer, word assignment, the clip cache and live voice matching. Telling speakers apart
