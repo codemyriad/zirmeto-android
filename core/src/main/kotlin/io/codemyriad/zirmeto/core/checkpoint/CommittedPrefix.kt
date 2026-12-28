@@ -83,6 +83,7 @@ enum class PrefixReason(val token: String) {
     VERSION_MISMATCH("versionMismatch"),
     SOURCE_MISMATCH("sourceMismatch"),
     MODEL_MISMATCH("modelMismatch"),
+    STYLE_MISMATCH("styleMismatch"),
     SPEAKERS_MISMATCH("speakersMismatch"),
     SIGNATURE_MISMATCH("signatureMismatch"),
     INVALID_PREFIX_DESCRIPTOR("invalidPrefixDescriptor"),
@@ -113,6 +114,9 @@ data class PrefixValidationResult(
 object PrefixCheckpointValidator {
     private const val DEFAULT_MAX_TRANSCRIBE_MS = 12L * 3600L * 1000L
     private const val SAMPLES_PER_MS = Limits.ASR_RATE / 1000L
+    private const val COHERE_NANO_WEIGHTS_SHA256 = "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81"
+    private val COHERE_ID_PREFIXES = listOf("cohere-transcribe-2-", "cohere-nano:transcribe=")
+    private val VALID_TRANSCRIPT_STYLES = setOf("clean", "verbatim")
     private val HEX64 = Regex("^[0-9a-f]{64}$")
 
     /**
@@ -137,7 +141,8 @@ object PrefixCheckpointValidator {
     fun validate(checkpoint: JSONObject, expected: JSONObject): PrefixValidationResult {
         val origin = CheckpointOrigin.of(checkpoint.opt("origin"))
         fun fail(reason: PrefixReason): PrefixValidationResult {
-            val decision = if (origin == CheckpointOrigin.PRECOMPUTE) {
+            val restart = origin == CheckpointOrigin.PRECOMPUTE || reason == PrefixReason.STYLE_MISMATCH
+            val decision = if (restart) {
                 PrefixDecision.DISCARD_AND_FULL_DECODE
             } else {
                 PrefixDecision.REJECT_BATCH_CHECKPOINT
@@ -150,6 +155,12 @@ object PrefixCheckpointValidator {
         }
         if (checkpoint.opt("source") != expected.opt("source")) return fail(PrefixReason.SOURCE_MISMATCH)
         if (checkpoint.opt("model") != expected.opt("model")) return fail(PrefixReason.MODEL_MISMATCH)
+        if (isCohereModelIdentity(expected.opt("model"))) {
+            val style = expected.opt("transcriptStyle") as? String
+            if (style !in VALID_TRANSCRIPT_STYLES || checkpoint.opt("transcriptStyle") != style) {
+                return fail(PrefixReason.STYLE_MISMATCH)
+            }
+        }
         if (checkpoint.opt("speakers") != expected.opt("speakers")) return fail(PrefixReason.SPEAKERS_MISMATCH)
 
         val maxMs = exactLong(expected.opt("maxTranscribeMs")) ?: DEFAULT_MAX_TRANSCRIBE_MS
@@ -224,6 +235,9 @@ object PrefixCheckpointValidator {
             isHex64(prefixSha)
 
     private fun isHex64(value: Any?): Boolean = value is String && HEX64.matches(value)
+
+    private fun isCohereModelIdentity(model: Any?): Boolean =
+        model is String && (COHERE_ID_PREFIXES.any(model::startsWith) || model == COHERE_NANO_WEIGHTS_SHA256)
 
     private fun isValidOptionalHex64(value: Any?): Boolean = value == null || isHex64(value)
 
