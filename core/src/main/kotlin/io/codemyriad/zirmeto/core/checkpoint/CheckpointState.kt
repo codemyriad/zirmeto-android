@@ -438,7 +438,7 @@ data class CheckpointState(
         fun incremental(json: JSONObject) = IncrementalState(
             json.getLong("start"),
             json.getLong("end"),
-            CheckpointData.floats(json.getString("window"), IncrementalTranscript.WINDOW_SAMPLES),
+            CheckpointData.floats(json.getString("window"), IncrementalTranscript.LEGACY_WINDOW_SAMPLES),
             Transcript.fromJson(json.getJSONObject("words").toString()).words,
         )
 

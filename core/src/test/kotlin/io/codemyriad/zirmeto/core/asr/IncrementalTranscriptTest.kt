@@ -100,9 +100,79 @@ class IncrementalTranscriptTest {
 
     @Test fun windowFitsInOneSortformerCallWithoutSkipping() {
         assertEquals(27 * rate, IncrementalTranscript.WINDOW_SAMPLES)
+        assertEquals(28 * rate, IncrementalTranscript.LEGACY_WINDOW_SAMPLES)
         assertTrue(IncrementalTranscript.WINDOW_SAMPLES <= SpeakerBudget.ONE_CALL_SAMPLES)
         assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 0L, overlapping = false))
         assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 0L, overlapping = true))
         assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 25_000L, overlapping = true))
+    }
+
+    @Test fun restoresOversizedLegacyBufferAndContinuesWithNewAudio() {
+        val halfRate = rate / 2
+        val calls = mutableListOf<Pair<Long, Int>>()
+        val recognize: (PcmAudio, Long) -> Transcript = { audio, start ->
+            calls.add(start to audio.samples.size)
+            val words = (0 until audio.samples.size / halfRate).map { step ->
+                val index = audio.samples[step * halfRate].toInt()
+                Word("voice", step * 500L, step * 500L + 300L, "w$index")
+            }
+            Transcript(words)
+        }
+        val audio = FloatArray(80 * rate) { (it / halfRate).toFloat() }
+        val pausedAt = 53 * rate + halfRate
+        val priorWords = (0 until 56).map { h -> Word("voice", h * 500L, h * 500L + 300L, "w$h") }
+        val legacy = IncrementalState(
+            start = 26L * rate,
+            end = 28L * rate,
+            window = audio.copyOfRange(26 * rate, pausedAt),
+            words = priorWords,
+        )
+        val saved = CheckpointState.incremental(org.json.JSONObject(CheckpointState.json(legacy).toString()))
+        val restored = IncrementalTranscript(saved, recognize)
+        assertEquals(pausedAt.toLong(), restored.positionSamples)
+        assertEquals(28_000L, restored.doneMs)
+        val reports = mutableListOf<Pair<Long, List<Word>>>()
+        restored.accept(audio.copyOfRange(pausedAt, audio.size), audio.size - pausedAt) { done, words ->
+            reports.add(done to words)
+        }
+        val result = restored.finish()
+        assertEquals(
+            listOf(26_000L to 27 * rate, 51_000L to 27 * rate, 76_000L to 4 * rate),
+            calls,
+        )
+        assertEquals(listOf(53_000L, 78_000L), reports.map { it.first })
+        assertEquals((0 until 160).map { "w$it" }, result.words.map { it.text })
+        assertEquals((0 until 160).map { it * 500L }, result.words.map { it.startMs })
+    }
+
+    @Test fun finishesOversizedLegacyBufferWithoutDroppingSamplesOrDuplicatingWords() {
+        val halfRate = rate / 2
+        val calls = mutableListOf<Pair<Long, Int>>()
+        val recognize: (PcmAudio, Long) -> Transcript = { audio, start ->
+            calls.add(start to audio.samples.size)
+            val words = (0 until audio.samples.size / halfRate).map { step ->
+                val index = audio.samples[step * halfRate].toInt()
+                Word("voice", step * 500L, step * 500L + 300L, "w$index")
+            }
+            Transcript(words)
+        }
+        val totalSamples = 53 * rate + halfRate
+        val audio = FloatArray(totalSamples) { (it / halfRate).toFloat() }
+        val priorWords = (0 until 56).map { h -> Word("voice", h * 500L, h * 500L + 300L, "w$h") }
+        val legacy = IncrementalState(
+            start = 26L * rate,
+            end = 28L * rate,
+            window = audio.copyOfRange(26 * rate, totalSamples),
+            words = priorWords,
+        )
+        val saved = CheckpointState.incremental(org.json.JSONObject(CheckpointState.json(legacy).toString()))
+        val restored = IncrementalTranscript(saved, recognize)
+        assertEquals(totalSamples.toLong(), restored.positionSamples)
+        assertEquals(28_000L, restored.doneMs)
+        val result = restored.finish()
+        assertEquals(listOf(26_000L to 27 * rate + halfRate), calls)
+        assertEquals(53_500L, restored.doneMs)
+        assertEquals((0 until 107).map { "w$it" }, result.words.map { it.text })
+        assertEquals((0 until 107).map { it * 500L }, result.words.map { it.startMs })
     }
 }

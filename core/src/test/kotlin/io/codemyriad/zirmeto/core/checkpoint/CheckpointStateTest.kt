@@ -281,7 +281,10 @@ class CheckpointStateTest {
         val cache = JSONObject().put("cache", tooMany)
             .put("elapsedMs", 0).put("turns", JSONArray())
         assertThrows(IllegalArgumentException::class.java) { CheckpointState.diarizer(cache) }
-        val samples = FloatArray(IncrementalTranscript.WINDOW_SAMPLES + 1)
+        val legacyMax = FloatArray(IncrementalTranscript.LEGACY_WINDOW_SAMPLES)
+        val legacyWindow = CheckpointState.json(IncrementalState(0, 0, legacyMax, emptyList()))
+        assertEquals(legacyMax.size, CheckpointState.incremental(legacyWindow).window.size)
+        val samples = FloatArray(IncrementalTranscript.LEGACY_WINDOW_SAMPLES + 1)
         val window = CheckpointState.json(IncrementalState(0, 0, samples, emptyList()))
         assertThrows(IllegalArgumentException::class.java) { CheckpointState.incremental(window) }
     }

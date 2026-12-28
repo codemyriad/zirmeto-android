@@ -66,7 +66,7 @@ groups=(
     "SpeechWindows|verbatim|$old/SpeechWindows.kt|$core/asr/SpeechWindows.kt|package only"
     "SeamMerge|verbatim|$old/SeamMerge.kt|$core/asr/SeamMerge.kt|package and English comment example (D70.1); a lone duplicate needs temporal overlap (temporallyAligned) in merge (not splice) and merged words sort by (startMs, endMs) (D-1353 parity, D-1357, D-1366)"
     "WordGate|verbatim|$old/WordGate.kt|$core/asr/WordGate.kt|package only"
-    "IncrementalTranscript|verbatim|$old/IncrementalTranscript.kt|$core/asr/IncrementalTranscript.kt|typed IncrementalState instead of JSONObject; OVERLAP_SAMPLES named for the D26.1 carry; WINDOW_SAMPLES capped at 27 s for single-call Sortformer (D-1704)"
+    "IncrementalTranscript|verbatim|$old/IncrementalTranscript.kt|$core/asr/IncrementalTranscript.kt|typed IncrementalState instead of JSONObject; OVERLAP_SAMPLES named for the D26.1 carry; WINDOW_SAMPLES capped at 27 s for single-call Sortformer while LEGACY_WINDOW_SAMPLES retains 28 s restore compatibility (D-1704)"
     "TranscriptionProgress|verbatim|$old/TranscriptionProgress.kt|$core/asr/TranscriptionProgress.kt|optional initialSpeed seed for active-job stop-time ETA before 3 completions (D-1704)"
     "ProcessingSpeed|verbatim|$old/ProcessingSpeed.kt|$core/asr/ProcessingSpeed.kt|remainingMs deleted (dead code); bounded EMA update and rate helper for persisted processing.speed.<model> (D-1704)"
     "BatteryProjection|verbatim|$old/BatteryProjection.kt|$core/asr/BatteryProjection.kt $app/BatteryReader.kt|read() moved to the app's BatteryReader"

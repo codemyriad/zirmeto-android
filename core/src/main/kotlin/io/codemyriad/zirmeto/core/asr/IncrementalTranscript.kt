@@ -24,7 +24,7 @@ class IncrementalState(val start: Long, val end: Long, val window: FloatArray, v
  */
 class IncrementalTranscript(restored: IncrementalState? = null, private val recognize: (PcmAudio, Long) -> Transcript) {
     private val rate = Limits.ASR_RATE
-    private val window = FloatArray(WINDOW_SAMPLES)
+    private val window = FloatArray(LEGACY_WINDOW_SAMPLES)
     private val overlap = OVERLAP_SAMPLES
     private var size = 0
     private var start = 0L
@@ -51,28 +51,31 @@ class IncrementalTranscript(restored: IncrementalState? = null, private val reco
         var offset = 0
         while (offset < count) {
             requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-            val n = minOf(window.size - size, count - offset)
-            samples.copyInto(window, size, offset, offset + n)
-            size += n
-            offset += n
-            if (size == window.size) {
-                decode()
+            if (size < WINDOW_SAMPLES) {
+                val n = minOf(WINDOW_SAMPLES - size, count - offset)
+                samples.copyInto(window, size, offset, offset + n)
+                size += n
+                offset += n
+            }
+            if (size >= WINDOW_SAMPLES) {
+                decode(WINDOW_SAMPLES)
                 onProgress(decodedEnd * 1000 / rate, words)
-                window.copyInto(window, 0, size - overlap, size)
-                start += size - overlap
-                size = overlap
+                val step = WINDOW_SAMPLES - overlap
+                window.copyInto(window, 0, step, size)
+                start += step
+                size -= step
             }
         }
     }
 
-    private fun decode() {
+    private fun decode(count: Int = size) {
         val offsetMs = start * 1000 / rate
-        val recognized = recognize(PcmAudio(window.copyOf(size), rate), offsetMs)
+        val recognized = recognize(PcmAudio(window.copyOf(count), rate), offsetMs)
         val found = recognized.words.map {
             it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs)
         }
         words = if (start == 0L) found else SeamMerge.splice(words, found, offsetMs, overlap * 1000L / rate)
-        decodedEnd = start + size
+        decodedEnd = start + count
     }
 
     fun finish(): Transcript {
@@ -84,8 +87,11 @@ class IncrementalTranscript(restored: IncrementalState? = null, private val reco
     }
 
     companion object {
-        /** The longest window a checkpoint can hold: 27 s at the recognition rate (`<= ONE_CALL_SAMPLES`). */
+        /** The longest new window to cut: 27 s at the recognition rate (`<= ONE_CALL_SAMPLES`). */
         const val WINDOW_SAMPLES = 27 * Limits.ASR_RATE
+
+        /** The longest window a checkpoint from an earlier release can hold: 28 s at the recognition rate. */
+        const val LEGACY_WINDOW_SAMPLES = 28 * Limits.ASR_RATE
 
         /** The recorded overlap of consecutive windows: the next window starts this far before a full one ends. */
         const val OVERLAP_SAMPLES = 2 * Limits.ASR_RATE
