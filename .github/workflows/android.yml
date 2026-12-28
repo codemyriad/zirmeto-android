@@ -26,6 +26,14 @@ on:
         required: false
       ZIRMETO_RELEASE_KEY_ALIAS:
         required: false
+      CASSINI_RELEASE_KEYSTORE:
+        required: false
+      CASSINI_RELEASE_STORE_PASSWORD:
+        required: false
+      CASSINI_RELEASE_KEY_PASSWORD:
+        required: false
+      CASSINI_RELEASE_KEY_ALIAS:
+        required: false
       PLAY_SERVICE_ACCOUNT_JSON:
         required: false
 
@@ -282,15 +290,15 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH" bash tools/galaxy/prepare-adreno.sh
-      # The release key signs the GitHub APK and the Play bundle (docs/release.md, "Signing"). No fallbacks: a tag
-      # build without the four secrets fails here.
+      # The release key signs the GitHub APK and the Play bundle (docs/release.md, "Signing"). The repository still
+      # stores the release key as CASSINI_RELEASE_*; a tag build without the four secrets fails here (no debug fallback).
       - name: Restore the release signing key
         if: (startsWith(github.ref, 'refs/tags/') || (inputs.daily_test && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
         env:
-          RELEASE_KEYSTORE: ${{ secrets.ZIRMETO_RELEASE_KEYSTORE }}
-          STORE_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ZIRMETO_RELEASE_KEY_ALIAS }}
+          RELEASE_KEYSTORE: ${{ secrets.ZIRMETO_RELEASE_KEYSTORE || secrets.CASSINI_RELEASE_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_STORE_PASSWORD || secrets.CASSINI_RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ZIRMETO_RELEASE_KEY_PASSWORD || secrets.CASSINI_RELEASE_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZIRMETO_RELEASE_KEY_ALIAS || secrets.CASSINI_RELEASE_KEY_ALIAS }}
         run: |
           for secret in RELEASE_KEYSTORE STORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
             if [ -z "${!secret}" ]; then echo "::error::The secret for $secret is not set"; exit 1; fi

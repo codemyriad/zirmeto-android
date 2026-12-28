@@ -362,6 +362,14 @@ class DailyReleaseTests(unittest.TestCase):
         android = (ROOT / '.github/workflows/android.yml').read_text().split('  core-only:', 1)[0]
         self.assertIn('ref: ${{ github.sha }}', android)
 
+    def test_android_release_signing_matches_daily_cassini_secret_fallback(self):
+        android = (ROOT / '.github/workflows/android.yml').read_text()
+        daily = (ROOT / '.github/workflows/daily-test-release.yml').read_text()
+        for suffix in ('KEYSTORE', 'STORE_PASSWORD', 'KEY_PASSWORD', 'KEY_ALIAS'):
+            expr = f'${{{{ secrets.ZIRMETO_RELEASE_{suffix} || secrets.CASSINI_RELEASE_{suffix} }}}}'
+            self.assertIn(expr, daily)
+            self.assertIn(expr, android)
+
     def test_dispatch_from_a_feature_branch_cannot_start_a_release(self):
         with patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/feature', 'GITHUB_EVENT_NAME': 'workflow_dispatch'}):
             with patch('sys.argv', ['daily-test-release.py', 'plan']), self.assertRaises(ValueError):
