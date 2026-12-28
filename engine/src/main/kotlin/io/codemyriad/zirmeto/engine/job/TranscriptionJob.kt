@@ -482,11 +482,16 @@ class TranscriptionJob(
         return reading { decodeAudio(run, recognizer) }
     }
 
-    private fun decodeAudio(run: Run, recognizer: Recognizer): Long =
-        engines.audio.stream(
+    private fun decodeAudio(run: Run, recognizer: Recognizer): Long {
+        val startSample = run.resumed?.positionSamples ?: 0L
+        var skippingPrefix = startSample > 0L
+        checkActive()
+        if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
+        return engines.audio.stream(
             run.prepared.audioFile,
-            run.resumed?.positionSamples ?: 0L,
+            startSample,
             { samples, count ->
+                if (count > 0) skippingPrefix = false
                 checkActive()
                 run.encoder?.let { writing { it.accept(samples, count) } }
                 recognizer.accept(samples, count)
@@ -497,8 +502,11 @@ class TranscriptionJob(
                 if (stopping) throw ProcessingPaused()
             },
         ) { readMs, totalMs ->
+            checkActive()
+            if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
             reportReading(run, readMs, totalMs, recognizer)
         }
+    }
 
     private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer? = null) {
         checkActive()

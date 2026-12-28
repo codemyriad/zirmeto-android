@@ -525,6 +525,50 @@ class TranscriptionJobTest {
         assertEquals(checkpoint, h.storage.checkpointJson)
     }
 
+    @Test fun stopDuringResumedPrefixSkipPausesImmediatelyAndKeepsCheckpoint() = runBlocking {
+        val h = Harness(source = "source.mp3")
+        val first = h.job()
+        h.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+        val checkpoint = checkNotNull(h.storage.checkpointJson)
+        val savedCount = h.storage.saved.size
+
+        h.script.beforeDecode = {}
+        val resumed = h.job()
+        var progressCalls = 0
+        var continuedAfterStop = false
+        h.audioOverride = object : AudioSource {
+            override fun stream(
+                file: File,
+                startSample: Long,
+                onSamples: (FloatArray, Int) -> Unit,
+                onProgress: (Long, Long?) -> Unit,
+            ): Long {
+                assertTrue(startSample > 0L)
+                progressCalls++
+                onProgress(1_000L, 70_000L)
+                resumed.stop(PauseReason.USER)
+                progressCalls++
+                onProgress(2_000L, 70_000L)
+                continuedAfterStop = true
+                onProgress(3_000L, 70_000L)
+                onSamples(FloatArray(4_000), 4_000)
+                return 70_000L
+            }
+        }
+
+        val (outcome, events) = h.run(resumed)
+        assertEquals(JobOutcome.Paused(PauseReason.USER), outcome)
+        assertEquals(2, progressCalls)
+        assertFalse("Prefix skip must pause immediately on Stop without waiting for resumed samples", continuedAfterStop)
+        assertTrue(JobEvent.Reading(1_000L, 70_000L) in events)
+        assertTrue(JobEvent.Stopping in events)
+        assertEquals(checkpoint, h.storage.checkpointJson)
+        assertEquals(savedCount, h.storage.saved.size)
+        assertTrue(h.script.recognizers.last().closed)
+        assertFalse(NativeBudget.isHeld)
+    }
+
     @Test fun cancellingBatchCohereSignalsTheOpenSessionBeforeReleasingIt() = runBlocking {
         val entered = CountDownLatch(1)
         val leave = Semaphore(0)
@@ -1384,6 +1428,7 @@ class TranscriptionJobTest {
         val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val script = Script()
         var recognizerFactory: RecognizerFactory? = null
+        var audioOverride: AudioSource? = null
         val storage = FakeStorage(noteDir, audio, log)
         val voices = FakeVoices(log)
         val models = FakeModels()
@@ -1397,7 +1442,14 @@ class TranscriptionJobTest {
             },
             diarizers = { restored -> FakeDiarizer(restored, script).also { script.diarizers += it } },
             prints = FakePrints(script),
-            audio = audioSource,
+            audio = object : AudioSource {
+                override fun stream(
+                    file: File,
+                    startSample: Long,
+                    onSamples: (FloatArray, Int) -> Unit,
+                    onProgress: (Long, Long?) -> Unit,
+                ): Long = (audioOverride ?: audioSource).stream(file, startSample, onSamples, onProgress)
+            },
             encoders = { file, restored -> FakeSink(file, restored, syncLog).also { script.sinks += it } },
         )
 
