@@ -2,32 +2,25 @@ package io.codemyriad.zirmeto.recorder
 
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.ProcessingPaused
-import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.audio.DecoderResampler
 import io.codemyriad.zirmeto.core.audio.Limits
-import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
-import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
-import io.codemyriad.zirmeto.core.format.WordBodyBudget
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.requireUser
-import io.codemyriad.zirmeto.core.speakers.Diarization
-import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
 import io.codemyriad.zirmeto.engine.job.JobEngines
 import io.codemyriad.zirmeto.engine.job.JobEnvironment
 import io.codemyriad.zirmeto.engine.job.JobStorage
 import io.codemyriad.zirmeto.engine.job.JobVoices
+import io.codemyriad.zirmeto.engine.job.LivePrecomputePipeline
 import io.codemyriad.zirmeto.engine.job.ModelAccess
 import io.codemyriad.zirmeto.engine.job.NativeBudget
 import io.codemyriad.zirmeto.engine.job.OpusSink
 import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.job.RecordingInference
-import io.codemyriad.zirmeto.engine.job.RecordingVoiceMatcher
-import io.codemyriad.zirmeto.engine.job.StreamingDiarizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +51,7 @@ internal class StreamingWavPrefixReader(
     private val file: File,
     private val included: Boolean,
     private val startSample: Long = 0L,
+    private val openFile: (File) -> RandomAccessFile = { RandomAccessFile(it, "r") },
 ) : AutoCloseable {
     class WavHeader(val sampleRate: Int, val channels: Int, val dataOffset: Long)
 
@@ -72,6 +66,8 @@ internal class StreamingWavPrefixReader(
     val frameBytes: Int
         get() = BYTES_PER_SAMPLE * channels
 
+    private var input: RandomAccessFile? = null
+    private var closed = false
     private var headerReady = false
     private var nextByteOffset = 0L
     private var resampler: DecoderResampler? = null
@@ -80,20 +76,17 @@ internal class StreamingWavPrefixReader(
     private val mono = FloatArray(READ_BLOCK_BYTES / BYTES_PER_SAMPLE)
 
     fun poll(sink: (FloatArray, Int) -> Unit): Int =
-        if (!corrupt && ensureHeader()) readNextBlock(sink) else 0
+        readyInput()?.let { readNextBlock(it, sink) } ?: 0
 
     @Suppress("ReturnCount") // Bounds and I/O guards return early with zero frames read.
-    private fun readNextBlock(sink: (FloatArray, Int) -> Unit): Int {
-        val available = ((file.length() - nextByteOffset).coerceAtLeast(0L) / frameBytes) * frameBytes
-        if (available <= 0L) return 0
-        val want = minOf(block.size.toLong(), available).toInt()
+    private fun readNextBlock(raf: RandomAccessFile, sink: (FloatArray, Int) -> Unit): Int {
         val read = try {
-            RandomAccessFile(file, "r").use { raf ->
-                if (raf.length() < nextByteOffset + want) return 0
-                raf.seek(nextByteOffset)
-                raf.readFully(block, 0, want)
-                want
-            }
+            val available = minOf(block.size.toLong(), raf.length() - nextByteOffset)
+            if (available < frameBytes) return 0
+            val want = available.toInt() / frameBytes * frameBytes
+            raf.seek(nextByteOffset)
+            raf.readFully(block, 0, want)
+            want
         } catch (_: IOException) {
             return 0
         }
@@ -114,20 +107,21 @@ internal class StreamingWavPrefixReader(
         return count
     }
 
-    @Suppress("ReturnCount") // Header readiness guards keep chunk parsing flat.
-    private fun ensureHeader(): Boolean {
-        if (headerReady) return true
-        val len = file.length()
-        if (len < WAV_HEADER_BYTES) return false
+    private fun readyInput(): RandomAccessFile? {
+        if (closed || corrupt) return null
         return try {
-            RandomAccessFile(file, "r").use { raf -> parseHeader(raf, len) }
+            val raf = input ?: openFile(file).also { input = it }
+            raf.takeIf { headerReady || parseHeader(it, it.length()) }
         } catch (_: IOException) {
-            false
+            null
         }
     }
 
     @Suppress("ReturnCount") // Validates RIFF/fmt/data framing and waits on incomplete prefix.
     private fun parseHeader(raf: RandomAccessFile, len: Long): Boolean {
+        if (len < WAV_HEADER_BYTES) return false
+        // A previous poll may have stopped halfway through a chunk or before the resume position.
+        raf.seek(0)
         val riff = ByteArray(RIFF_HEADER_BYTES)
         raf.readFully(riff)
         val isWave = String(riff, 0, CHUNK_ID_BYTES, Charsets.US_ASCII) == "RIFF" &&
@@ -193,7 +187,7 @@ internal class StreamingWavPrefixReader(
 
     /** Flushes any buffered tail samples when the caller knows EOF has been reached (used in parity tests). */
     fun finish(sink: (FloatArray, Int) -> Unit) {
-        if (!corrupt && headerReady) {
+        if (!closed && !corrupt && headerReady) {
             currentSink = sink
             try {
                 resampler?.finish()
@@ -204,7 +198,10 @@ internal class StreamingWavPrefixReader(
     }
 
     override fun close() {
+        closed = true
         currentSink = null
+        input?.close()
+        input = null
     }
 
     companion object {
@@ -227,7 +224,7 @@ internal class StreamingWavPrefixReader(
         private const val UINT16_MASK = 0xffff
 
         fun inspectHeader(file: File): WavHeader? = StreamingWavPrefixReader(file, included = false).use { reader ->
-            if (!reader.ensureHeader() || reader.corrupt) {
+            if (reader.readyInput() == null) {
                 null
             } else {
                 WavHeader(reader.sampleRate, reader.channels, reader.dataOffset)
@@ -270,10 +267,6 @@ class RecorderLivePrecomputer(
     )
 
     internal val stagingDir: File get() = parts.stagingDir
-
-    private val voiceMatcher = RecordingVoiceMatcher(parts.voices, parts.engines.prints) {
-        parts.inference() == RecordingInference.NAMING
-    }
 
     private val allowed = AtomicBoolean(true)
     private val installing = AtomicBoolean(false)
@@ -451,13 +444,13 @@ class RecorderLivePrecomputer(
         }
     }
 
-    private fun openSessionWithState(owned: AtomicReference<Session?>, resumed: StagedSnapshot?): Session {
+    private fun openSessionWithState(owned: AtomicReference<Session?>, resumed: CheckpointState?): Session {
         val audioFile = File(parts.stagingDir, RecorderLivePrecomputeStore.WORK_AUDIO_PART)
         val clipsFile = File(parts.stagingDir, RecorderLivePrecomputeStore.WORK_CLIPS)
         val clips = PcmFile(clipsFile, deleteOnClose = false)
         var reader: StreamingWavPrefixReader? = null
         var encoder: OpusSink? = null
-        var diarizer: StreamingDiarizer? = null
+        var pipeline: LivePrecomputePipeline? = null
         var session: Session? = null
         try {
             resumed?.let { clips.truncate(it.clipSamples) }
@@ -467,45 +460,36 @@ class RecorderLivePrecomputer(
                 startSample = resumed?.positionSamples ?: 0L,
             )
             encoder = parts.engines.encoders.open(audioFile, resumed?.encoder)
-            diarizer = resumed?.diarizer
-                ?.takeIf { parts.inference() >= RecordingInference.DIARIZATION }
-                ?.let(parts.engines.diarizers::open)
+            pipeline = LivePrecomputePipeline(
+                speechModel = parts.speechModel,
+                engines = parts.engines,
+                env = parts.env,
+                models = parts.models,
+                voices = parts.voices,
+                clips = clips,
+                resumed = resumed,
+                inference = parts.inference,
+                autoName = parts.autoName,
+                checkActive = ::checkActive,
+                newSpeakerPrefix = parts.speakerPrefix,
+            )
             val state = Session(
                 reader = reader,
                 encoder = encoder,
                 clipsFile = clipsFile,
                 clips = clips,
-                clipCache = VoiceClipCache(clips, resumed?.voiceClips?.let(CheckpointState::json)),
+                pipeline = pipeline,
                 wordLog = StagedWordLog(parts.stagingDir),
-                speakerPrefix = resumed?.speakerPrefix ?: parts.speakerPrefix(),
-                speakerFailure = resumed?.speakerFailure ?: !parts.models.ready(ModelPart.SPEAKERS),
-                printsReady = parts.models.ready(ModelPart.VOICES),
-                began = parts.env.nanoTime() - (resumed?.elapsedMs ?: 0L) * NANOS_PER_MS,
-            ).apply {
-                this.diarizer = diarizer
-                this.diarizationShed = resumed?.diarizer != null && diarizer == null
-                this.speakerFailure = this.speakerFailure || this.diarizationShed
-                this.previousSaved = resumed?.doneMs ?: -1L
-            }
-            state.recognizer = parts.engines.recognizers.open(resumed?.recognition, callbacks(state))
+                previousSaved = resumed?.doneMs ?: -1L,
+            )
+            state.recognizer = parts.engines.recognizers.open(resumed?.recognition, pipeline.callbacks(parts.onWords))
             owned.set(state)
             session = state
             return state
         } finally {
-            if (session == null) closePartial(encoder, reader, diarizer, clips)
+            if (session == null) closePartial(encoder, reader, pipeline, clips)
         }
     }
-
-    private fun callbacks(state: Session) = Recognizer.Callbacks(
-        checkReplayActive = { checkActive() },
-        onChunk = { chunk, startMs, words -> onWindow(state, chunk, startMs, words) },
-        onStage = { _, _, _ -> checkActive() },
-        onProgress = { progress ->
-            checkActive()
-            requireUser(WordBodyBudget.bytes(progress.words) <= parts.env.maxBodyBytes, Failure.LONG)
-            parts.onWords(progress.doneMs, progress.words, state.labels)
-        },
-    )
 
     private fun step(session: Session): StepStatus {
         checkActive()
@@ -515,7 +499,7 @@ class RecorderLivePrecomputer(
             checkActive()
             session.encoder.accept(samples, n)
             recognizer.accept(samples, n)
-            if (!session.diarizationShed && recognizer.doneMs > maxOf(session.previousSaved, 0L)) {
+            if (session.pipeline.shouldCheckpoint(recognizer.doneMs, session.previousSaved)) {
                 captureSnapshot(session, recognizer)
             }
         }
@@ -526,83 +510,14 @@ class RecorderLivePrecomputer(
         }
     }
 
-    private fun onWindow(session: Session, chunk: PcmAudio, startMs: Long, words: Transcript): Transcript {
-        checkActive()
-        val level = limitSpeakerWork(session)
-        if (session.speakerFailure) return oneVoice(session, words)
-        return try {
-            val diarizer = session.diarizer ?: parts.engines.diarizers.open(null).also { session.diarizer = it }
-            val overlapping = parts.speechModel.overlappingWindows
-            val found = diarizer.process(chunk, startMs, overlapping)
-            val assigned = if (found.isEmpty()) {
-                oneVoice(session, words).words
-            } else {
-                Diarization.assign(words.words, found, session.speakerPrefix, stableIds = true)
-            }
-            if (session.printsReady) session.clipCache.accept(chunk, found, assigned, startMs, overlapping)
-            if (session.printsReady && parts.autoName && level == RecordingInference.NAMING) {
-                session.labels = voiceMatcher.labels(session.clips, session.clipCache.windows) { checkActive() }
-            }
-            words.copy(words = assigned)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: ProcessingPaused) {
-            throw error
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Best-effort speaker degradation matches RecordingPrecomputer.
-            error: Exception,
-        ) {
-            degradeOrRethrow(session, words, error)
-        }
-    }
-
-    private fun limitSpeakerWork(session: Session): RecordingInference {
-        val level = parts.inference()
-        // Replay from the last complete speaker checkpoint before processing another window.
-        if (level == RecordingInference.OFF || (session.diarizationShed && level >= RecordingInference.DIARIZATION)) {
-            throw ProcessingPaused()
-        }
-        if (level < RecordingInference.NAMING) session.labels = emptyMap()
-        if (level < RecordingInference.DIARIZATION) {
-            session.diarizer?.close()
-            session.diarizer = null
-            session.diarizationShed = true
-            // A missing window invalidates this stream for batch reuse.
-            session.speakerFailure = true
-        }
-        return level
-    }
-
-    private fun degradeOrRethrow(session: Session, words: Transcript, error: Exception): Transcript {
-        if (error is UserFacingException && error.failure == Failure.CANCELLED) throw error
-        session.labels = emptyMap()
-        session.speakerFailure = true
-        parts.env.warn("Live recorder precompute speakers unavailable", error)
-        return oneVoice(session, words)
-    }
-
     private fun captureSnapshot(session: Session, recognizer: Recognizer) {
         parts.env.syncFile(session.clipsFile) { session.clips.sync() }
-        val encoderState = session.encoder.checkpoint()
-        val recognitionState = recognizer.checkpoint()
-        val snapshot = StagedSnapshot(
-            recognition = recognitionState,
-            encoder = encoderState,
-            diarizer = session.diarizer?.checkpoint(),
-            speakerPrefix = session.speakerPrefix,
-            speakerFailure = session.speakerFailure,
-            clipSamples = session.clips.sampleCount,
-            voiceClips = if (session.printsReady) CheckpointState.voiceClips(session.clipCache.checkpoint()) else null,
-            positionSamples = recognizer.positionSamples,
-            doneMs = recognizer.doneMs,
-            elapsedMs = (parts.env.nanoTime() - session.began) / NANOS_PER_MS,
-        )
+        val snapshot = session.pipeline.checkpoint(recognizer, parts.partFile, encoder = session.encoder.checkpoint())
         RecorderLivePrecomputeStore.saveStaged(
             partFile = parts.partFile,
             stagingDir = parts.stagingDir,
             wordLog = session.wordLog,
             snapshot = snapshot,
-            speechModel = parts.speechModel,
             sampleRate = session.reader.sampleRate,
             channels = session.reader.channels,
             dataOffset = session.reader.dataOffset,
@@ -618,9 +533,6 @@ class RecorderLivePrecomputer(
 
     private fun checkActiveBool(): Boolean = allowed.get() && parts.shouldContinue()
 
-    private fun oneVoice(session: Session, words: Transcript): Transcript =
-        words.copy(words = words.words.map { it.copy(speaker = "${session.speakerPrefix}1") })
-
     private suspend fun <T> onInference(block: () -> T): T = runInterruptible(parts.env.inference) {
         block()
     }
@@ -635,12 +547,12 @@ class RecorderLivePrecomputer(
     private fun closePartial(
         encoder: OpusSink?,
         reader: StreamingWavPrefixReader?,
-        diarizer: StreamingDiarizer?,
+        pipeline: LivePrecomputePipeline?,
         clips: PcmFile,
     ) {
         val _ = runCatching { encoder?.close() }
         val _ = runCatching { reader?.close() }
-        val _ = runCatching { diarizer?.close() }
+        val _ = runCatching { pipeline?.close() }
         clips.close()
     }
 
@@ -652,29 +564,18 @@ class RecorderLivePrecomputer(
         val encoder: OpusSink,
         val clipsFile: File,
         val clips: PcmFile,
-        val clipCache: VoiceClipCache,
+        val pipeline: LivePrecomputePipeline,
         val wordLog: StagedWordLog,
-        val speakerPrefix: String,
-        var speakerFailure: Boolean,
-        val printsReady: Boolean,
-        val began: Long,
+        var previousSaved: Long,
     ) : AutoCloseable {
-        var diarizationShed = false
-        var labels: Map<String, String> = emptyMap()
         var recognizer: Recognizer? = null
-        var diarizer: StreamingDiarizer? = null
-        var previousSaved: Long = -1L
 
         override fun close() {
             val _ = runCatching { recognizer?.close() }
-            val _ = runCatching { diarizer?.close() }
+            val _ = runCatching { pipeline.close() }
             val _ = runCatching { encoder.close() }
             val _ = runCatching { reader.close() }
             clips.close()
         }
-    }
-
-    private companion object {
-        const val NANOS_PER_MS = 1_000_000L
     }
 }

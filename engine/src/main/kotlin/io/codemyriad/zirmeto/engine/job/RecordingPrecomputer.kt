@@ -3,20 +3,14 @@ package io.codemyriad.zirmeto.engine.job
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.ProcessingPaused
 import io.codemyriad.zirmeto.core.UserFacingException
-import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
-import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.checkpoint.CommittedPrefix
-import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
-import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.requireUser
-import io.codemyriad.zirmeto.core.speakers.Diarization
-import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
 import io.codemyriad.zirmeto.engine.cohere.usableGate
 import io.codemyriad.zirmeto.engine.decode.CommittedOggOpusDecoder
 import io.codemyriad.zirmeto.engine.decode.CommittedPrefixDecoder
@@ -89,10 +83,6 @@ class RecordingPrecomputer(
     private val autoName: Boolean = true,
     private val onWords: (doneMs: Long, words: List<Word>, labels: Map<String, String>) -> Unit = { _, _, _ -> },
 ) {
-    private val voiceMatcher = RecordingVoiceMatcher(voices, engines.prints) {
-        inference() == RecordingInference.NAMING
-    }
-
     /**
      * Runs until [shouldContinue] becomes false, [waitForMoreBytes] returns false, EOS is seen,
      * or a resource/error boundary yields cleanly. Never throws non-fatal errors to the recorder.
@@ -219,7 +209,7 @@ class RecordingPrecomputer(
         }
         val clips = PcmFile(files.clips, deleteOnClose = false)
         var decoder: CommittedPrefixDecoder? = null
-        var diarizer: StreamingDiarizer? = null
+        var pipeline: LivePrecomputePipeline? = null
         var session: Session? = null
         try {
             resumed?.let { clips.truncate(it.clipSamples) }
@@ -230,56 +220,31 @@ class RecordingPrecomputer(
             val rebuild = speechModel == SpeechModel.COHERE_NANO && resumed?.recognition?.cohere?.usableGate() == null
             val start = if (rebuild) 0L else resumed?.positionSamples ?: 0L
             decoder = openDecoder(audioFile, !speechModel.needsParakeet, start)
-            diarizer = resumed?.diarizer?.takeIf { inference() >= RecordingInference.DIARIZATION }?.let(engines.diarizers::open)
-            val state = buildSession(resumed, files, clips, decoder, diarizer)
-            state.diarizationShed = resumed?.diarizer != null && diarizer == null
-            state.speakerFailure = state.speakerFailure || state.diarizationShed
-            state.recognizer = engines.recognizers.open(resumed?.recognition, callbacks(state, worker))
+            pipeline = LivePrecomputePipeline(
+                speechModel = speechModel,
+                engines = engines,
+                env = env,
+                models = models,
+                voices = voices,
+                clips = clips,
+                resumed = resumed,
+                inference = inference,
+                autoName = autoName,
+                checkActive = ::checkPrecomputeActive,
+            )
+            val state = Session(decoder, clips, files, pipeline, resumed?.doneMs ?: -1L)
+            state.recognizer = engines.recognizers.open(resumed?.recognition, pipeline.callbacks(onWords, worker))
             owned.set(state)
             session = state
             return state
         } finally {
-            if (session == null) closePartial(diarizer, decoder, clips)
+            if (session == null) closePartial(pipeline, decoder, clips)
         }
     }
 
-    private fun buildSession(
-        resumed: CheckpointState?,
-        files: WorkFiles,
-        clips: PcmFile,
-        decoder: CommittedPrefixDecoder,
-        diarizer: StreamingDiarizer?,
-    ): Session = Session(
-        decoder = decoder,
-        clips = clips,
-        files = files,
-        clipCache = VoiceClipCache(clips, resumed?.voiceClips?.let(CheckpointState::json)),
-        speakerPrefix = resumed?.speakerPrefix ?: env.speakerPrefix(),
-        speakerFailure = resumed?.speakerFailure ?: !models.ready(ModelPart.SPEAKERS),
-        printsReady = models.ready(ModelPart.VOICES),
-        diarizer = diarizer,
-        previousSaved = resumed?.doneMs ?: -1L,
-        began = env.nanoTime() - (resumed?.elapsedMs ?: 0L) * NANOS_PER_MS,
-    )
-
-    private fun callbacks(state: Session, worker: Job): Recognizer.Callbacks {
-        val checkProgress = env.progressLimit(speechModel)
-        return Recognizer.Callbacks(
-            recordingJob = worker,
-            checkReplayActive = { checkPrecomputeActive() },
-            onChunk = { chunk, startMs, words -> onWindow(state, chunk, startMs, words) },
-            onStage = { _, _, _ -> checkPrecomputeActive() },
-            onProgress = { progress ->
-                checkPrecomputeActive()
-                checkProgress(progress.words)
-                onWords(progress.doneMs, progress.words, state.labels)
-            },
-        )
-    }
-
-    private fun closePartial(diarizer: StreamingDiarizer?, decoder: CommittedPrefixDecoder?, clips: PcmFile) {
+    private fun closePartial(pipeline: LivePrecomputePipeline?, decoder: CommittedPrefixDecoder?, clips: PcmFile) {
         try {
-            diarizer?.close()
+            pipeline?.close()
         } finally {
             try {
                 decoder?.close()
@@ -298,8 +263,7 @@ class RecordingPrecomputer(
         val packets = session.decoder.poll { samples, count ->
             checkPrecomputeActive()
             recognizer.accept(samples, count)
-            val progressed = recognizer.doneMs > maxOf(session.previousSaved, 0L)
-            if (!session.diarizationShed && progressed && session.decoder.committedBytes > 0L) {
+            if (session.pipeline.shouldCheckpoint(recognizer.doneMs, session.previousSaved) && session.decoder.committedBytes > 0L) {
                 saveCheckpoint(session, recognizer)
             }
         }
@@ -312,91 +276,16 @@ class RecordingPrecomputer(
         }
     }
 
-    private fun onWindow(session: Session, chunk: PcmAudio, startMs: Long, words: Transcript): Transcript {
-        checkPrecomputeActive()
-        val level = limitSpeakerWork(session)
-        if (session.speakerFailure) return oneVoice(session, words)
-        return try {
-            val diarizer = session.diarizer ?: engines.diarizers.open(null).also { session.diarizer = it }
-            val overlapping = speechModel.overlappingWindows
-            val found = diarizer.process(chunk, startMs, overlapping)
-            val assigned = if (found.isEmpty()) {
-                oneVoice(session, words).words
-            } else {
-                Diarization.assign(words.words, found, session.speakerPrefix, stableIds = true)
-            }
-            if (session.printsReady) session.clipCache.accept(chunk, found, assigned, startMs, overlapping)
-            if (session.printsReady && autoName && level == RecordingInference.NAMING) {
-                session.labels = voiceMatcher.labels(session.clips, session.clipCache.windows) { checkPrecomputeActive() }
-            }
-            words.copy(words = assigned)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: ProcessingPaused) {
-            throw error
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Same best-effort speaker degradation as TranscriptionJob.
-            error: Exception,
-        ) {
-            degradeOrRethrow(session, words, error)
-        }
-    }
-
-    private fun limitSpeakerWork(session: Session): RecordingInference {
-        val level = inference()
-        // Replay from the last complete speaker checkpoint before processing another window.
-        if (level == RecordingInference.OFF || (session.diarizationShed && level >= RecordingInference.DIARIZATION)) {
-            throw ProcessingPaused()
-        }
-        if (level < RecordingInference.NAMING) session.labels = emptyMap()
-        if (level < RecordingInference.DIARIZATION) {
-            session.diarizer?.close()
-            session.diarizer = null
-            session.diarizationShed = true
-            // A missing window invalidates this stream for batch reuse.
-            session.speakerFailure = true
-        }
-        return level
-    }
-
-    private fun degradeOrRethrow(session: Session, words: Transcript, error: Exception): Transcript {
-        if (error is UserFacingException && error.failure == Failure.CANCELLED) throw error
-        session.labels = emptyMap()
-        session.speakerFailure = true
-        env.warn("Precompute speakers unavailable", error)
-        return oneVoice(session, words)
-    }
-
     private fun saveCheckpoint(session: Session, recognizer: Recognizer) {
         env.syncFile(session.files.clips) { session.clips.sync() }
-        val recognition = recognizer.checkpoint()
         val committedBytes = session.decoder.committedBytes
         if (committedBytes <= 0L) return
         val prefix = CommittedPrefix(
             kind = CommittedPrefix.KIND_OGG_OPUS_BYTES,
             committedUnitCount = committedBytes,
             prefixSha256 = session.decoder.committedSha256(),
-            decodedPcmSha256 = recognition.whistle?.pcmSha256,
         )
-        val state = CheckpointState(
-            source = audioFile.name,
-            signature = CheckpointState.signature(audioFile),
-            model = speechModel.identity,
-            speakers = ModelCatalog.diarizationModel.sha256,
-            recognition = recognition,
-            encoder = null,
-            diarizer = session.diarizer?.checkpoint(),
-            speakerPrefix = session.speakerPrefix,
-            speakerFailure = session.speakerFailure,
-            clipSamples = session.clips.sampleCount,
-            voiceClips = if (session.printsReady) CheckpointState.voiceClips(session.clipCache.checkpoint()) else null,
-            positionSamples = recognizer.positionSamples,
-            doneMs = recognizer.doneMs,
-            durationMs = 0L,
-            elapsedMs = (env.nanoTime() - session.began) / NANOS_PER_MS,
-            origin = CheckpointOrigin.PRECOMPUTE,
-            committedPrefix = prefix,
-        )
+        val state = session.pipeline.checkpoint(recognizer, audioFile, committedPrefix = prefix)
         try {
             storage.saveCheckpoint(noteId, state)
             session.previousSaved = recognizer.doneMs
@@ -412,9 +301,6 @@ class RecordingPrecomputer(
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
     }
 
-    private fun oneVoice(session: Session, words: Transcript): Transcript =
-        words.copy(words = words.words.map { it.copy(speaker = "${session.speakerPrefix}1") })
-
     private suspend fun <T> onBackgroundInference(block: () -> T): T = runInterruptible(env.inference) {
         var result: Any? = null
         env.runAtBackgroundPriority {
@@ -428,16 +314,9 @@ class RecordingPrecomputer(
         val decoder: CommittedPrefixDecoder,
         val clips: PcmFile,
         val files: WorkFiles,
-        val clipCache: VoiceClipCache,
-        val speakerPrefix: String,
-        var speakerFailure: Boolean,
-        val printsReady: Boolean,
-        var diarizer: StreamingDiarizer?,
+        val pipeline: LivePrecomputePipeline,
         var previousSaved: Long,
-        val began: Long,
     ) : AutoCloseable {
-        var diarizationShed = false
-        var labels: Map<String, String> = emptyMap()
         var recognizer: Recognizer? = null
 
         override fun close() {
@@ -445,7 +324,7 @@ class RecordingPrecomputer(
                 recognizer?.close()
             } finally {
                 try {
-                    diarizer?.close()
+                    pipeline.close()
                 } finally {
                     try {
                         decoder.close()
@@ -455,9 +334,5 @@ class RecordingPrecomputer(
                 }
             }
         }
-    }
-
-    private companion object {
-        const val NANOS_PER_MS = 1_000_000L
     }
 }

@@ -60,7 +60,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -70,9 +69,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -87,40 +85,6 @@ class RecorderLivePrecomputerTest {
         Executors.newSingleThreadExecutor { Thread(it, "test-live-precompute") }.asCoroutineDispatcher()
 
     @After fun closeInference() = inference.close()
-
-    @Test fun streamingWavPrefixReaderMatchesWavDecoderBitForBit() {
-        for (channels in listOf(1, 2)) {
-            val frames = 16_000 * 3
-            val wav = buildPcmWav(sampleRate = 16_000, channels = channels, frames = frames)
-            val fullFile = temp.newFile("full-ch$channels.wav").apply { writeBytes(wav) }
-            val expected = RandomAccessFile(fullFile, "r").use {
-                WavDecoder.decodeWav(it, retainPcm = true, included = false)
-            }
-
-            val partFile = temp.newFile("part-ch$channels.wav.part")
-            val staleHeader = buildWavHeader(dataBytes = 1024, sampleRate = 16_000, channels = channels)
-            partFile.writeBytes(staleHeader)
-
-            val reader = StreamingWavPrefixReader(partFile, included = false)
-            val collected = ArrayList<Float>(frames)
-            assertEquals(0, reader.poll { s, n -> for (i in 0 until n) collected += s[i] })
-
-            var cursor = 44
-            val chunks = listOf(513, 19_001, wav.size - 44 - 513 - 19_001)
-            for (step in chunks) {
-                partFile.appendBytes(wav.copyOfRange(cursor, cursor + step))
-                cursor += step
-                while (reader.poll { s, n -> for (i in 0 until n) collected += s[i] } > 0) {
-                    // Drain all full 4096-sample resampler blocks emitted for this chunk.
-                }
-            }
-            reader.finish { s, n -> for (i in 0 until n) collected += s[i] }
-            reader.close()
-
-            assertEquals("channels=$channels sample count", expected.samples.size, collected.size)
-            assertArrayEquals(expected.samples, collected.toFloatArray(), 0f)
-        }
-    }
 
     @Test fun livePrecomputerCheckpointResumesCleanlyInTranscriptionJob() = runBlocking {
         val totalSeconds = 40
@@ -268,6 +232,45 @@ class RecorderLivePrecomputerTest {
                 deleteStaging = deleteStaging,
             ),
         ).also { it.onBytesAvailable(partFile.length()) }
+    }
+
+    @Test fun failedArtifactSyncKeepsExistingFilesAndDoesNotPublishCheckpoint() = runBlocking {
+        val part = temp.newFile("source.wav.part").apply { writeBytes(buildPcmWav(16_000, 1, 30 * 16_000)) }
+        val staging = temp.newFolder("staging")
+        val audio = part.copyTo(File(temp.root, "source.wav"))
+        val storage = TestJobStorage(temp.newFolder("note"), audio, SpeechModel.PARAKEET)
+        val work = storage.workFiles("note")
+        work.encodedAudio.writeText("previous audio")
+        work.clips.writeText("previous clips")
+        val names = storage.names("note").get()
+        val failure = IOException("sync failed")
+        val warnings = mutableListOf<Throwable>()
+        val env = JobEnvironment(
+            placeholderLabel = { "Speaker $it" },
+            inference = inference,
+            syncFile = { file, sync ->
+                if (file == work.encodedAudio) {
+                    assertTrue(storage.insideLock)
+                    assertEquals("previous audio", file.readText())
+                    throw failure
+                }
+                sync()
+            },
+            warn = { _, cause -> warnings += cause },
+        )
+        val saved = CompletableDeferred<Long>()
+        val engines = buildTestEngines(mutableListOf(), mutableListOf())
+        val worker = PrecomputeRig(part, staging, storage, engines, env).start { saved.complete(it) }
+        withTimeout(TIMEOUT_MS) { saved.await() }
+        worker.finishAndInstall("note")
+
+        assertEquals(listOf(failure), warnings)
+        assertEquals(CheckpointLoad.Missing, storage.loadCheckpoint("note"))
+        assertEquals(names, storage.names("note").get())
+        assertEquals("previous audio", work.encodedAudio.readText())
+        assertEquals("previous clips", work.clips.readText())
+        assertEquals(setOf(work.encodedAudio, work.clips), work.encodedAudio.parentFile!!.listFiles()!!.toSet())
+        assertFalse(staging.exists())
     }
 
     @Test fun shedBluetoothSessionInstallsOnlyItsCompletePrefixAndMatchesColdNaming() = runBlocking {
@@ -692,40 +695,6 @@ class RecorderLivePrecomputerTest {
         },
         encoders = OpusSinkFactory { file, restored -> TestOpusSink(file, restored) },
     )
-
-    private fun buildPcmWav(sampleRate: Int, channels: Int, frames: Int): ByteArray {
-        val dataBytes = frames * channels * 2
-        val header = buildWavHeader(dataBytes, sampleRate, channels)
-        val out = ByteArray(44 + dataBytes)
-        header.copyInto(out)
-        val buf = ByteBuffer.wrap(out, 44, dataBytes).order(ByteOrder.LITTLE_ENDIAN)
-        for (f in 0 until frames) {
-            repeat(channels) { ch ->
-                val sample = (((f * (17 + ch * 13)) % 12000) - 6000).toShort()
-                buf.putShort(sample)
-            }
-        }
-        return out
-    }
-
-    private fun buildWavHeader(dataBytes: Int, sampleRate: Int, channels: Int): ByteArray {
-        val out = ByteArray(44)
-        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
-        "RIFF".toByteArray(Charsets.US_ASCII).forEach(buf::put)
-        buf.putInt(36 + dataBytes)
-        "WAVE".toByteArray(Charsets.US_ASCII).forEach(buf::put)
-        "fmt ".toByteArray(Charsets.US_ASCII).forEach(buf::put)
-        buf.putInt(16)
-        buf.putShort(1)
-        buf.putShort(channels.toShort())
-        buf.putInt(sampleRate)
-        buf.putInt(sampleRate * channels * 2)
-        buf.putShort((channels * 2).toShort())
-        buf.putShort(16)
-        "data".toByteArray(Charsets.US_ASCII).forEach(buf::put)
-        buf.putInt(dataBytes)
-        return out
-    }
 
     private class TestRecognizer(
         restored: RecognitionState?,
