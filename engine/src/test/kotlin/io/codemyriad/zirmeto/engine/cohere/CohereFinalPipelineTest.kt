@@ -435,7 +435,9 @@ class CohereFinalPipelineTest {
             ),
             pcmScratch = folder.newFile("cohere-stop-2.f32"),
             restored = checkpoint,
-            replay = { limit, sink -> sink(audio, limit.toInt()) },
+            replay = { start, end, sink, _ ->
+                sink(audio.copyOfRange(start.toInt(), end.toInt()), (end - start).toInt())
+            },
         )
         val resumedTranscript = resumed.use { rec -> rec.finish(6_000L) }
         assertEquals("Resume must decode only remaining group", 1, resumedDecodes.get())
@@ -540,11 +542,11 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = checkpoint,
-                replay = { limit, sink ->
-                    val half = (limit / 2).toInt()
-                    sink(audio.copyOfRange(0, half), half)
+                replay = { start, end, sink, _ ->
+                    val half = ((start + end) / 2).toInt()
+                    sink(audio.copyOfRange(start.toInt(), half), half - start.toInt())
                     chunksReplayed.incrementAndGet()
-                    sink(audio.copyOfRange(half, limit.toInt()), limit.toInt() - half)
+                    sink(audio.copyOfRange(half, end.toInt()), end.toInt() - half)
                 },
             )
         }
@@ -599,9 +601,9 @@ class CohereFinalPipelineTest {
                 callbacks = callbacks,
                 pcmScratch = scratchFile,
                 restored = legacyCheckpoint,
-                replay = { limit, sink ->
+                replay = { start, end, sink, _ ->
                     replayed.set(true)
-                    sink(audio, limit.toInt())
+                    sink(audio.copyOfRange(start.toInt(), end.toInt()), (end - start).toInt())
                 },
             )
         }
@@ -628,7 +630,7 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = retired,
-                replay = { _, _ -> error("A retired profile must fail before replay") },
+                replay = { _, _, _, _ -> error("A retired profile must fail before replay") },
             )
         }
         assertFalse("Scratch PCM file must be deleted when the profile check fails", scratchFile.exists())
@@ -651,7 +653,7 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = folder.newFile("cohere-mismatch-resume.f32"),
                 restored = mismatched,
-                replay = { _, _ -> error("Mismatched version must fail before replay") },
+                replay = { _, _, _, _ -> error("Mismatched version must fail before replay") },
             )
         }
     }

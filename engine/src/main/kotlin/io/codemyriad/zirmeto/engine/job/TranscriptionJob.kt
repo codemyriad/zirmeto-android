@@ -466,6 +466,11 @@ class TranscriptionJob(
                 checkProgress(progress.words)
                 emit(JobEvent.WindowDone(progress.doneMs, progress.totalMs, progress.words))
             },
+            onReading = { readMs, totalMs ->
+                checkActive()
+                if (stopReason.get() != null) throw ProcessingPaused()
+                reportReading(run, readMs, totalMs)
+            },
             onCheckpoint = onCheckpoint,
             onTrack = { run.track = it },
         )
@@ -496,17 +501,22 @@ class TranscriptionJob(
                 if (stopping) throw ProcessingPaused()
             },
         ) { readMs, totalMs ->
-            checkActive()
-            totalMs?.let {
-                requireUser(it <= env.maxDurationMs, Failure.LONG)
-                recognizer.totalMs = it
-            }
-            val now = env.nanoTime()
-            if (now - run.lastReading >= READING_INTERVAL_NS) {
-                run.lastReading = now
-                emit(JobEvent.Reading(readMs, totalMs ?: recognizer.totalMs.takeIf { it > 0 }))
-            }
+            reportReading(run, readMs, totalMs, recognizer)
         }
+
+    private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer? = null) {
+        checkActive()
+        totalMs?.let {
+            requireUser(it <= env.maxDurationMs, Failure.LONG)
+            recognizer?.totalMs = it
+        }
+        val now = env.nanoTime()
+        if (now - run.lastReading >= READING_INTERVAL_NS) {
+            run.lastReading = now
+            val knownTotal = totalMs ?: recognizer?.totalMs?.takeIf { it > 0 } ?: run.initialTotalMs.takeIf { it > 0 }
+            emit(JobEvent.Reading(readMs, knownTotal))
+        }
+    }
 
     /**
      * Step 4, per window: Sortformer, word assignment, the clip cache and live voice matching. Telling speakers apart

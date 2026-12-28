@@ -190,20 +190,22 @@ class ProcessingService : LifecycleService() {
     }
 
     /**
-     * PARTIAL_WAKE_LOCK while inference runs: renewed as the reader advances and at each completed window. A
-     * cancelled job can still decode (WaitingForPrevious). Stopping keeps the lock as it is: after a Stop the job decodes
-     * up to its next block, but a stopped download holds none. Released on any other phase and when the service stops.
+     * PARTIAL_WAKE_LOCK while inference runs: renewed as the reader advances, at each completed window and on each
+     * step transition (including finalization). A cancelled job can still decode (WaitingForPrevious). Stopping keeps
+     * the lock as it is: after a Stop the job decodes up to its next block, but a stopped download holds none.
+     * Released on any other phase and when the service stops.
      */
     private suspend fun followWakeLock() {
         coordinator.state
             .map { state ->
                 when (val phase = state.running?.phase) {
                     is JobPhase.Transcribing -> with(phase.progress) {
-                        // Cohere can spend longer than the lock timeout reading before doneMs first advances.
-                        if (step == Step.READING) rangeEndMs else doneMs
+                        // Cohere can spend longer than the lock timeout reading before doneMs first advances, and
+                        // finalization steps (WORDS_AND_VOICES -> MATCHING -> SAVING) advance with doneMs fixed.
+                        WakeTick.Progress(step, if (step == Step.READING) rangeEndMs else doneMs)
                     }
-                    JobPhase.WaitingForPrevious -> WAKE_HOLD
-                    is JobPhase.Stopping -> WAKE_KEEP
+                    JobPhase.WaitingForPrevious -> WakeTick.Hold
+                    is JobPhase.Stopping -> WakeTick.Keep
                     else -> null
                 }
             }
@@ -211,8 +213,8 @@ class ProcessingService : LifecycleService() {
             .collect { tick ->
                 when (tick) {
                     null -> releaseWakeLock()
-                    WAKE_KEEP -> Unit
-                    else -> acquireWakeLock()
+                    WakeTick.Keep -> Unit
+                    WakeTick.Hold, is WakeTick.Progress -> acquireWakeLock()
                 }
             }
     }
@@ -272,10 +274,6 @@ class ProcessingService : LifecycleService() {
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
         private const val MIN_UPDATE_MS = 1_000L
 
-        /** [followWakeLock] ticks that are no window position: acquire the lock, or keep it as it is. */
-        private const val WAKE_HOLD = -1L
-        private const val WAKE_KEEP = -2L
-
         /** The service of this process while it exists (between onCreate and onDestroy). */
         @Volatile
         private var current: WeakReference<ProcessingService>? = null
@@ -311,5 +309,12 @@ class ProcessingService : LifecycleService() {
                 error is InvalidForegroundServiceTypeException
             return error is IllegalStateException || error is SecurityException || invalidType
         }
+    }
+
+    /** [followWakeLock] state: renew on a new step or advancing position, acquire once on hold, or keep as is. */
+    private sealed interface WakeTick {
+        data class Progress(val step: Step, val positionMs: Long) : WakeTick
+        data object Hold : WakeTick
+        data object Keep : WakeTick
     }
 }

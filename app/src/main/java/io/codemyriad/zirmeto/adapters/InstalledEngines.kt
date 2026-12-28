@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.core.models.ModelDescriptor
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
+import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.job.AudioSource
@@ -74,7 +75,7 @@ object InstalledEngines {
     fun cohere(
         modelRoot: File,
         check: (ModelDescriptor) -> Unit,
-        replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)? = null,
+        replay: CohereReplay? = null,
         scratchDir: File? = null,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
         context: Context? = null,
@@ -124,7 +125,11 @@ object InstalledEngines {
             style = style,
             modelRoot = modelRoot,
             check = check,
-            replay = audioFile?.let { file -> { samples, sink -> replayPrefix(audio, file, samples, sink) } },
+            replay = audioFile?.let { file ->
+                CohereReplay { startSample, endSample, sink, onProgress ->
+                    replayPrefix(audio, file, startSample, endSample, sink, onProgress)
+                }
+            },
             scratchDir = scratchDir,
         ),
         diarizers = engines.diarizers,
@@ -249,16 +254,27 @@ internal fun cohereSegmentCache(
     ?.let { FileCohereRawCache(it, recording, style) }
     ?: CohereRawCache.Empty
 
-private fun replayPrefix(source: AudioSource, file: File, samples: Long, sink: (FloatArray, Int) -> Unit) {
-    if (samples == 0L) return
-    var remaining = samples
+@Suppress("LongParameterList")
+internal fun replayPrefix(
+    source: AudioSource,
+    file: File,
+    startSample: Long,
+    endSample: Long,
+    sink: (FloatArray, Int) -> Unit,
+    onProgress: (Long, Long?) -> Unit = { _, _ -> },
+) {
+    require(startSample >= 0L && endSample >= startSample) {
+        "Invalid replay range [$startSample, $endSample)"
+    }
+    if (endSample == startSample) return
+    var remaining = endSample - startSample
     try {
-        source.stream(file, 0L, { block, count ->
+        source.stream(file, startSample, { block, count ->
             val size = minOf(remaining, count.toLong()).toInt()
             sink(block, size)
             remaining -= size
             if (remaining == 0L) throw PrefixComplete()
-        }, { _, _ -> })
+        }, onProgress)
     } catch (_: PrefixComplete) {
         // Reached the saved sample boundary.
     }

@@ -51,7 +51,7 @@ class CohereFinalRecognizer(
     private val languageProvider: () -> CohereLanguage.Classifier? = CohereLanguage::defaultClassifier,
     pcmScratch: File? = null,
     restored: RecognitionState? = null,
-    replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)? = null,
+    replay: CohereReplay? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     accelerated: (() -> Boolean)? = null,
 ) : Recognizer {
@@ -159,7 +159,7 @@ class CohereFinalRecognizer(
 
     private fun restoreState(
         restored: RecognitionState,
-        replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)?,
+        replay: CohereReplay?,
     ) {
         requireMatch(restored.whistle == null, "Whistle progress cannot resume through Cohere Transcribe 2 Nano")
         val resume = restored.cohere
@@ -192,14 +192,22 @@ class CohereFinalRecognizer(
         requireMatch(position >= baseSample && completedGroups >= baseGroups, "Speech gate is ahead of the checkpoint")
         if (!finished && position > baseSample) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
-            var before = baseSample
-            checkNotNull(replay).invoke(position) { samples, count ->
-                callbacks.checkReplayActive()
-                val skip = minOf(before, count.toLong()).toInt()
-                before -= skip
-                val rest = if (skip == 0) samples else samples.copyOfRange(skip, count)
-                hear(rest, count - skip)
-            }
+            var heard = 0L
+            val expected = position - baseSample
+            checkNotNull(replay).replay(
+                startSample = baseSample,
+                endSample = position,
+                sink = { samples, count ->
+                    callbacks.checkReplayActive()
+                    val take = minOf(expected - heard, count.toLong()).toInt()
+                    if (take > 0) {
+                        hear(samples, take)
+                        heard += take
+                    }
+                },
+                onProgress = callbacks.onReading,
+            )
+            requireMatch(heard == expected, "Source ended before saved Cohere progress")
         }
     }
 
@@ -386,6 +394,16 @@ class CohereFinalRecognizer(
         private const val NANOS_PER_MS = 1_000_000L
         private const val READ_CHUNK_SAMPLES = 8 * CohereFinal.RATE
     }
+}
+
+/** Replays canonical 16 kHz PCM for `[startSample, endSample)` when resuming a Cohere job. */
+fun interface CohereReplay {
+    fun replay(
+        startSample: Long,
+        endSample: Long,
+        sink: (FloatArray, Int) -> Unit,
+        onProgress: (Long, Long?) -> Unit,
+    )
 }
 
 /** The gate state that this build's detector can continue from, if any. */

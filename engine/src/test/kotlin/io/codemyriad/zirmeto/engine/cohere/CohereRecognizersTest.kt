@@ -345,19 +345,26 @@ class CohereRecognizersTest {
     @Test fun aResumeHearsOnlyTheAudioAfterTheLastClosedSpan() {
         var heard = 0
         val audio = FloatArray(70 * RATE) { (0.3 * sin(it / 50.0) * sin(it / 40_000.0)).toFloat() }
+        val replayedRanges = mutableListOf<Pair<Long, Long>>()
+        val readings = mutableListOf<Pair<Long, Long?>>()
         val factory = CohereRecognizers(
             model = { folder.newFile().absolutePath },
             detector = { "fake-vad" },
             runtime = FakeTranscribe(),
             expectedModelSha256 = null,
             openVad = { RememberingVad { heard += it } },
-            replay = { samples, sink -> sink(audio, samples.toInt()) },
+            replay = { start, end, sink, onProgress ->
+                replayedRanges += start to end
+                onProgress(end * 1000L / RATE, audio.size * 1000L / RATE)
+                sink(audio.copyOfRange(start.toInt(), end.toInt()), (end - start).toInt())
+            },
         )
         val tracks = mutableListOf<SpeechTrack>()
         val following = Recognizer.Callbacks(
             onChunk = callbacks.onChunk,
             onStage = callbacks.onStage,
             onProgress = callbacks.onProgress,
+            onReading = { readMs, totalMs -> readings += readMs to totalMs },
             onTrack = tracks::add,
         )
         fun finished(from: RecognitionState?): Transcript = factory.open(from, following).use {
@@ -391,8 +398,12 @@ class CohereRecognizersTest {
             chunks = IncrementalState(gate.samples + 9000, gate.samples + 9000, FloatArray(0), saved.chunks.words),
         )
         heard = 0
+        replayedRanges.clear()
+        readings.clear()
         assertEquals(whole, finished(later))
         assertEquals((audio.size - gate.samples).toInt() / 512, heard)
+        assertEquals(listOf(gate.samples to gate.samples + 9000), replayedRanges)
+        assertEquals(listOf((gate.samples + 9000) * 1000L / RATE to audio.size * 1000L / RATE), readings)
 
         // Another detector cannot continue from this state: everything is heard again, with the same result.
         val other = SpeechGateState(gate.samples, gate.groups, gate.filter, gate.detector, "other")

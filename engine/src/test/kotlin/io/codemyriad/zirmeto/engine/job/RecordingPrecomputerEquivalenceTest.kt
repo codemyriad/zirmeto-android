@@ -411,7 +411,9 @@ class RecordingPrecomputerEquivalenceTest {
                         override fun close() = Unit
                     }
                 },
-                replay = { samples, sink -> sink(track.copyOf(samples.toInt()), samples.toInt()) },
+                replay = { start, end, sink, _ ->
+                    sink(track.copyOfRange(start.toInt(), end.toInt()), (end - start).toInt())
+                },
             ),
             diarizers = base.diarizers,
             prints = base.prints,

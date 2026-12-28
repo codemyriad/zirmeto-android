@@ -172,6 +172,7 @@ class TranscriptionJobTest {
             onChunk = callbacks.onChunk,
             onStage = callbacks.onStage,
             onProgress = callbacks.onProgress,
+            onReading = callbacks.onReading,
             onTrack = callbacks.onTrack,
             onCheckpoint = {
                 callbacks.onCheckpoint()
@@ -214,9 +215,11 @@ class TranscriptionJobTest {
             callbacks = wrapped,
             pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
             restored = restored,
-            replay = { limit, sink ->
-                val pcm = FloatArray(limit.toInt()) { 0.1f }
+            replay = { start, end, sink, onProgress ->
+                onProgress(start * 1000L / 16_000L, 6_000L)
+                val pcm = FloatArray((end - start).toInt()) { 0.1f }
                 sink(pcm, pcm.size)
+                onProgress(end * 1000L / 16_000L, 6_000L)
             },
         )
     }
@@ -515,6 +518,66 @@ class TranscriptionJobTest {
         assertEquals(JobOutcome.Paused(PauseReason.USER), withTimeout(20_000) { result.await() })
         assertNotNull(checkpoint)
         assertEquals(checkpoint, h.storage.checkpointJson)
+    }
+
+    @Test fun resumedCohereReplayEmitsReadingProgress() = runBlocking {
+        val h = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L)
+        val jobRef = AtomicReference<TranscriptionJob?>()
+        val groupWords = listOf(listOf(Word("spk_1", 0, 400, "hello")), listOf(Word("spk_1", 0, 400, "world")))
+        val pauseOnce = AtomicBoolean(true)
+        h.recognizerFactory = cohereInTwoGroups(groupWords, jobRef, pauseOnce) {}
+        val first = h.job().also(jobRef::set)
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+
+        val replayed = AtomicBoolean(false)
+        h.recognizerFactory = RecognizerFactory { restored, callbacks ->
+            var spanIndex = restored?.cohere?.completedGroups ?: 0
+            CohereFinalRecognizer(
+                openDecoder = {
+                    object : NativeWordDecoder {
+                        override fun decode(
+                            audio: io.codemyriad.zirmeto.core.audio.PcmAudio,
+                            start: Int,
+                            length: Int,
+                            headPad: Int,
+                            tailPad: Int,
+                        ): List<TimedWord> = groupWords[spanIndex++].map { TimedWord(it, 0) }
+                        override fun close() = Unit
+                    }
+                },
+                openVad = {
+                    var frame = 0
+                    object : FrameProbabilityVad {
+                        override fun probability(frame512: FloatArray): Float {
+                            val sample = frame++ * 512
+                            return if (sample < 16_000 || (sample >= 16_000 * 4 && sample < 16_000 * 5)) 0.95f else 0.01f
+                        }
+                        override fun reset() = Unit
+                        override fun close() = Unit
+                    }
+                },
+                callbacks = callbacks,
+                pcmScratch = File.createTempFile("cohere-reading-resume-", ".f32", temp.root),
+                restored = restored,
+                replay = { start, end, sink, onProgress ->
+                    replayed.set(true)
+                    onProgress(2_000L, 6_000L)
+                    h.advanceClock(300L)
+                    onProgress(4_000L, 6_000L)
+                    val pcm = FloatArray((end - start).toInt()) { 0.1f }
+                    sink(pcm, pcm.size)
+                },
+            )
+        }
+        val (outcome, events) = h.run(h.job())
+        assertEquals(JobOutcome.Done, outcome)
+        assertTrue(replayed.get())
+        val readings = events.filterIsInstance<JobEvent.Reading>()
+        assertTrue(
+            "Expected Reading events emitted during replay, got $readings",
+            readings.any { it.readMs == 2_000L && it.totalMs == 6_000L } &&
+                readings.any { it.readMs == 4_000L && it.totalMs == 6_000L },
+        )
     }
 
     @Test fun cancellingBatchCohereSignalsTheOpenSessionBeforeReleasingIt() = runBlocking {
@@ -1382,6 +1445,10 @@ class TranscriptionJobTest {
         val audioSource = FakeAudio(totalMs, reportsTotal)
         private val syncLog = log.takeIf { recordSyncs }
         private val clock = AtomicLong(1_000_000_000L)
+
+        fun advanceClock(ms: Long) {
+            clock.addAndGet(ms * 1_000_000L)
+        }
         private val engines = JobEngines(
             recognizers = { restored, callbacks ->
                 recognizerFactory?.open(restored, callbacks)
