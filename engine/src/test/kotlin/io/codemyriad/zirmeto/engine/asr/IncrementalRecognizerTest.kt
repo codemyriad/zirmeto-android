@@ -32,14 +32,9 @@ class IncrementalRecognizerTest {
             repeat(SECONDS) { _ -> it.accept(block, block.size) }
             it.finish(SECONDS * 1000L)
         }
-        assertEquals(
-            listOf(
-                "open", "audio 0+27000", "decode", "words 0",
-                "audio 25000+15000", "decode", "words 25000",
-                "close",
-            ),
-            calls,
-        )
+        val first = listOf("open", "audio 0+27000", "decode", "words 0")
+        val second = listOf("audio 25000+15000", "decode", "words 25000", "close")
+        assertEquals(first + second, calls)
     }
 
     private companion object {
