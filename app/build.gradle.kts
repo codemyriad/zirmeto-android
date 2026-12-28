@@ -44,8 +44,8 @@ android {
         buildConfigField("boolean", "PIXEL_APP", "false")
         buildConfigField("boolean", "GALAXY_APP", galaxyApp.toString())
         buildConfigField("boolean", "XCLIPSE_APP", xclipseApp.toString())
-        versionCode = 60
-        versionName = "0.4.2"
+        versionCode = 91
+        versionName = "1.0.1"
         if (!abiApks) ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         // Builds the graph on a scratch root (docs/architecture.md section 9).
         testInstrumentationRunner = "io.codemyriad.zirmeto.ZirmetoTestRunner"

@@ -1,0 +1,8 @@
+Before you update
+Zirmeto installs beside 0.4.2; uninstalling 0.4.2 deletes its recordings. Export each recording as .opus and verify it in Zirmeto before uninstalling 0.4.2.
+
+Highlights
+• Cohere Transcribe 2 Nano is now the default speech model in a simpler two-model setup.
+• Optional on-phone model for automatic titles on new meetings.
+• Faster transcription after stopping, with live words reused and Galaxy OpenCL acceleration.
+• Improved long-recording and checkpoint reliability.
