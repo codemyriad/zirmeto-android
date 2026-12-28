@@ -12,15 +12,19 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 Stable release, version code 91. The universal APK is `zirmeto-android-1.0.1.apk`; smaller packages end in `-arm64-v8a.apk` or `-x86_64.apk`. Requires Android 8.0 or later and a 64-bit device. Install over an earlier Zirmeto (`io.codemyriad.zirmeto`) build to keep your notes, saved voices, downloaded models and settings. Models download separately after consent. Native sources (`zirmeto-native-sources.tar`), notices and SHA-256 checksums accompany the APKs.
 
+### Before you update
+
+- Zirmeto uses the package name `io.codemyriad.zirmeto`. It installs separately beside the previous stable release, 0.4.2 (`io.codemyriad.cassini.talk`), and cannot inherit its recordings, notes, saved voices, downloaded models or settings. Uninstalling the previous app removes its data permanently. Before you uninstall Cassini talk 0.4.2, export each note you want to keep as a `.opus` document, open it in Zirmeto and verify that it imported cleanly. Download optional models again in Zirmeto. Earlier `io.codemyriad.zirmeto` builds update in place and keep their data.
+
 ### Added
 
 - **Zirmeto identity and design:** The app is now **Zirmeto** (`io.codemyriad.zirmeto`), with updated branding, cool palette, native Roboto typography, six stable speaker colours and consistent status badges in light and dark mode.
 - **Cohere Transcribe 2 Nano default and two-model setup:** Cohere Transcribe 2 Nano is now the default speech model across 14 languages alongside Parakeet Ultra, streamlining Settings › Transcription to a two-model setup.
-- **Local summaries and progressive titles:** Optional on-phone model downloads generate meeting summaries and automatically title new meetings after transcription. Titles you edit are kept, and optional models can be removed at any time.
+- **Automatic titles:** An optional on-phone model download automatically titles new meetings after transcription. Titles you edit are kept, and optional models can be removed at any time.
 
 ### Changed
 
-- **Pixel TPU and Galaxy Vulkan acceleration:** Supported Pixel phones accelerate speech encoding on the TPU, and supported Galaxy phones use Vulkan/GPU acceleration. Long recordings finish sooner with Cohere Transcribe 2 Nano on a charging Galaxy S25 Ultra, S26 or S26 Ultra that is warm, keeping the GPU active unless the phone gets critically hot.
+- **Galaxy OpenCL acceleration:** Supported Galaxy phones accelerate speech encoding with OpenCL on the Adreno GPU. Long recordings finish sooner with Cohere Transcribe 2 Nano on a charging Galaxy S25 Ultra, S26 or S26 Ultra that is warm, keeping the GPU active unless the phone gets critically hot.
 - **Faster Stop-time transcription:** Stopping a recording with Cohere Transcribe 2 Nano reuses live words and speakers already on screen instead of re-processing the whole meeting, seeds Stop-time ETA estimates from persisted per-model processing speed, and caps Sortformer speaker windows at 27 s while keeping read compatibility with earlier 28 s checkpoints.
 - **Faster Parakeet Ultra on multi-core phones:** Parakeet Ultra now uses one thread for each fast core, up to four, instead of always two, speeding up transcription on phones with three or more fast cores such as the Galaxy A54 and Pixel 6 to 10.
 
