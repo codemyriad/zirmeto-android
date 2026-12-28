@@ -303,16 +303,16 @@ class TranscriptionJobTest {
         assertTrue(h.storage.saved.isEmpty())
     }
 
-    @Test fun decodesIn28SecondWindowsAndSavesOneCheckpointPerWindow() = runBlocking {
+    @Test fun decodesIn27SecondWindowsAndSavesOneCheckpointPerWindow() = runBlocking {
         val h = Harness()
         val (outcome, events) = h.run()
         assertEquals(JobOutcome.Done, outcome)
-        assertEquals(listOf(0L, 26_000L, 52_000L), h.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), h.script.windows)
         // One checkpoint after each window and a complete one after the final partial window. Unlike 0.1.0, none at the
         // first sample block: until the first window is done there is nothing to keep (TX_PAUSED_EARLY).
-        assertEquals(listOf(28_000L, 54_000L, 70_000L), h.storage.saved.map { it.doneMs })
+        assertEquals(listOf(27_000L, 52_000L, 70_000L), h.storage.saved.map { it.doneMs })
         val checkpointed = events.filterIsInstance<JobEvent.Checkpointed>().map { it.doneMs }
-        assertEquals(listOf(28_000L, 54_000L, 70_000L), checkpointed)
+        assertEquals(listOf(27_000L, 52_000L, 70_000L), checkpointed)
         assertTrue(events.first() is JobEvent.Started)
         assertEquals(JobEvent.Ended(JobOutcome.Done), events.last())
         val stages = events.filterIsInstance<JobEvent.StageChanged>().map { it.stage }.distinct()
@@ -329,7 +329,7 @@ class TranscriptionJobTest {
         assertTrue(events.indexOf(JobEvent.NamingClosed(true)) > events.indexOfLast { it is JobEvent.Checkpointed })
         val sealed = h.sealed()
         assertEquals((0 until 70).map { "w$it" }, sealed.selected(null)!!.transcript!!.words.map { it.text })
-        val checkpoints = listOf("checkpoint 28000", "checkpoint 54000", "checkpoint 70000")
+        val checkpoints = listOf("checkpoint 27000", "checkpoint 52000", "checkpoint 70000")
         assertEquals(checkpoints + listOf("pending", "marker", "adopt"), h.log)
         assertEquals(1, h.storage.adoptions.size)
         assertFalse(File(h.noteDir, "document.opus").exists())
@@ -448,7 +448,7 @@ class TranscriptionJobTest {
         val stopped = Harness()
         stopped.script.speakerThreads = 4
         val first = stopped.job()
-        stopped.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        stopped.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
         assertEquals(JobOutcome.Paused(PauseReason.USER), stopped.run(first).first)
         assertEquals(4, stopped.storage.saved.last().diarizer?.threads)
         stopped.script.speakerThreads = 2
@@ -462,11 +462,11 @@ class TranscriptionJobTest {
 
         val stopped = Harness(source = "source.mp3")
         val first = stopped.job()
-        stopped.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        stopped.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
         val (outcome, events) = stopped.run(first)
         assertEquals(JobOutcome.Paused(PauseReason.USER), outcome)
         assertTrue(JobEvent.Stopping in events)
-        assertEquals(54_000L, stopped.storage.saved.last().doneMs)
+        assertEquals(52_000L, stopped.storage.saved.last().doneMs)
         assertTrue(stopped.script.recognizers.single().closed)
         assertTrue(stopped.script.diarizers.single().closed)
         assertTrue(stopped.script.sinks.single().closed)
@@ -482,7 +482,7 @@ class TranscriptionJobTest {
         assertEquals(checkpoint.recognition.chunks.words, restored.words)
         assertEquals(checkpoint.elapsedMs to checkpoint.doneMs, restored.elapsedMs to restored.doneMs)
         assertEquals(stopped.storage.saved.dropLast(1).last().positionSamples, stopped.audioSource.starts.last())
-        assertEquals(listOf(0L, 26_000L, 52_000L), stopped.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), stopped.script.windows)
 
         val expected = whole.sealed().selected(null)!!
         val actual = stopped.sealed().selected(null)!!
@@ -492,7 +492,7 @@ class TranscriptionJobTest {
         val wholeRecord = whole.provenance()
         val resumedRecord = stopped.provenance()
         assertEquals(0L, wholeRecord.getLong("x-resumedFromMs"))
-        assertEquals(54_000L, resumedRecord.getLong("x-resumedFromMs"))
+        assertEquals(52_000L, resumedRecord.getLong("x-resumedFromMs"))
         wholeRecord.remove("x-resumedFromMs")
         resumedRecord.remove("x-resumedFromMs")
         assertTrue("$wholeRecord\n$resumedRecord", sameJson(wholeRecord, resumedRecord))
@@ -501,7 +501,7 @@ class TranscriptionJobTest {
     @Test fun stopDuringRecognizerReplayKeepsTheExistingCheckpoint() = runBlocking {
         val h = Harness(source = "source.mp3")
         val first = h.job()
-        h.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        h.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
         assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
         val checkpoint = h.storage.checkpointJson
         val replayStarted = CountDownLatch(1)
@@ -528,7 +528,7 @@ class TranscriptionJobTest {
     @Test fun stopDuringResumedPrefixSkipPausesImmediatelyAndKeepsCheckpoint() = runBlocking {
         val h = Harness(source = "source.mp3")
         val first = h.job()
-        h.script.beforeDecode = { start -> if (start == 26_000L) first.stop() }
+        h.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
         assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
         val checkpoint = checkNotNull(h.storage.checkpointJson)
         val savedCount = h.storage.saved.size
@@ -626,7 +626,7 @@ class TranscriptionJobTest {
         // Sampled at the end of the native call: recognizer closed, diarizer closed, budget held.
         val atTheEnd = AtomicReference<List<Boolean>>()
         h.script.beforeDecode = { start ->
-            if (start == 26_000L) {
+            if (start == 25_000L) {
                 entered.countDown()
                 // Simulate native work that receives cancellation but cannot return until the test releases it.
                 // acquire clears the interrupt when it throws; restore it before returning to the job.
@@ -665,8 +665,8 @@ class TranscriptionJobTest {
         // While the call ran, the job closed nothing and kept the budget.
         assertEquals(listOf(false, false, true), atTheEnd.get())
         assertEquals(JobEvent.Ended(JobOutcome.Cancelled), job.events.toList().last())
-        assertEquals(listOf(28_000L), h.storage.saved.map { it.doneMs })
-        assertEquals(28_000L, JSONObject(h.storage.checkpointJson!!).getLong("doneMs"))
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
+        assertEquals(27_000L, JSONObject(h.storage.checkpointJson!!).getLong("doneMs"))
         assertTrue(h.script.recognizers.single().closed)
         assertTrue(h.script.diarizers.single().closed)
         assertFalse(NativeBudget.isHeld)
@@ -676,10 +676,10 @@ class TranscriptionJobTest {
 
     @Test fun javaOutOfMemoryPausesWithMemoryAndKeepsTheCheckpoint() = runBlocking {
         val h = Harness()
-        h.script.beforeDecode = { start -> if (start == 26_000L) throw OutOfMemoryError("test") }
+        h.script.beforeDecode = { start -> if (start == 25_000L) throw OutOfMemoryError("test") }
         val (outcome, _) = h.run()
         assertEquals(JobOutcome.Paused(PauseReason.MEMORY), outcome)
-        assertEquals(listOf(28_000L), h.storage.saved.map { it.doneMs })
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
         assertTrue(h.script.recognizers.single().closed)
         assertTrue(h.script.diarizers.single().closed)
         assertFalse(NativeBudget.isHeld)
@@ -799,15 +799,15 @@ class TranscriptionJobTest {
         val h = Harness(totalMs = 200_000, maxBodyBytes = 4_000)
         val (outcome, events) = h.run()
         assertEquals(JobOutcome.Failed(JobFailure.Processing(Failure.LONG)), outcome)
-        assertEquals("the second window passes the limit", listOf(0L, 26_000L), h.script.windows.toList())
-        assertEquals(listOf(28_000L), h.storage.saved.map { it.doneMs })
+        assertEquals("the second window passes the limit", listOf(0L, 25_000L), h.script.windows.toList())
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
         assertFalse(h.storage.marker.exists())
         assertTrue(events.none { it is JobEvent.NamingClosed })
 
         // Try again resumes from that checkpoint and fails again at the same window, not after a full run.
         h.script.windows.clear()
         assertEquals(JobOutcome.Failed(JobFailure.Processing(Failure.LONG)), h.run().first)
-        assertEquals(listOf(26_000L), h.script.windows.toList())
+        assertEquals(listOf(25_000L), h.script.windows.toList())
     }
 
     private fun speechVad() = object : FrameProbabilityVad {
@@ -974,7 +974,7 @@ class TranscriptionJobTest {
             h.storage.existing = old
             if (separated) {
                 h.script.beforeDecode = { start ->
-                    if (start == 52000L) h.storage.names.updateAndGet { it.merge(prefix + "1", prefix + "2") }
+                    if (start == 50000L) h.storage.names.updateAndGet { it.merge(prefix + "1", prefix + "2") }
                 }
             }
             assertEquals(JobOutcome.Done, h.run().first)
@@ -1174,7 +1174,7 @@ class TranscriptionJobTest {
         // Resuming the complete checkpoint decodes nothing again.
         h.storage.duringSeal = {}
         assertEquals(JobOutcome.Done, h.run().first)
-        assertEquals(listOf(0L, 26_000L, 52_000L), h.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), h.script.windows)
         assertEquals(1, h.storage.adoptions.size)
         assertEquals("Chiara", h.storage.adoptions.single().labels[sp1])
     }
@@ -1222,7 +1222,7 @@ class TranscriptionJobTest {
         h.voices.people = listOf(voice("luca", "Luca", axis(1)), marco)
         val forgottenAt = AtomicLong(-1)
         h.script.beforeDecode = { start ->
-            if (start == 26_000L) {
+            if (start == 25_000L) {
                 // VoiceRepository.forget: the person goes, and every draft loses their live and automatic entries.
                 h.voices.people = listOf(marco)
                 h.storage.names.updateAndGet { names ->
@@ -1249,7 +1249,7 @@ class TranscriptionJobTest {
     @Test fun forgetEveryoneDuringTheRunDropsTheSavedVoices() = runBlocking {
         val h = Harness()
         h.voices.people = listOf(voice("luca", "Luca", axis(1)))
-        h.script.beforeDecode = { start -> if (start == 52_000L) h.voices.generation = 4L }
+        h.script.beforeDecode = { start -> if (start == 50_000L) h.voices.generation = 4L }
         assertEquals(JobOutcome.Done, h.run().first)
         assertEquals("Speaker 1", h.storage.adoptions.single().labels[sp1])
         // Adopt drops these prints: they carry the generation of step 1.
@@ -1261,7 +1261,7 @@ class TranscriptionJobTest {
         h.voices.people = listOf(voice("luca", "Luca", near(1, 0.6f)))
         val rejectedAt = AtomicLong(-1)
         h.script.beforeDecode = { start ->
-            if (start == 26_000L) {
+            if (start == 25_000L) {
                 h.storage.names.updateAndGet { it.reject(sp1, "luca", "Luca") }
                 rejectedAt.set(h.storage.jobNames.size.toLong())
             }
@@ -1279,7 +1279,7 @@ class TranscriptionJobTest {
         val h = Harness()
         h.voices.people = listOf(voice("marco", "Marco", axis(2)), voice("luca", "Luca", axis(1)))
         h.script.beforeDecode = { start ->
-            if (start == 26_000L) h.storage.names.updateAndGet { it.rename(sp1, "Chiara") }
+            if (start == 25_000L) h.storage.names.updateAndGet { it.rename(sp1, "Chiara") }
         }
         assertEquals(JobOutcome.Done, h.run().first)
         val labels = h.storage.adoptions.single().labels
@@ -1291,7 +1291,7 @@ class TranscriptionJobTest {
 
     @Test fun aDiarizerFailureDegradesToOneVoice() = runBlocking {
         val h = Harness()
-        h.script.diarizerFailsFrom = 26_000L
+        h.script.diarizerFailsFrom = 25_000L
         val (outcome, events) = h.run()
         assertEquals(JobOutcome.Done, outcome)
         assertTrue(JobEvent.SpeakersUnavailable in events)
@@ -1300,7 +1300,7 @@ class TranscriptionJobTest {
         assertTrue(words.filter { it.startMs >= 30_000 }.all { it.speaker == sp1 })
         // The first window was told apart, so its speakers stay: the record is sealed and matching still runs
         // (0.1.0). Only a failure at the first window leaves the note "All words shown as one voice".
-        assertTrue(words.filter { it.endMs <= 26_000 }.map { it.speaker }.distinct().size > 1)
+        assertTrue(words.filter { it.endMs <= 25_000 }.map { it.speaker }.distinct().size > 1)
         assertTrue(h.provenance().has("x-speakerDiarization"))
         assertTrue(JobEvent.NamingClosed(true) in events)
         assertTrue(events.any { it is JobEvent.StageChanged && it.stage == Stage.MATCHING })
@@ -1323,7 +1323,7 @@ class TranscriptionJobTest {
         h.voices.people = people
         // A draft merge, so the record also carries x-speakerMerges.
         h.script.beforeDecode = { start ->
-            if (start == 52_000L) h.storage.names.updateAndGet { it.merge(sp3, sp1) }
+            if (start == 50_000L) h.storage.names.updateAndGet { it.merge(sp3, sp1) }
         }
         assertEquals(JobOutcome.Done, h.run().first)
         val merges = mapOf(sp3 to sp1)

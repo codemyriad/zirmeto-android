@@ -350,6 +350,30 @@ class ProgressTrackerTest {
         t.close()
     }
 
+    @Test fun seededSpeedGivesImmediateTimeLeftAndCompletedRunCapturesWork() = runTest {
+        val finalizationMs = 10_000L
+        val t = Tracked(this, finalizationMs = finalizationMs, initialSpeed = 2.0)
+        t.send(started(totalMs = 120_000))
+        // 120_000 ms audio at 2x realtime = 60_000 ms (+/- 25% = 45_000..75_000), plus 10_000 ms finalization.
+        val expected = TimeLeft.Range(
+            TranscriptionProgress.roundedRemaining(45_000 + finalizationMs),
+            TranscriptionProgress.roundedRemaining(75_000 + finalizationMs),
+        )
+        assertEquals(expected, t.progress.timeLeft)
+        advanceTimeBy(30_000)
+        t.send(JobEvent.Ended(JobOutcome.Done))
+        t.close()
+        assertEquals(ProgressTracker.CompletedRun(audioMs = 120_000, elapsedMs = 30_000), t.tracker.completedRun)
+
+        // Resumed runs subtract restored.doneMs so only work performed in this run is recorded.
+        val resumed = Tracked(this, initialSpeed = 2.0)
+        resumed.send(started(totalMs = 120_000, restored = JobEvent.Restored(27_000, 120_000, emptyList(), 15_000)))
+        advanceTimeBy(20_000)
+        resumed.send(JobEvent.Ended(JobOutcome.Done))
+        resumed.close()
+        assertEquals(ProgressTracker.CompletedRun(audioMs = 93_000, elapsedMs = 20_000), resumed.tracker.completedRun)
+    }
+
     @Test fun theAnchorFollowsTheWindowsAndStaysEqualBetweenThem() = runTest {
         val t = Tracked(this)
         t.send(started(totalMs = 260_000))
@@ -606,6 +630,7 @@ class ProgressTrackerTest {
         finalizationMs: Long = 0,
         val battery: ScriptedBattery = ScriptedBattery { BatteryProjection.Reading(it, 50, charging = false) },
         voices: Map<String, String> = emptyMap(),
+        initialSpeed: Double? = null,
     ) {
         val names = AtomicReference(CheckpointNames(emptyMap(), emptyMap()))
         private val events = Channel<JobEvent>(Channel.UNLIMITED)
@@ -615,6 +640,7 @@ class ProgressTrackerTest {
             battery,
             clock = { scope.testScheduler.currentTime },
             dispatcher = StandardTestDispatcher(scope.testScheduler),
+            initialSpeed = initialSpeed,
         )
         val outcome: Deferred<JobOutcome?> = scope.backgroundScope.async { tracker.run(events) }
 

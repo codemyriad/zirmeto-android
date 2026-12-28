@@ -7,6 +7,7 @@ import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,25 +29,25 @@ class IncrementalTranscriptTest {
         repeat(70) { second ->
             borrowed.fill(second.toFloat())
             pipeline.accept(borrowed, borrowed.size) { done, words -> reports.add(done to words) }
-            if (second == 26) assertTrue(reports.isEmpty())
-            if (second == 27) {
-                assertEquals(28_000L, reports.single().first)
-                assertEquals(28, reports.single().second.size)
+            if (second == 25) assertTrue(reports.isEmpty())
+            if (second == 26) {
+                assertEquals(27_000L, reports.single().first)
+                assertEquals(27, reports.single().second.size)
             }
         }
         borrowed.fill(-1f)
         val result = pipeline.finish()
-        assertEquals(listOf(0L, 26_000L, 52_000L), calls)
+        assertEquals(listOf(0L, 25_000L, 50_000L), calls)
         assertEquals((0 until 70).map { "word$it" }, result.words.map { it.text })
         assertEquals((0 until 70).map { it * 1000L }, result.words.map { it.startMs })
         // Later merges must not mutate lists already delivered to the UI.
-        assertEquals(28, reports.first().second.size)
+        assertEquals(27, reports.first().second.size)
     }
 
     @Test fun exactWindowDoesNotRecognizeTheRetainedOverlapAgain() {
         var calls = 0
         val pipeline = IncrementalTranscript { _, _ -> calls++; Transcript(emptyList()) }
-        pipeline.accept(FloatArray(28 * rate), 28 * rate)
+        pipeline.accept(FloatArray(27 * rate), 27 * rate)
         pipeline.finish()
         assertEquals(1, calls)
     }
@@ -66,13 +67,14 @@ class IncrementalTranscriptTest {
         val pipeline = IncrementalTranscript { _, _ -> calls++; Transcript(emptyList()) }
         Thread.currentThread().interrupt()
         try {
-            pipeline.accept(FloatArray(28 * rate), 28 * rate)
+            pipeline.accept(FloatArray(27 * rate), 27 * rate)
             fail("Cancelled audio must not start inference")
         } catch (error: UserFacingException) {
             assertEquals(Failure.CANCELLED, error.failure)
         } finally { Thread.interrupted() }
         assertEquals(0, calls)
     }
+
     @Test fun restoredBorrowedBufferTailContinuesWithoutRepeatingCompletedWindows() {
         val calls = mutableListOf<Long>()
         val recognize: (PcmAudio, Long) -> Transcript = { audio, start ->
@@ -83,17 +85,24 @@ class IncrementalTranscriptTest {
         }
         val audio = FloatArray(70 * rate) { (it / rate).toFloat() }
         val original = IncrementalTranscript(recognize = recognize)
-        val split = 28 * rate + 177
+        val split = 27 * rate + 177
         original.accept(audio.copyOfRange(0, split), split)
         val written = CheckpointState.json(original.checkpoint()).toString()
         val saved = CheckpointState.incremental(org.json.JSONObject(written))
-        assertEquals(28000L, original.doneMs)
+        assertEquals(27000L, original.doneMs)
         val restored = IncrementalTranscript(saved, recognize)
         assertEquals(split.toLong(), restored.positionSamples)
         restored.accept(audio.copyOfRange(split, audio.size), audio.size - split)
         val result = restored.finish()
-        assertEquals(listOf(0L, 26000L, 52000L), calls)
+        assertEquals(listOf(0L, 25000L, 50000L), calls)
         assertEquals((0 until 70).map { "word$it" }, result.words.map { it.text })
     }
 
+    @Test fun windowFitsInOneSortformerCallWithoutSkipping() {
+        assertEquals(27 * rate, IncrementalTranscript.WINDOW_SAMPLES)
+        assertTrue(IncrementalTranscript.WINDOW_SAMPLES <= SpeakerBudget.ONE_CALL_SAMPLES)
+        assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 0L, overlapping = false))
+        assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 0L, overlapping = true))
+        assertEquals(0, SpeakerBudget.repeatToSkip(IncrementalTranscript.WINDOW_SAMPLES, 25_000L, overlapping = true))
+    }
 }

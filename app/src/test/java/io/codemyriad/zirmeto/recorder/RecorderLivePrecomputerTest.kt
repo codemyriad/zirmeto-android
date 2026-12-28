@@ -123,11 +123,11 @@ class RecorderLivePrecomputerTest {
             ),
         )
         precomputer.onBytesAvailable(partFile.length())
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { firstCheckpoint.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { firstCheckpoint.await() })
         // The live transcript screen (D-1275) gets the provisional words as each window is transcribed.
-        val (wordsDoneMs, texts) = liveWords.first { it.first >= 28_000L }
-        assertEquals(28_000L, wordsDoneMs)
-        assertEquals((0 until 28).map { "w$it" }, texts.take(28))
+        val (wordsDoneMs, texts) = liveWords.first { it.first >= 27_000L }
+        assertEquals(27_000L, wordsDoneMs)
+        assertEquals((0 until 27).map { "w$it" }, texts.take(27))
 
         finalAudio.writeBytes(wav)
         precomputer.finishAndInstall("note-live")
@@ -136,11 +136,11 @@ class RecorderLivePrecomputerTest {
         assertEquals(CheckpointOrigin.PRECOMPUTE, state.origin)
         assertNull(state.committedPrefix)
         assertEquals(CheckpointState.signature(finalAudio), state.signature)
-        assertEquals(28_000L, state.doneMs)
+        assertEquals(27_000L, state.doneMs)
 
         val job = TranscriptionJob("note-live", storage, voices, models, engines, env, SpeechModel.PARAKEET)
         assertEquals(JobOutcome.Done, job.run())
-        assertEquals(listOf(0L, 26_000L), decodedWindows.toList())
+        assertEquals(listOf(0L, 25_000L), decodedWindows.toList())
         assertEquals(listOf(state.positionSamples), audioStarts.toList())
         assertNotNull(storage.markedDocument)
         assertEquals(
@@ -190,7 +190,7 @@ class RecorderLivePrecomputerTest {
             ),
         )
         precomputer.onBytesAvailable(partFile.length())
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { firstCheckpoint.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { firstCheckpoint.await() })
 
         precomputer.awaitStopped()
         finalAudio.writeBytes(wav)
@@ -293,7 +293,7 @@ class RecorderLivePrecomputerTest {
         val checkpoints = mutableListOf<Long>()
         val pre = PrecomputeRig(part, staging, storage, engines, env).start(level::get, voices, { done, _, labels ->
             labelsAt[done] = labels
-            if (done == 54_000L) shedWindow.complete(Unit)
+            if (done == 52_000L) shedWindow.complete(Unit)
         }) { done ->
             checkpoints += done
             level.set(RecordingInference.ASR)
@@ -301,15 +301,15 @@ class RecorderLivePrecomputerTest {
         withTimeout(TIMEOUT_MS) { shedWindow.await() }
         pre.awaitStopped()
         val names = mapOf("diar_live_1" to "Alice", "diar_live_2" to "Bob")
-        assertEquals(names, labelsAt[28_000L])
-        assertEquals(emptyMap<String, String>(), labelsAt[54_000L])
-        assertEquals(listOf(28_000L), checkpoints)
+        assertEquals(names, labelsAt[27_000L])
+        assertEquals(emptyMap<String, String>(), labelsAt[52_000L])
+        assertEquals(listOf(27_000L), checkpoints)
         assertEquals(names.keys, extracted.toSet())
 
         val stagedBytes = File(staging, RecorderLivePrecomputeStore.WORK_AUDIO_PART).length()
         pre.finishAndInstall("note")
         val state = (storage.loadCheckpoint("note") as CheckpointLoad.Valid).state
-        assertEquals(28_000L, state.doneMs)
+        assertEquals(27_000L, state.doneMs)
         val length = requireNotNull(state.encoder).length
         assertTrue(stagedBytes > length)
         assertEquals(length, storage.workFiles("note").encodedAudio.length())
@@ -346,14 +346,14 @@ class RecorderLivePrecomputerTest {
         val rig = PrecomputeRig(part, temp.newFolder("staging"), storage, engines, env)
         val first = CompletableDeferred<Long>()
         val initial = rig.start { first.complete(it) }
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { first.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { first.await() })
         initial.awaitStopped()
         part.appendBytes(wav.copyOfRange(prefix, wav.size))
 
         val level = AtomicReference(RecordingInference.ASR)
         val snapshots = mutableListOf<Long>()
         val shed = rig.start(level::get, onWords = { done, _, _ ->
-            if (done == 54_000L) level.set(RecordingInference.NAMING)
+            if (done == 52_000L) level.set(RecordingInference.NAMING)
         }) { snapshots += it }
         val stopped = CompletableDeferred<Unit>()
         shed.invokeOnStopped { stopped.complete(Unit) }
@@ -364,12 +364,12 @@ class RecorderLivePrecomputerTest {
         val caughtUp = CompletableDeferred<Unit>()
         val resumed = rig.start(level::get) {
             snapshots += it
-            if (it == 80_000L) caughtUp.complete(Unit)
+            if (it == 77_000L) caughtUp.complete(Unit)
         }
         withTimeout(TIMEOUT_MS) { caughtUp.await() }
         resumed.awaitStopped()
-        assertEquals(listOf(54_000L, 80_000L), snapshots)
-        assertEquals(listOf(26_000L, 52_000L), windows)
+        assertEquals(listOf(52_000L, 77_000L), snapshots)
+        assertEquals(listOf(25_000L, 50_000L), windows)
     }
 
     @Test fun livePrecomputerResumesAcrossDisconnectAndMatchesSinglePass() = runBlocking {
@@ -391,16 +391,16 @@ class RecorderLivePrecomputerTest {
         val ckpt1 = CompletableDeferred<Long>()
         val rig = PrecomputeRig(partFile, stagingDir, storage, engines, env)
         val pre1 = rig.start { if (it > 0L) ckpt1.complete(it) }
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { ckpt1.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { ckpt1.await() })
         pre1.awaitStopped()
         pre1.close()
         assertTrue(stagingDir.isDirectory && File(stagingDir, "checkpoint.json").isFile)
 
         partFile.appendBytes(wav.copyOfRange(prefixBytes, wav.size))
         val ckpt2 = CompletableDeferred<Long>()
-        val pre2 = rig.start { if (it >= 54_000L) ckpt2.complete(it) }
-        assertEquals(54_000L, withTimeout(TIMEOUT_MS) { ckpt2.await() })
-        assertEquals(listOf(0L, 26_000L), decodedWindows.toList())
+        val pre2 = rig.start { if (it >= 52_000L) ckpt2.complete(it) }
+        assertEquals(52_000L, withTimeout(TIMEOUT_MS) { ckpt2.await() })
+        assertEquals(listOf(0L, 25_000L), decodedWindows.toList())
 
         finalAudio.writeBytes(wav)
         RandomAccessFile(partFile, "rw").use { raf ->
@@ -409,7 +409,7 @@ class RecorderLivePrecomputerTest {
         }
         pre2.finishAndInstall("note-resume")
         assertFalse(stagingDir.exists())
-        assertEquals(54_000L, (storage.loadCheckpoint("note-resume") as CheckpointLoad.Valid).state.doneMs)
+        assertEquals(52_000L, (storage.loadCheckpoint("note-resume") as CheckpointLoad.Valid).state.doneMs)
 
         val job = TranscriptionJob(
             "note-resume",
@@ -421,7 +421,7 @@ class RecorderLivePrecomputerTest {
             SpeechModel.PARAKEET,
         )
         assertEquals(JobOutcome.Done, job.run())
-        assertEquals(listOf(0L, 26_000L, 52_000L), decodedWindows.toList())
+        assertEquals(listOf(0L, 25_000L, 50_000L), decodedWindows.toList())
         assertEquals(
             (0 until totalSeconds).map { "w$it" },
             storage.markedDocument!!.selected(null)!!.transcript!!.words.map { it.text },
@@ -447,7 +447,7 @@ class RecorderLivePrecomputerTest {
         val ckpt = CompletableDeferred<Long>()
         val pre = PrecomputeRig(partFile, stagingDir, storage, engines, env)
             .start { if (it > 0L) ckpt.complete(it) }
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { ckpt.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { ckpt.await() })
         pre.awaitStopped()
         pre.close()
 
@@ -469,7 +469,7 @@ class RecorderLivePrecomputerTest {
             canInstallBlocking = { true },
         )
         assertFalse(stagingDir.exists())
-        assertEquals(28_000L, (storage.loadCheckpoint("note-poststop") as CheckpointLoad.Valid).state.doneMs)
+        assertEquals(27_000L, (storage.loadCheckpoint("note-poststop") as CheckpointLoad.Valid).state.doneMs)
 
         val job = TranscriptionJob(
             "note-poststop",
@@ -481,7 +481,7 @@ class RecorderLivePrecomputerTest {
             SpeechModel.PARAKEET,
         )
         assertEquals(JobOutcome.Done, job.run())
-        assertEquals(listOf(0L, 26_000L), decodedWindows.toList())
+        assertEquals(listOf(0L, 25_000L), decodedWindows.toList())
         assertEquals(
             (0 until totalSeconds).map { "w$it" },
             storage.markedDocument!!.selected(null)!!.transcript!!.words.map { it.text },
@@ -637,7 +637,7 @@ class RecorderLivePrecomputerTest {
             ),
         )
         pre.onBytesAvailable(partFile.length())
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { ckpt.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { ckpt.await() })
         pre.awaitStopped()
         pre.close()
 
@@ -648,7 +648,7 @@ class RecorderLivePrecomputerTest {
         val replacementCheckpoint = CompletableDeferred<Long>()
         val replacement = PrecomputeRig(partFile, stagingDir, storage, engines, env)
             .start { replacementCheckpoint.complete(it) }
-        assertEquals(28_000L, withTimeout(TIMEOUT_MS) { replacementCheckpoint.await() })
+        assertEquals(27_000L, withTimeout(TIMEOUT_MS) { replacementCheckpoint.await() })
         replacement.awaitStopped()
         assertEquals(listOf(0L, 0L), decodedWindows.toList())
 

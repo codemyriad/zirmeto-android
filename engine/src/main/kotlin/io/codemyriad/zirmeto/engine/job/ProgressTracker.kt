@@ -67,25 +67,35 @@ class DraftSources(
  * - The percent is capped at 99 until [JobOutcome.Done], which publishes 100.
  * - Anchor: set while the shown stage is WORDS or SPEAKERS, from the [ProgressPace] of this run (on the [clock]) and
  *   the shown window. It changes only with a completion or a new window, so equal ticks stay equal.
- * - Time left is Calculating until 3 windows completed since this run started, or while the total is unknown; Finishing
- *   when no audio is left; else the rounded range plus [finalizationMs].
+ * - Time left is Calculating until 3 windows completed since this run started (unless seeded from [initialSpeed]), or
+ *   while the total is unknown; Finishing when no audio is left; else the rounded range plus [finalizationMs].
  * - Battery: hidden without a reading, Plugged in while charging, Measuring until 120 s and a 0.5 % drop, else the
  *   projection at the finish.
  * - Draft: draft merges applied to the words, labels by precedence (draft name, AUTO match, placeholder numbered by
  *   first word), suggestions for placeholder speakers with a live SUGGESTED match to a voice that exists and was not
  *   rejected, while naming is open. Words that end after `doneMs - 2000` are unsettled until the decode is complete.
  */
+@Suppress("LongParameterList") // each parameter is a distinct collaborator or seeded run estimate
 class ProgressTracker(
     private val sources: DraftSources,
     private val finalizationMs: Long,
     private val battery: BatterySource,
     private val clock: () -> Long,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    private val initialSpeed: Double? = null,
 ) {
+    /** Whole-run audio and wall-clock work recorded when a job finishes with [JobOutcome.Done]. */
+    data class CompletedRun(val audioMs: Long, val elapsedMs: Long)
+
     private val state = MutableStateFlow<JobPhase>(JobPhase.Starting)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var current: RunState? = null
     private var stopping = false
+
+    /** Populated when [JobEvent.Ended] delivers [JobOutcome.Done] with positive audio and elapsed time. */
+    @Volatile
+    var completedRun: CompletedRun? = null
+        private set
 
     /** What the Note screen and the notification show for this run. Starts at [JobPhase.Starting]. */
     val phase: StateFlow<JobPhase> = state.asStateFlow()
@@ -118,7 +128,16 @@ class ProgressTracker(
                     is JobEvent.Ended -> {
                         outcome = event.outcome
                         ticker?.cancel()
-                        if (event.outcome == JobOutcome.Done) publish(done = true)
+                        if (event.outcome == JobOutcome.Done) {
+                            current?.let { run ->
+                                val audioMs = (run.latestTotalMs - run.startedDoneMs).coerceAtLeast(0L)
+                                val elapsedMs = clock() - run.startedAt
+                                if (audioMs > 0 && elapsedMs > 0) {
+                                    completedRun = CompletedRun(audioMs, elapsedMs)
+                                }
+                            }
+                            publish(done = true)
+                        }
                     }
                     else -> on(event)
                 }
@@ -138,12 +157,14 @@ class ProgressTracker(
 
     private fun start(event: JobEvent.Started) {
         val restored = event.restored
-        val progress = TranscriptionProgress(event.totalMs)
+        val progress = TranscriptionProgress(event.totalMs, initialSpeed)
         restored?.let { progress.restore(it.doneMs, it.totalMs, it.words.size, it.elapsedMs) }
         current = RunState(
             progress = progress,
             startedAt = clock(),
             checkpointElapsedMs = restored?.elapsedMs ?: 0L,
+            startedDoneMs = restored?.doneMs ?: 0L,
+            latestTotalMs = event.totalMs.coerceAtLeast(restored?.totalMs ?: 0L),
             lowMemory = event.lowMemory,
         ).apply {
             speakers = event.speakers
@@ -161,10 +182,16 @@ class ProgressTracker(
             run == null -> Unit
             event is JobEvent.StageChanged -> stage(run, event.stage, event.startMs, event.endMs)
             event is JobEvent.Reading -> {
-                event.totalMs?.let(run.progress::total)
+                event.totalMs?.let { total ->
+                    if (total > 0) {
+                        run.progress.total(total)
+                        run.latestTotalMs = total
+                    }
+                }
                 stage(run, Stage.READING, 0, event.readMs)
             }
             event is JobEvent.WindowDone -> {
+                if (event.totalMs > 0) run.latestTotalMs = event.totalMs
                 run.progress.complete(event.doneMs, event.totalMs, event.words.size, run.elapsed())
                 run.pace.complete(event.doneMs, clock())
                 run.words = event.words
@@ -252,6 +279,8 @@ class ProgressTracker(
         val progress: TranscriptionProgress,
         val startedAt: Long,
         val checkpointElapsedMs: Long,
+        val startedDoneMs: Long,
+        var latestTotalMs: Long,
         val lowMemory: Boolean,
     ) {
         val projection = BatteryProjection()

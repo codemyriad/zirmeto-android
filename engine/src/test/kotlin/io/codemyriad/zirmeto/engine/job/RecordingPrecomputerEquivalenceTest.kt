@@ -647,13 +647,13 @@ class RecordingPrecomputerEquivalenceTest {
         }
         val reason = runSinglePassPrecompute(lane, audio, SpeechModel.PARAKEET, engines, track)
         assertEquals(PrecomputeStopReason.YIELDED, reason)
-        assertEquals(listOf(0L, 26_000L, 52_000L), lane.script.windows)
-        assertEquals(28_000L, lane.storage.saved.last().doneMs)
+        assertEquals(listOf(0L, 25_000L, 50_000L), lane.script.windows)
+        assertEquals(27_000L, lane.storage.saved.last().doneMs)
         lane.script.windows.clear()
         lane.level = { RecordingInference.NAMING }
         runSinglePassPrecompute(lane, audio, SpeechModel.PARAKEET, engines, track)
-        assertEquals(listOf(26_000L, 52_000L, 78_000L), lane.script.windows)
-        assertEquals(106_000L, lane.storage.saved.last().doneMs)
+        assertEquals(listOf(25_000L, 50_000L, 75_000L), lane.script.windows)
+        assertEquals(102_000L, lane.storage.saved.last().doneMs)
         assertNotNull(lane.storage.saved.last().diarizer)
     }
 
@@ -671,7 +671,7 @@ class RecordingPrecomputerEquivalenceTest {
         }
         val stopReason = runSinglePassPrecompute(pre, audioFile, SpeechModel.PARAKEET, preEngines, track)
         assertEquals(PrecomputeStopReason.YIELDED, stopReason)
-        assertEquals(listOf(0L, 26_000L), pre.script.windows)
+        assertEquals(listOf(0L, 25_000L), pre.script.windows)
         assertEquals(listOf(true), pre.script.diarizers.single().overlaps.distinct())
         assertEquals(CheckpointOrigin.PRECOMPUTE, pre.storage.saved.last().origin)
         assertNotNull(pre.storage.saved.last().committedPrefix)
@@ -680,14 +680,14 @@ class RecordingPrecomputerEquivalenceTest {
 
         pre.script.windows.clear()
         assertEquals(JobOutcome.Done, runBatchJob(pre, SpeechModel.PARAKEET, preEngines))
-        val remaining = if (shedSpeakers) listOf(26_000L, 52_000L) else listOf(52_000L)
+        val remaining = if (shedSpeakers) listOf(25_000L, 50_000L) else listOf(50_000L)
         assertEquals("Stop resumes the last complete speaker checkpoint", remaining, pre.script.windows)
         assertEquals(0, pre.storage.discardedCount)
 
         val batch = newLane("batch-p", "note-pair", audioFile, SpeechModel.PARAKEET, "diar_pair_")
         val batchEngines = parakeetEngines(batch.script, track, totalSeconds)
         assertEquals(JobOutcome.Done, runBatchJob(batch, SpeechModel.PARAKEET, batchEngines))
-        assertEquals(listOf(0L, 26_000L, 52_000L), batch.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), batch.script.windows)
 
         assertEquivalentSealedOutputs(batch, pre)
     }
@@ -750,7 +750,7 @@ class RecordingPrecomputerEquivalenceTest {
         lane.script.windows.clear()
         assertEquals(JobOutcome.Done, runBatchJob(lane, SpeechModel.PARAKEET, engines))
         assertEquals(1, lane.storage.discardedCount)
-        assertEquals(listOf(0L, 26_000L), lane.script.windows)
+        assertEquals(listOf(0L, 25_000L), lane.script.windows)
     }
 
     @Test fun precomputeReplayMismatchInWhistleSilentlyFallsBackToFullBatchDecode() = runBlocking {
@@ -960,7 +960,7 @@ class RecordingPrecomputerEquivalenceTest {
         assertEquals(JobOutcome.Done, runBatchJob(pre, SpeechModel.PARAKEET, preEngines))
         assertEquals(1, pre.storage.discardedCount)
         assertTrue("Diarizer must run after batch install", pre.script.diarizers.isNotEmpty())
-        assertEquals(listOf(0L, 26_000L, 52_000L), pre.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), pre.script.windows)
 
         val batch = newLane("batch-no-spk", "note-no-spk", audioFile, SpeechModel.PARAKEET, "diar_nospk_")
         val batchEngines = parakeetEngines(batch.script, track, totalSeconds)
@@ -991,7 +991,7 @@ class RecordingPrecomputerEquivalenceTest {
         // Post-Stop batch job has VOICES installed and must discard & recompute to collect voice clips.
         assertEquals(JobOutcome.Done, runBatchJob(pre, SpeechModel.PARAKEET, preEngines))
         assertEquals(1, pre.storage.discardedCount)
-        assertEquals(listOf(0L, 26_000L, 52_000L), pre.script.windows)
+        assertEquals(listOf(0L, 25_000L, 50_000L), pre.script.windows)
 
         val batch = newLane("batch-no-vox", "note-no-vox", audioFile, SpeechModel.PARAKEET, "diar_novox_")
         val batchEngines = parakeetEngines(batch.script, track, totalSeconds)
