@@ -854,7 +854,7 @@ The app never shows a timeout as an error. After a timeout, Resume operates only
 
 The service stops only after the drain job of the coordinator completed its `join()`. Thus a native call that finishes never runs outside a foreground service.
 
-The wake lock is `PARTIAL_WAKE_LOCK "Zirmeto:processing"`, without reference counts. The service acquires it with a 10 min timeout when the inference starts, and acquires it again at each window. It releases it at Paused, Failed and Done, during idle download waits and when the service stops. Downloads hold no wake lock.
+The wake lock is `PARTIAL_WAKE_LOCK "Zirmeto:processing"`, without reference counts. The service acquires it with a 10 min timeout when inference starts. It renews the lock as the audio reader advances during Reading, then at each completed window. A stalled position does not renew the lock. It releases it at Paused, Failed and Done, during idle download waits and when the service stops. Downloads hold no wake lock.
 
 Memory check before the start: `ActivityManager.MemoryInfo.lowMemory`, `isLowRamDevice` or `!Limits.memoryAllows` sets a low-memory hint on the progress card. The job continues. `largeHeap` stays until we measure its effect.
 

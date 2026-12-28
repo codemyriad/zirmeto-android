@@ -16,6 +16,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import io.codemyriad.zirmeto.ZirmetoApplication
 import io.codemyriad.zirmeto.engine.job.JobPhase
+import io.codemyriad.zirmeto.engine.job.Step
 import io.codemyriad.zirmeto.startForegroundWithType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -189,15 +190,18 @@ class ProcessingService : LifecycleService() {
     }
 
     /**
-     * PARTIAL_WAKE_LOCK while inference runs: acquired with a 10 min timeout and again at every window, and while a
-     * cancelled job still decodes (WaitingForPrevious). Stopping keeps the lock as it is: after a Stop the job decodes
+     * PARTIAL_WAKE_LOCK while inference runs: renewed as the reader advances and at each completed window. A
+     * cancelled job can still decode (WaitingForPrevious). Stopping keeps the lock as it is: after a Stop the job decodes
      * up to its next block, but a stopped download holds none. Released on any other phase and when the service stops.
      */
     private suspend fun followWakeLock() {
         coordinator.state
             .map { state ->
                 when (val phase = state.running?.phase) {
-                    is JobPhase.Transcribing -> phase.progress.doneMs
+                    is JobPhase.Transcribing -> with(phase.progress) {
+                        // Cohere can spend longer than the lock timeout reading before doneMs first advances.
+                        if (step == Step.READING) rangeEndMs else doneMs
+                    }
                     JobPhase.WaitingForPrevious -> WAKE_HOLD
                     is JobPhase.Stopping -> WAKE_KEEP
                     else -> null
