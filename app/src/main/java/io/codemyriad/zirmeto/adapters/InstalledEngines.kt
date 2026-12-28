@@ -54,7 +54,8 @@ object InstalledEngines {
         ),
         diarizers = SortformerDiarizers(
             threads = { speakerThreads(context) },
-            together = { speakersDuringWords(context) },
+            // The Pixel experiment keeps the processor free for the speaker model.
+            together = { !BuildConfig.PIXEL_APP && speakersDuringWords(context) },
         ) {
             check(ModelCatalog.DIARIZATION)
             only(ModelCatalog.DIARIZATION, modelRoot)
@@ -89,7 +90,7 @@ object InstalledEngines {
             mayDecodeAhead = when {
                 BuildConfig.PIXEL_APP && context != null -> pixelProbe(context)
                 // A phone with a supported GPU recognizes on the processor too: on battery, or a short recording.
-                context != null -> ({ encoder?.readyForOverlap() == true || cohereDuringSpeakers(context) })
+                context != null -> ({ encoder?.readyForOverlap() == true || speakersDuringWords(context) })
                 else -> null
             },
             style = style,

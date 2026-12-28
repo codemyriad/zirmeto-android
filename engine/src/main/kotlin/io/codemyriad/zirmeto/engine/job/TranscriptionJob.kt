@@ -538,9 +538,9 @@ class TranscriptionJob(
 
     private fun openDiarizer(run: Run) = run.diarizer ?: newDiarizer(null).also { run.diarizer = it }
 
-    /** Only Parakeet reports the audio of a window before its words, so only its speakers can run beside them. */
+    /** Whistle always takes turns. The other models can recognize while the speakers are found. */
     private fun newDiarizer(restored: DiarizerState?): StreamingDiarizer {
-        val besideWords = speechModel == SpeechModel.PARAKEET && engines.diarizers.duringWords
+        val besideWords = speechModel != SpeechModel.INCLUDED && engines.diarizers.duringWords
         return engines.diarizers.run { if (besideWords) openBesideWords(restored) else open(restored) }
     }
 
