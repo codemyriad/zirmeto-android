@@ -118,7 +118,7 @@ private class WindowsAhead<T : Any>(
 }
 
 /** Preserve cancellation while waiting for JNI to finish. A coroutine cancellation also signals native abort. */
-private fun <T> Future<T>.awaitDecoder(abandon: () -> Unit = {}): T {
+internal fun <T> Future<T>.awaitDecoder(abandon: () -> Unit = {}): T {
     var signal: (() -> Unit)? = abandon
     try {
         while (true) {

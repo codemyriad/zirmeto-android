@@ -1,6 +1,8 @@
 package io.codemyriad.zirmeto.adapters
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpeakerThreadsTest {
@@ -15,5 +17,12 @@ class SpeakerThreadsTest {
         for (soc in listOf("unknown", "SM8750", "s5e8835-other")) {
             assertEquals(2, speakerThreads(soc, charging = true, saver = false, cool = true))
         }
+    }
+
+    @Test fun wordsAndSpeakersTakeTurnsOnFewCoresInBatterySaverOrWithLowMemory() {
+        assertTrue(speakersDuringWords(cores = 8, saver = false, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 4, saver = false, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 8, saver = true, lowMemory = false))
+        assertFalse(speakersDuringWords(cores = 8, saver = false, lowMemory = true))
     }
 }

@@ -56,6 +56,7 @@ class ParakeetRecognizers(
             callbacks.onChunk,
             callbacks.onStage,
             callbacks.onProgress,
+            callbacks.onAudio,
         )
         return IncrementalRecognizerSeam(recognizer, Parakeet.incrementalProvenance(detectorModel))
     }
@@ -149,8 +150,11 @@ private class IncrementalRecognizerSeam(
 /** [StreamingDiarizer]s over `SortformerStream`, with the installed diarizer model at [model]. */
 class SortformerDiarizers(
     private val threads: () -> Int = { 2 },
+    private val together: () -> Boolean = { false },
     private val model: () -> String,
 ) : DiarizerFactory {
+    override val duringWords: Boolean get() = together()
+
     override fun open(restored: DiarizerState?): StreamingDiarizer =
         SortformerSeam(SortformerStream(model(), restored, threads()))
 }

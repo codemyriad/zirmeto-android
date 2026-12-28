@@ -52,7 +52,10 @@ object InstalledEngines {
             },
             detector = { detector(modelRoot, check) },
         ),
-        diarizers = SortformerDiarizers(threads = { speakerThreads(context) }) {
+        diarizers = SortformerDiarizers(
+            threads = { speakerThreads(context) },
+            together = { speakersDuringWords(context) },
+        ) {
             check(ModelCatalog.DIARIZATION)
             only(ModelCatalog.DIARIZATION, modelRoot)
         },

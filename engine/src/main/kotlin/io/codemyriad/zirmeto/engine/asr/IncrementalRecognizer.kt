@@ -23,7 +23,8 @@ interface NativeWordDecoder : WordDecoder, AutoCloseable
  * [restored] and [checkpoint] are the typed `recognition` member of checkpoint.json: no JSON at each window.
  * [onChunk] receives each decoded window (its audio, its start on the recording clock and its words) and returns
  * the words to keep, with speakers.
- * [onStage] reports a window's span and whether the recognizer is still loading for it.
+ * [onStage] reports a window's span and whether the recognizer is still loading for it. [onAudio] receives a window's
+ * audio and start just before its words are recognized.
  */
 class IncrementalRecognizer(
     private val openDecoder: () -> NativeWordDecoder,
@@ -32,6 +33,7 @@ class IncrementalRecognizer(
     private val onChunk: (PcmAudio, Long, Transcript) -> Transcript = { _, _, transcript -> transcript },
     private val onStage: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     private val onProgress: (Parakeet.Progress) -> Unit,
+    private val onAudio: (PcmAudio, Long) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     /** Parakeet's recognizer over its installed [models]. */
     constructor(
@@ -55,6 +57,7 @@ class IncrementalRecognizer(
         onStage(startMs, startMs + audio.durationMs, decoder == null)
         val recognizer = decoder ?: openDecoder().also { decoder = it }
         onStage(startMs, startMs + audio.durationMs, false)
+        onAudio(audio, startMs)
         val started = System.nanoTime()
         val start = startMs * audio.sampleRate / MS_PER_SECOND
         val full = audio.samples.size == IncrementalTranscript.WINDOW_SAMPLES

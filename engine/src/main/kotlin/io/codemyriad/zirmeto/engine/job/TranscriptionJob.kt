@@ -469,6 +469,7 @@ class TranscriptionJob(
             },
             onCheckpoint = onCheckpoint,
             onTrack = { run.track = it },
+            onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
         )
     }
 
@@ -527,6 +528,15 @@ class TranscriptionJob(
         }
     }
 
+    /** Step 4, per window: starts Sortformer beside the recognizer when the phone allows it. [onWindow] takes the turns. */
+    private fun startSpeakers(run: Run, audio: PcmAudio, startMs: Long) {
+        if (run.speakerFailure || run.track != null || !engines.diarizers.duringWords) return
+        val worker = run.speakerWorker ?: SpeakerWorker().also { run.speakerWorker = it }
+        worker.start { openDiarizer(run).process(audio, startMs, speechModel.overlappingWindows) }
+    }
+
+    private fun openDiarizer(run: Run) = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
+
     /**
      * Step 4, per window: Sortformer, word assignment, the clip cache and live voice matching. Telling speakers apart
      * is best effort: a failure gives every later word one voice (Failure.SPEAKERS degrades, never fails the job).
@@ -540,10 +550,13 @@ class TranscriptionJob(
         if (run.speakerFailure) return oneVoice(run, words)
         return try {
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
-            val diarizer = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
+            val ready = run.speakerWorker?.take()
+            checkActive()
+            val diarizer = openDiarizer(run)
             val overlapping = speechModel.overlappingWindows
             val speakers = run.trackSpeakers ?: run.track?.let { TrackSpeakers(it, diarizer) }.also { run.trackSpeakers = it }
-            val found = speakers?.window(chunk, startMs, ::checkActive) ?: diarizer.process(chunk, startMs, overlapping)
+            val found = ready ?: speakers?.window(chunk, startMs, ::checkActive)
+                ?: diarizer.process(chunk, startMs, overlapping)
             val assigned = if (found.isEmpty()) {
                 oneVoice(run, words).words
             } else {
@@ -666,9 +679,14 @@ class TranscriptionJob(
             run.encoder?.close()
         } finally {
             try {
-                run.diarizer?.close()
+                // The speaker worker may still use the diarizer.
+                run.speakerWorker?.close()
             } finally {
-                if (!keepClips) run.clips.close()
+                try {
+                    run.diarizer?.close()
+                } finally {
+                    if (!keepClips) run.clips.close()
+                }
             }
         }
     }
@@ -1054,7 +1072,10 @@ class TranscriptionJob(
         /** The length progress starts from: the checkpoint's, else the row's, else unknown (0). */
         val initialTotalMs: Long get() = resumed?.durationMs?.takeIf { it > 0 } ?: prepared.knownMs ?: 0L
         var encoder: OpusSink? = null
-        var diarizer: StreamingDiarizer? = null
+
+        /** Opened by [speakerWorker] or the inference thread, which waits for the worker before it reads this. */
+        @Volatile var diarizer: StreamingDiarizer? = null
+        var speakerWorker: SpeakerWorker? = null
         var track: SpeechTrack? = null
         var trackSpeakers: TrackSpeakers? = null
         var speakerFailure = false
