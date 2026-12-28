@@ -560,7 +560,10 @@ class TranscriptionJobTest {
         val (outcome, events) = h.run(resumed)
         assertEquals(JobOutcome.Paused(PauseReason.USER), outcome)
         assertEquals(2, progressCalls)
-        assertFalse("Prefix skip must pause immediately on Stop without waiting for resumed samples", continuedAfterStop)
+        assertFalse(
+            "Prefix skip must pause immediately on Stop without waiting for resumed samples",
+            continuedAfterStop,
+        )
         assertTrue(JobEvent.Reading(1_000L, 70_000L) in events)
         assertTrue(JobEvent.Stopping in events)
         assertEquals(checkpoint, h.storage.checkpointJson)

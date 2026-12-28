@@ -485,8 +485,7 @@ class TranscriptionJob(
     private fun decodeAudio(run: Run, recognizer: Recognizer): Long {
         val startSample = run.resumed?.positionSamples ?: 0L
         var skippingPrefix = startSample > 0L
-        checkActive()
-        if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
+        checkPrefixSkipActive(skippingPrefix)
         return engines.audio.stream(
             run.prepared.audioFile,
             startSample,
@@ -502,10 +501,14 @@ class TranscriptionJob(
                 if (stopping) throw ProcessingPaused()
             },
         ) { readMs, totalMs ->
-            checkActive()
-            if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
+            checkPrefixSkipActive(skippingPrefix)
             reportReading(run, readMs, totalMs, recognizer)
         }
+    }
+
+    private fun checkPrefixSkipActive(skippingPrefix: Boolean) {
+        checkActive()
+        if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
     }
 
     private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer? = null) {
