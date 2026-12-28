@@ -4,16 +4,12 @@ import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
-import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
-import io.codemyriad.zirmeto.core.checkpoint.EncoderState
-import io.codemyriad.zirmeto.core.checkpoint.RecognitionState
 import io.codemyriad.zirmeto.core.checkpoint.WordLog
 import io.codemyriad.zirmeto.core.checkpoint.WordLogRef
 import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
-import io.codemyriad.zirmeto.core.speakers.PrintWindow
 import io.codemyriad.zirmeto.engine.job.JobEnvironment
 import io.codemyriad.zirmeto.engine.job.JobStorage
 import io.codemyriad.zirmeto.engine.job.JobVoices
@@ -26,60 +22,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-
-@Suppress("LongParameterList") // Snapshot mirrors CheckpointState fields cleanly.
-internal class StagedSnapshot(
-    val recognition: RecognitionState,
-    val encoder: EncoderState?,
-    val diarizer: DiarizerState?,
-    val speakerPrefix: String,
-    val speakerFailure: Boolean,
-    val clipSamples: Int,
-    val voiceClips: Map<String, List<PrintWindow>>?,
-    val positionSamples: Long,
-    val doneMs: Long,
-    val elapsedMs: Long,
-) {
-    fun toCheckpointState(
-        source: String,
-        signature: String,
-        speechModel: SpeechModel,
-    ): CheckpointState = CheckpointState(
-        source = source,
-        signature = signature,
-        model = speechModel.identity,
-        speakers = ModelCatalog.diarizationModel.sha256,
-        recognition = recognition,
-        encoder = encoder,
-        diarizer = diarizer,
-        speakerPrefix = speakerPrefix,
-        speakerFailure = speakerFailure,
-        clipSamples = clipSamples,
-        voiceClips = voiceClips,
-        positionSamples = positionSamples,
-        doneMs = doneMs,
-        durationMs = 0L,
-        elapsedMs = elapsedMs,
-        origin = CheckpointOrigin.PRECOMPUTE,
-        committedPrefix = null,
-    )
-
-    companion object {
-        fun fromCheckpointState(state: CheckpointState): StagedSnapshot = StagedSnapshot(
-            recognition = state.recognition,
-            encoder = state.encoder,
-            diarizer = state.diarizer,
-            speakerPrefix = state.speakerPrefix,
-            speakerFailure = state.speakerFailure,
-            clipSamples = state.clipSamples,
-            voiceClips = state.voiceClips,
-            positionSamples = state.positionSamples,
-            doneMs = state.doneMs,
-            elapsedMs = state.elapsedMs,
-        )
-    }
-}
 
 /**
  * Append-only settled word log inside a `.part.precompute/` staging directory so multi-hour live
@@ -145,21 +90,24 @@ internal class StagedWordLog(private val stagingDir: File) {
             RandomAccessFile(log, "r").use { it.readFully(bytes) }
             return WordLog.read(bytes, ref.count)
         }
+    }
+}
 
-        private fun writeAtomically(target: File, bytes: ByteArray) {
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            try {
-                FileOutputStream(tmp).use { out ->
-                    out.write(bytes)
-                    out.fd.sync()
-                }
-                val replaced = tmp.renameTo(target) || (target.delete() && tmp.renameTo(target))
-                if (!replaced) throw IOException("Cannot replace ${target.name}")
-            } catch (error: IOException) {
-                tmp.delete()
-                throw error
-            }
-        }
+/** Prepare and sync a sibling first. A failed write or rename leaves the previous file in place. */
+private inline fun replaceAtomically(target: File, prepare: (File) -> Unit) {
+    val tmp = File.createTempFile("${target.name}.", ".tmp", target.absoluteFile.parentFile)
+    try {
+        prepare(tmp)
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        tmp.delete()
+    }
+}
+
+private fun writeAtomically(target: File, bytes: ByteArray) = replaceAtomically(target) { tmp ->
+    FileOutputStream(tmp).use { out ->
+        out.write(bytes)
+        out.fd.sync()
     }
 }
 
@@ -178,7 +126,6 @@ internal object RecorderLivePrecomputeStore {
     private const val CHECKPOINT_FILE = "checkpoint.json"
     private const val SOURCE_FILE = "live-source.json"
     private const val WORD_LOG_FILE = "words.log"
-    private const val TMP_SUFFIX = ".tmp"
     private const val BYTES_PER_FLOAT = 4L
     private const val BYTES_PER_SAMPLE = 2L
     private const val HEAD_PCM_HASH_BYTES = 65_536L
@@ -203,8 +150,7 @@ internal object RecorderLivePrecomputeStore {
         partFile: File,
         stagingDir: File,
         wordLog: StagedWordLog,
-        snapshot: StagedSnapshot,
-        speechModel: SpeechModel,
+        snapshot: CheckpointState,
         sampleRate: Int,
         channels: Int,
         dataOffset: Long,
@@ -224,14 +170,10 @@ internal object RecorderLivePrecomputeStore {
             .put("headPcmSha256", headSha)
             .put("tailPcmSha256", tailSha)
 
-        val ckptState = snapshot.toCheckpointState(
-            source = partFile.name,
-            signature = "$verifiedBytes:$sampleRate:$channels:$dataOffset",
-            speechModel = speechModel,
-        )
+        val ckptState = snapshot.copy(signature = "$verifiedBytes:$sampleRate:$channels:$dataOffset")
         val ref = wordLog.save(ckptState)
         val checkpoint = CheckpointState.encode(ckptState, ref).put("liveSource", sourceJson)
-        writeAtomicallyText(File(stagingDir, CHECKPOINT_FILE), checkpoint.toString())
+        writeAtomically(File(stagingDir, CHECKPOINT_FILE), checkpoint.toString().toByteArray(Charsets.UTF_8))
     }
 
     @Suppress("ReturnCount", "TooGenericExceptionCaught") // Stale or corrupt staging discards cleanly.
@@ -240,7 +182,7 @@ internal object RecorderLivePrecomputeStore {
         stagingDir: File,
         speechModel: SpeechModel,
         models: ModelAccess,
-    ): StagedSnapshot? {
+    ): CheckpointState? {
         val ckptFile = File(stagingDir, CHECKPOINT_FILE)
         if (!partFile.isFile || !ckptFile.isFile) return null
         return try {
@@ -268,17 +210,16 @@ internal object RecorderLivePrecomputeStore {
         stagingDir: File,
         speechModel: SpeechModel,
         models: ModelAccess,
-    ): StagedSnapshot? {
+    ): CheckpointState? {
         val ckptJson = JSONObject(File(stagingDir, CHECKPOINT_FILE).readText(Charsets.UTF_8))
         if (ckptJson.optInt("version", -1) != CheckpointState.VERSION) return null
         // Older staging directories stored the PCM identity in a separate file.
         val source = ckptJson.optJSONObject("liveSource") ?: JSONObject(File(stagingDir, SOURCE_FILE).readText())
         if (!verifyLiveSource(partFile, source, ckptJson.getString("signature"))) return null
         val saved = CheckpointState.decode(ckptJson, StagedWordLog.read(stagingDir, ckptJson))
-        val valid = isCompatibleModels(saved, speechModel, models) &&
-            hasValidArtifacts(stagingDir, saved) &&
-            isValidProgress(saved)
-        return if (valid) StagedSnapshot.fromCheckpointState(saved) else null
+        return saved.takeIf {
+            isCompatibleModels(it, speechModel, models) && hasValidArtifacts(stagingDir, it) && isValidProgress(it)
+        }
     }
 
     @Suppress("ReturnCount") // Short-circuits on header or PCM slice mismatch cleanly.
@@ -317,7 +258,7 @@ internal object RecorderLivePrecomputeStore {
         val encoder = saved.encoder ?: return false
         val stagedOpus = File(stagingDir, WORK_AUDIO_PART)
         val stagedClips = File(stagingDir, WORK_CLIPS)
-        val opusOk = stagedOpus.isFile && stagedOpus.length() >= encoder.length
+        val opusOk = stagedOpus.isFile && encoder.length in 0L..stagedOpus.length()
         val clipsOk = saved.clipSamples in 0..CheckpointState.MAX_CLIP_SAMPLES &&
             stagedClips.isFile &&
             stagedClips.length() >= saved.clipSamples.toLong() * BYTES_PER_FLOAT
@@ -356,22 +297,24 @@ internal object RecorderLivePrecomputeStore {
                     if (valid) {
                         val work = storage.workFiles(noteId)
                         val generation = voices.generationBlocking()
-                        storage.mutateNames(noteId) {
-                            CheckpointNames(emptyMap(), emptyMap(), generation = generation)
-                        }
-                        moveOrCopyTruncated(stagedOpus, work.encodedAudio, encoder.length, env)
-                        moveOrCopyTruncated(stagedClips, work.clips, minClipsBytes, env)
+                        installArtifact(stagedOpus, work.encodedAudio, env, encoder.length)
+                        installArtifact(stagedClips, work.clips, env, minClipsBytes)
                         val stagedWhistle = File(stagingDir, WORK_WHISTLE_SEGMENTS)
                         if (stagedWhistle.isFile) {
                             storage.whistleSegmentCache(noteId)?.let { dest ->
-                                moveOrCopyFile(stagedWhistle, dest, env)
+                                installArtifact(stagedWhistle, dest, env)
                             }
                         }
-                        val state = snap.toCheckpointState(
+                        val state = snap.copy(
                             source = audioFile.name,
                             signature = CheckpointState.signature(audioFile),
-                            speechModel = speechModel,
+                            durationMs = 0L,
+                            origin = CheckpointOrigin.PRECOMPUTE,
+                            committedPrefix = null,
                         )
+                        storage.mutateNames(noteId) {
+                            CheckpointNames(emptyMap(), emptyMap(), generation = generation)
+                        }
                         storage.saveCheckpoint(noteId, state)
                     }
                 }
@@ -408,41 +351,33 @@ internal object RecorderLivePrecomputeStore {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun moveOrCopyFile(src: File, dst: File, env: JobEnvironment) {
-        dst.delete()
-        if (!src.renameTo(dst)) {
-            src.copyTo(dst, overwrite = true)
-            src.delete()
-        }
-        RandomAccessFile(dst, "rw").use { raf ->
-            env.syncFile(dst) { raf.fd.sync() }
-        }
-    }
-
-    private fun moveOrCopyTruncated(src: File, dst: File, length: Long, env: JobEnvironment) {
-        dst.delete()
-        if (!src.renameTo(dst)) {
-            src.copyTo(dst, overwrite = true)
-            src.delete()
-        }
-        RandomAccessFile(dst, "rw").use { raf ->
-            if (raf.length() != length) raf.setLength(length)
-            env.syncFile(dst) { raf.fd.sync() }
-        }
-    }
-
-    private fun writeAtomicallyText(target: File, content: String) {
-        val tmp = File(target.parentFile, "${target.name}$TMP_SUFFIX")
-        try {
-            FileOutputStream(tmp).use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+    /**
+     * The staging directory is discarded after installation. Move large files when possible and copy only the
+     * committed prefix across filesystems. Never extend a short source with zeros.
+     */
+    fun installArtifact(src: File, dst: File, env: JobEnvironment, length: Long = src.length()) {
+        replaceAtomically(dst) { tmp ->
+            val moved = src.renameTo(tmp)
+            RandomAccessFile(tmp, "rw").use { file ->
+                if (!moved) copyPrefix(src, file, length)
+                val available = file.length()
+                if (available < length) throw IOException("Truncated staged file ${src.name}")
+                if (available > length) file.setLength(length)
+                env.syncFile(dst) { file.fd.sync() }
             }
-            val replaced = tmp.renameTo(target) || (target.delete() && tmp.renameTo(target))
-            if (!replaced) throw IOException("Cannot replace ${target.name}")
-        } catch (error: IOException) {
-            tmp.delete()
-            throw error
+        }
+    }
+
+    private fun copyPrefix(src: File, dst: RandomAccessFile, length: Long) {
+        RandomAccessFile(src, "r").use { input ->
+            val buffer = ByteArray(IO_BUF_BYTES)
+            var remaining = length
+            while (remaining > 0) {
+                val count = minOf(remaining, buffer.size.toLong()).toInt()
+                input.readFully(buffer, 0, count)
+                dst.write(buffer, 0, count)
+                remaining -= count
+            }
         }
     }
 }

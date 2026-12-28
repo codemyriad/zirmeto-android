@@ -224,7 +224,11 @@ recorder" (D-1178) gates it.
   precompute writes the words through `RecorderLibrary.openLivePrecompute(onWords)`, from the provisional words of
   each `Parakeet.Progress`. A precompute that restarts from its checkpoint reports less first: the board ignores words
   older than those it has, so the transcript never shrinks on screen.
-- The Bluetooth and phone mic previews use the same speaker policy. On API 29+ in the foreground, CAM++ can name a speaker after 4 seconds of clean clips when automatic naming is enabled and at least 384 MiB is available. The preview updates earlier turns with the name. Below 384 MiB it keeps speaker numbers, and below 320 MiB it keeps only speech recognition. The existing low-memory, thermal and Battery Saver guards stop inference. At Stop the job resumes the last complete speaker checkpoint and checks current enrolments. It reuses an embedding only when its input clips match.
+- The Bluetooth and phone mic previews share `LivePrecomputePipeline` in `:engine`. On API 29+ in the foreground, CAM++ can name a speaker after 4 seconds of clean clips when automatic naming is enabled and at least 384 MiB is available. The preview updates earlier turns with the name. Below 384 MiB it keeps speaker numbers, and below 320 MiB it keeps only speech recognition. The existing low-memory, thermal and Battery Saver guards stop inference. At Stop the job resumes the last complete speaker checkpoint and checks current enrolments. It reuses an embedding only when its input clips match.
+- The Bluetooth worker keeps one read-only handle on the growing WAV until the worker stops. It reads only complete
+  PCM frames. It saves progress in `<file>.part.precompute/` and checks the WAV format and PCM slices before reuse.
+  At import it prepares each work file in the destination directory, trims it to the checkpoint length when needed,
+  syncs it and renames it atomically. The note gets its checkpoint only after all the files are in place.
 - Each live recording has an id, and the board matches the recorder's address and the file name: the tailer writes by
   id, so a late word of a replaced recording changes nothing. The tailer starts a new id whenever it copies the file
   from its first byte (a new recording, or a reused `REC_NNNN.wav` whose bytes no longer match), and so does a later
