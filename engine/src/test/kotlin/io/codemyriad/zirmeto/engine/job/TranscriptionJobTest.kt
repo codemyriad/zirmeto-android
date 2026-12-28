@@ -1304,7 +1304,9 @@ class TranscriptionJobTest {
 
         assertEquals(turns.sealed().selected(null)!!.transcript, together.sealed().selected(null)!!.transcript)
         assertTrue(sameJson(turns.provenance(), together.provenance()))
-        val states = { h: Harness -> h.storage.saved.map { Triple(it.doneMs, it.positionSamples, it.diarizer!!.turns) } }
+        val states = { h: Harness ->
+            h.storage.saved.map { state -> listOf(state.doneMs, state.positionSamples, state.diarizer!!.turns) }
+        }
         assertEquals(states(turns), states(together))
         assertEquals(turns.script.diarizers.single().overlaps, together.script.diarizers.single().overlaps)
         assertTrue(together.script.diarizers.single().closed)

@@ -26,6 +26,7 @@ interface NativeWordDecoder : WordDecoder, AutoCloseable
  * [onStage] reports a window's span and whether the recognizer is still loading for it. [onAudio] receives a window's
  * audio and start just before its words are recognized.
  */
+@Suppress("LongParameterList") // One callback for each step of a window.
 class IncrementalRecognizer(
     private val openDecoder: () -> NativeWordDecoder,
     private val detectorModel: String?,

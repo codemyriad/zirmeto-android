@@ -679,15 +679,19 @@ class TranscriptionJob(
             run.encoder?.close()
         } finally {
             try {
-                // The speaker worker may still use the diarizer.
-                run.speakerWorker?.close()
+                releaseSpeakers(run)
             } finally {
-                try {
-                    run.diarizer?.close()
-                } finally {
-                    if (!keepClips) run.clips.close()
-                }
+                if (!keepClips) run.clips.close()
             }
+        }
+    }
+
+    /** The speaker worker first: a cancelled run can leave it inside a call on the diarizer. */
+    private fun releaseSpeakers(run: Run) {
+        try {
+            run.speakerWorker?.close()
+        } finally {
+            run.diarizer?.close()
         }
     }
 
