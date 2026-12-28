@@ -8,10 +8,26 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-28
+
+Stable release, version code 91. The universal APK is `zirmeto-android-1.0.1.apk`; smaller packages end in `-arm64-v8a.apk` or `-x86_64.apk`. Requires Android 8.0 or later and a 64-bit device. Install over an earlier Zirmeto (`io.codemyriad.zirmeto`) build to keep your notes, saved voices, downloaded models and settings. Models download separately after consent. Native sources (`zirmeto-native-sources.tar`), notices and SHA-256 checksums accompany the APKs.
+
+### Added
+
+- **Zirmeto identity and design:** The app is now **Zirmeto** (`io.codemyriad.zirmeto`), with updated branding, cool palette, native Roboto typography, six stable speaker colours and consistent status badges in light and dark mode.
+- **Cohere Transcribe 2 Nano default and two-model setup:** Cohere Transcribe 2 Nano is now the default speech model across 14 languages alongside Parakeet Ultra, streamlining Settings › Transcription to a two-model setup.
+- **Local summaries and progressive titles:** Optional on-phone model downloads generate meeting summaries and automatically title new meetings after transcription. Titles you edit are kept, and optional models can be removed at any time.
+
 ### Changed
 
-- Long recordings finish sooner with Cohere Transcribe 2 Nano on a charging Galaxy S25 Ultra, S26 or S26 Ultra that is warm. The app now keeps using the GPU there, unless the phone gets critically hot.
-- Parakeet Ultra transcribes faster on phones with three or more fast cores, such as the Galaxy A54 and Pixel 6 to 10. It now uses one thread for each fast core, up to four, instead of always two.
+- **Pixel TPU and Galaxy Vulkan acceleration:** Supported Pixel phones accelerate speech encoding on the TPU, and supported Galaxy phones use Vulkan/GPU acceleration. Long recordings finish sooner with Cohere Transcribe 2 Nano on a charging Galaxy S25 Ultra, S26 or S26 Ultra that is warm, keeping the GPU active unless the phone gets critically hot.
+- **Faster Stop-time transcription:** Stopping a recording with Cohere Transcribe 2 Nano reuses live words and speakers already on screen instead of re-processing the whole meeting, seeds Stop-time ETA estimates from persisted per-model processing speed, and caps Sortformer speaker windows at 27 s while keeping read compatibility with earlier 28 s checkpoints.
+- **Faster Parakeet Ultra on multi-core phones:** Parakeet Ultra now uses one thread for each fast core, up to four, instead of always two, speeding up transcription on phones with three or more fast cores such as the Galaxy A54 and Pixel 6 to 10.
+
+### Fixed
+
+- **Wake-lock and long-recording reliability:** Hardened wake-lock handling and long-recording finalization so long meetings finish cleanly, Stop is honoured during resumed prefix replay, and final playback timestamps stay aligned with the captured audio.
+- **Hardened recorder checkpoint I/O:** Improved durability and recovery of recorder checkpoint writes so interrupted recordings are preserved safely.
 
 ## [0.4.2] - 2026-12-10
 
@@ -311,7 +327,8 @@ Version 0.2.0 is a new build of the app. It keeps the speech engine and the port
 - A one-time model download in Settings: INT8 (about 640 MiB) or FP32 (about 2.37 GiB).
 - Recordings of up to 2:59 and imports of up to 3 minutes.
 
-[Unreleased]: https://github.com/codemyriad/zirmeto-android/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/codemyriad/zirmeto-android/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/codemyriad/zirmeto-android/compare/v0.4.2...v1.0.1
 [0.4.2]: https://github.com/codemyriad/zirmeto-android/compare/v0.4.1...v0.4.2
 [0.4.2-beta.3]: https://github.com/codemyriad/zirmeto-android/compare/v0.4.2-beta.2...v0.4.2-beta.3
 [0.4.2-beta.2]: https://github.com/codemyriad/zirmeto-android/compare/v0.4.2-beta.1...v0.4.2-beta.2
