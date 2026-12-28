@@ -105,9 +105,11 @@ jobs:
           python3 -I scripts/check-import-types.py
           python3 -I scripts/check-nav-mark.py
           python3 -I scripts/generate-phase1-strings.py --check
+          python3 -I scripts/generate-phase2-strings.py --check
           python3 -I scripts/generate-wave5-strings.py --check
           python3 -I scripts/generate-d112-strings.py --check
           python3 -I scripts/generate-cohere-strings.py --check
+          python3 -I scripts/generate-d96-strings.py --check
           python3 third_party/zirmeto-ux/vectors/states/verify.py
           python3 -I third_party/zirmeto-ux/vectors/semantic-search/verify.py
           python3 -I scripts/generate-brand-colors.py --check

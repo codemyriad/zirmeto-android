@@ -67,7 +67,7 @@ class D112StringsTest(unittest.TestCase):
 
     def test_catalog_names_its_own_commit(self):
         entry = self.pin['files'][D112.SOURCE]
-        self.assertEqual('d7793a3e1256299f0eec66ed68578253ed6e5bf5', entry['commit'])
+        self.assertEqual('03bf7f013e169c3898c744297b0218037cd638f0', entry['commit'])
         del entry['commit']
         self.pin_path.write_text(json.dumps(self.pin))
         with self.assertRaisesRegex(ValueError, 'own commit'):

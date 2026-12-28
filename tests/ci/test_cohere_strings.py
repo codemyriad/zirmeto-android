@@ -43,7 +43,10 @@ class CohereStringsTest(unittest.TestCase):
         self.assertEqual('Cohere Transcribe 2 Nano', strings['ui_model_cohere_nano'])
         self.assertEqual('Clean', strings['ui_transcript_style_clean'])
         self.assertEqual('Verbatim', strings['ui_transcript_style_verbatim'])
-        self.assertTrue(strings['ui_model_cohere_nano_short'].startswith('Compact, lower memory, tighter word timing.'))
+        self.assertEqual(
+            '14 languages, including Arabic, Chinese, Japanese, Korean and Vietnamese.',
+            strings['ui_model_cohere_nano_short'],
+        )
         self.assertNotIn('ui_model_cohere_nano_removed_fallback', strings)
 
     def test_the_product_name_is_never_translated(self):
@@ -53,7 +56,7 @@ class CohereStringsTest(unittest.TestCase):
 
     def test_catalog_names_its_own_commit(self):
         entry = self.pin['files'][COHERE.SOURCE]
-        self.assertEqual('e4808a183ad8fa726d0002183a73678c8fe73a67', entry['commit'])
+        self.assertEqual('03bf7f013e169c3898c744297b0218037cd638f0', entry['commit'])
         del entry['commit']
         self.pin_path.write_text(json.dumps(self.pin))
         with self.assertRaisesRegex(ValueError, 'own commit'):

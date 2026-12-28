@@ -56,7 +56,7 @@ class BrandColorsTest(unittest.TestCase):
     def test_both_modes_include_every_accepted_token_and_derived_role(self):
         _, roles = BRAND.tokens(self.root)
         self.assertIn('card-rest', roles)
-        self.assertEqual(55, len(roles))  # 54 authored tokens plus derived card-rest.
+        self.assertEqual(56, len(roles))  # 55 authored tokens plus derived card-rest.
         self.assertTrue(all(role['status'] == 'decided' for role in roles.values()))
         source = BRAND.generated(self.root)
         for role in roles:

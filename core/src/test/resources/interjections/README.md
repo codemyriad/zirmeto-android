@@ -1,6 +1,6 @@
 # Transcript rendering vector: turns, interjections, "over", paragraphs
 
-These are shared test vectors that every Zirmeto app (GNOME/Python, Mac and iOS/Swift, Android/Kotlin) checks its transcript renderer against.
+These are shared test vectors that every Cassini app (GNOME/Python, Mac and iOS/Swift, Android/Kotlin) checks its transcript renderer against.
 
 **Rule 0: gocassini is the truth.** The gocassini web viewer defines how a transcript is shown. Each `*.expected.json` file was produced by running the viewer's own code on the matching `*.words.json` file. If an app renders differently, the app is wrong. If the viewer changes, regenerate the vectors; never edit them by hand.
 
@@ -9,7 +9,7 @@ These are shared test vectors that every Zirmeto app (GNOME/Python, Mac and iOS/
 ## Source
 
 - Viewer: `codemyriad/gocassini`, commit `1111155cb0017b47c072a8662c54f28ad7c44223`. Each expected file records it in `source.commit`.
-- Code paths: `zirmeto-viewer/src/viewer/portable.ts`, `src/viewer/loadArtifact.ts` (`buildPortableLoadedArtifact`), `src/viewer/meetingExport.ts` (`displaySegmentsForArtifact`), `src/core/overlap.ts` (`buildTranscriptRows`), `src/core/transcript.ts`, and `src/components/MeetingView.svelte` (continuation and crosstalk badge).
+- Code paths: `cassini-viewer/src/viewer/portable.ts`, `src/viewer/loadArtifact.ts` (`buildPortableLoadedArtifact`), `src/viewer/meetingExport.ts` (`displaySegmentsForArtifact`), `src/core/overlap.ts` (`buildTranscriptRows`), `src/core/transcript.ts`, and `src/components/MeetingView.svelte` (continuation and crosstalk badge).
 
 ## Files
 
@@ -22,25 +22,25 @@ These are shared test vectors that every Zirmeto app (GNOME/Python, Mac and iOS/
 | `brief-reply` | No "over" under 150 ms; timing repair removes a fabricated overlap |
 | `seam-gap` | A seam of 400 ms rejoins (chip); a seam of 450 ms does not (separate rows) |
 
-`acknowledgment` and `competing` are the GNOME fixtures from zirmeto-gnome `tests/ux/interjections/` (as merged in #290, commit 722395a), with one correction. Ben's `"Sounds good."` was a single item, which the format forbids, so it is split into `Sounds` 3050–3300 and `good.` 3300–3550. An item holding several words gets its time shared equally between them. `competing` had no such item and is unchanged. The other four fixtures are synthetic. They use English text and the speakers `ada`, `ben` and `cy`. Items are sorted by `startMs`, with no ties.
+`acknowledgment` and `competing` are the GNOME fixtures from cassini-gnome `tests/ux/interjections/` (as merged in #290, commit 722395a), with one correction. Ben's `"Sounds good."` was a single item, which the format forbids, so it is split into `Sounds` 3050–3300 and `good.` 3300–3550. An item holding several words gets its time shared equally between them. `competing` had no such item and is unchanged. The other four fixtures are synthetic. They use English text and the speakers `ada`, `ben` and `cy`. Items are sorted by `startMs`, with no ties.
 
 ## Regenerating
 
 ```sh
 G=<gocassini clone>                 # at the commit you want to pin
-(cd "$G/zirmeto-viewer" && npm ci)  # an npm workspace: installs into $G/node_modules
+(cd "$G/cassini-viewer" && npm ci)  # an npm workspace: installs into $G/node_modules
 python3 -I make_fixtures.py         # only when changing fixtures; reads the two GNOME ones via git
-GOZIRMETO_COMMIT=$(git -C "$G" rev-parse HEAD) VIEWER="$G/zirmeto-viewer" \
+GOCASSINI_COMMIT=$(git -C "$G" rev-parse HEAD) VIEWER="$G/cassini-viewer" \
   "$G/node_modules/.bin/jiti" generate.ts        # or: generate.ts some.words.json
 ```
 
-`generate.ts` imports the viewer modules directly. It wraps the fixture as the `transcript` of a Zirmeto file, with an empty roster and no `provenance.wordTimings.endsBoundedByAudio`, so the timing repair runs. It then repeats the steps of `buildPortableLoadedArtifact`, calls `displaySegmentsForArtifact`, and calls `buildTranscriptRows`. Only two pieces of `MeetingView.svelte` are copied verbatim, because a `.svelte` file cannot be imported: `continuationRowKeys` with its 60 s gap, and the row crosstalk selector (`rowSpeechBlocks`). The script fails if any item is rendered twice or not at all, or if a block's text differs from its words.
+`generate.ts` imports the viewer modules directly. It wraps the fixture as the `transcript` of a Cassini file, with an empty roster and no `provenance.wordTimings.endsBoundedByAudio`, so the timing repair runs. It then repeats the steps of `buildPortableLoadedArtifact`, calls `displaySegmentsForArtifact`, and calls `buildTranscriptRows`. Only two pieces of `MeetingView.svelte` are copied verbatim, because a `.svelte` file cannot be imported: `continuationRowKeys` with its 60 s gap, and the row crosstalk selector (`rowSpeechBlocks`). The script fails if any item is rendered twice or not at all, or if a block's text differs from its words.
 
-## Schema (`zirmeto.render-vector.v1`)
+## Schema (`cassini.render-vector.v1`)
 
 ```json
 {
-  "format": "zirmeto.render-vector.v1",
+  "format": "cassini.render-vector.v1",
   "source": {"repo": "codemyriad/gocassini", "commit": "<sha>"},
   "fixture": "acknowledgment.words.json",
   "rows": [
@@ -77,7 +77,7 @@ GOZIRMETO_COMMIT=$(git -C "$G" rev-parse HEAD) VIEWER="$G/zirmeto-viewer" \
 
 ## Rules the vectors pin (viewer behaviour at 1111155)
 
-1. **Paragraph blocks for a Zirmeto file** come from `groupTranscriptSegmentsAsReadable` plus `mergeSmallReadableSegments` (portable.ts), applied to the items in file order:
+1. **Paragraph blocks for a Cassini file** come from `groupTranscriptSegmentsAsReadable` plus `mergeSmallReadableSegments` (portable.ts), applied to the items in file order:
    - Start a new block at any speaker change between consecutive items, at a gap over 4200 ms, past 90 s or 140 words, or once a block has reached 96 words or 45 s and ends a sentence (`[.!?]` plus closing quotes) or is followed by a gap of 2200 ms or more.
    - Then merge consecutive same-speaker blocks when either side has fewer than 18 words or lasts under 8 s, provided the gap is ≤ 4200 ms and the merged block stays within the limits.
    - The 1500 ms producer pause rule belongs to the Go producer's own segments. It does not apply here.

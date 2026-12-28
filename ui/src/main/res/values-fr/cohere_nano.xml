@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Generated from zirmeto-ux e4808a183ad8fa726d0002183a73678c8fe73a67; do not edit. -->
+<!-- Generated from zirmeto-ux 03bf7f013e169c3898c744297b0218037cd638f0; do not edit. -->
 <resources>
     <string name="ui_transcript_style">Style de transcription</string>
     <string name="ui_transcript_style_clean">Épurée</string>
@@ -7,5 +7,5 @@
     <string name="ui_transcript_style_help">La transcription épurée essaie d’omettre les hésitations comme « euh », les faux départs et les répétitions. La transcription mot à mot essaie de les conserver. Les deux incluent la ponctuation, les majuscules et le minutage de chaque mot.</string>
     <string name="ui_transcript_style_upgrade">Les nouvelles transcriptions utilisent désormais le style Épurée par défaut. Choisissez Mot à mot pour garder le style précédent. Les transcriptions enregistrées restent inchangées.</string>
     <string name="ui_model_cohere_nano">Cohere Transcribe 2 Nano</string>
-    <string name="ui_model_cohere_nano_short">Compact, moins de mémoire, synchronisation des mots plus précise. 14 langues (ajoute l’arabe, le grec, le japonais, le coréen, le vietnamien et le chinois).</string>
+    <string name="ui_model_cohere_nano_short">14 langues, dont l’arabe, le chinois, le japonais, le coréen et le vietnamien.</string>
 </resources>
