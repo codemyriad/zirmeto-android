@@ -176,32 +176,14 @@ class ProgressTracker(
 
     private fun on(event: JobEvent) {
         val run = current
-        when {
-            event is JobEvent.WaitingForPrevious -> if (run == null && !stopping) state.value = JobPhase.WaitingForPrevious
-            event is JobEvent.Downloading -> if (run == null && !stopping) state.value = JobPhase.Downloading(event.progress)
-            run == null -> Unit
-            event is JobEvent.StageChanged -> stage(run, event.stage, event.startMs, event.endMs)
-            event is JobEvent.Reading -> {
-                event.totalMs?.let { total ->
-                    if (total > 0) {
-                        run.progress.total(total)
-                        run.latestTotalMs = total
-                    }
-                }
-                stage(run, Stage.READING, 0, event.readMs)
+        if (run != null) {
+            run.on(event)
+        } else if (!stopping) {
+            when (event) {
+                JobEvent.WaitingForPrevious -> state.value = JobPhase.WaitingForPrevious
+                is JobEvent.Downloading -> state.value = JobPhase.Downloading(event.progress)
+                else -> Unit
             }
-            event is JobEvent.WindowDone -> {
-                if (event.totalMs > 0) run.latestTotalMs = event.totalMs
-                run.progress.complete(event.doneMs, event.totalMs, event.words.size, run.elapsed())
-                run.pace.complete(event.doneMs, clock())
-                run.words = event.words
-            }
-            event is JobEvent.SpeakersUnavailable -> run.speakers = false
-            event is JobEvent.NamingClosed -> {
-                run.decoded = true
-                run.matching = event.matching
-            }
-            else -> Unit
         }
     }
 
@@ -303,6 +285,32 @@ class ProgressTracker(
         var finalizationAt = -1L
 
         fun elapsed(): Long = checkpointElapsedMs + (clock() - startedAt)
+
+        fun on(event: JobEvent) {
+            when (event) {
+                is JobEvent.StageChanged -> stage(this, event.stage, event.startMs, event.endMs)
+                is JobEvent.Reading -> {
+                    val total = event.totalMs
+                    if (total != null && total > 0) {
+                        progress.total(total)
+                        latestTotalMs = total
+                    }
+                    stage(this, Stage.READING, 0, event.readMs)
+                }
+                is JobEvent.WindowDone -> {
+                    if (event.totalMs > 0) latestTotalMs = event.totalMs
+                    progress.complete(event.doneMs, event.totalMs, event.words.size, elapsed())
+                    pace.complete(event.doneMs, clock())
+                    words = event.words
+                }
+                JobEvent.SpeakersUnavailable -> speakers = false
+                is JobEvent.NamingClosed -> {
+                    decoded = true
+                    matching = event.matching
+                }
+                else -> Unit
+            }
+        }
     }
 
     private companion object {

@@ -293,16 +293,20 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
      */
     suspend fun recordProcessingSpeed(model: String, audioMs: Long, elapsedMs: Long): Double? {
         if (model.isBlank()) return null
-        val measured = ProcessingSpeed.realtime(audioMs, elapsedMs) ?: return processingSpeed(model).first()
-        val prefKey = Keys.processingSpeed(model)
-        var result: Double? = null
-        store.edit { prefs ->
-            val previous = prefs[prefKey]?.takeIf { ProcessingSpeed.rate(it) != null }
-            val updated = ProcessingSpeed.update(previous, measured)
-            if (updated != null) prefs[prefKey] = updated
-            result = updated
+        val measured = ProcessingSpeed.realtime(audioMs, elapsedMs)
+        return if (measured == null) {
+            processingSpeed(model).first()
+        } else {
+            val prefKey = Keys.processingSpeed(model)
+            var result: Double? = null
+            store.edit { prefs ->
+                val previous = prefs[prefKey]?.takeIf { ProcessingSpeed.rate(it) != null }
+                val updated = ProcessingSpeed.update(previous, measured)
+                if (updated != null) prefs[prefKey] = updated
+                result = updated
+            }
+            result
         }
-        return result
     }
 
     /** The queue hold, or null when the queue may start its next job. An unknown stored value reads as no hold. */
