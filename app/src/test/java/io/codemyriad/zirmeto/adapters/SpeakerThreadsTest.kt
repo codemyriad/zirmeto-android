@@ -25,4 +25,10 @@ class SpeakerThreadsTest {
         assertFalse(speakersDuringWords(cores = 8, saver = true, lowMemory = false))
         assertFalse(speakersDuringWords(cores = 8, saver = false, lowMemory = true))
     }
+
+    @Test fun cohereTakesTurnsWithFourSpeakerThreads() {
+        assertTrue(cohereDuringSpeakers(speakerThreads = 2, together = true))
+        assertFalse(cohereDuringSpeakers(speakerThreads = 4, together = true))
+        assertFalse(cohereDuringSpeakers(speakerThreads = 2, together = false))
+    }
 }

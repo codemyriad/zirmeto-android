@@ -63,7 +63,7 @@ class CohereFinalRecognizer(
     restored: RecognitionState? = null,
     replay: CohereReplay? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
-    accelerated: (() -> Boolean)? = null,
+    mayDecodeAhead: (() -> Boolean)? = null,
 ) : Recognizer {
     private val pcmFile = if (callbacks.recordingJob != null) {
         null
@@ -93,7 +93,7 @@ class CohereFinalRecognizer(
             openDecoder(remaining)
         },
         callbacks.cancellationJob,
-        accelerated.takeIf { live == null },
+        mayDecodeAhead.takeIf { live == null },
     )
     private var decoderReady = false
     private val gate = WhistleSpeechGate(

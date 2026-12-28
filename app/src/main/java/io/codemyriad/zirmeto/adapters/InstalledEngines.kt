@@ -86,9 +86,10 @@ object InstalledEngines {
         val encoder = if (BuildConfig.GALAXY_APP && context != null) galaxyEncoder(context) else null
         return CohereRecognizers(
             finalRuntime = encoder?.let { it::forSpeech },
-            accelerated = when {
-                encoder != null -> encoder::readyForOverlap
+            mayDecodeAhead = when {
                 BuildConfig.PIXEL_APP && context != null -> pixelProbe(context)
+                // A phone with a supported GPU recognizes on the processor too: on battery, or a short recording.
+                context != null -> ({ encoder?.readyForOverlap() == true || cohereDuringSpeakers(context) })
                 else -> null
             },
             style = style,

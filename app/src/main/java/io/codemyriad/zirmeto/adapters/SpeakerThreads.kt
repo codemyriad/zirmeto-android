@@ -40,3 +40,10 @@ private const val CORES_FOR_BOTH = 6
 
 internal fun speakersDuringWords(cores: Int, saver: Boolean, lowMemory: Boolean): Boolean =
     cores >= CORES_FOR_BOTH && !saver && !lowMemory
+
+/** Whether Cohere may go on with the next words on the processor while the job finds speakers. */
+internal fun cohereDuringSpeakers(context: Context): Boolean =
+    cohereDuringSpeakers(speakerThreads(context), speakersDuringWords(context))
+
+// Only two speaker threads were measured beside the words. With four the two models would compete for the fast cores.
+internal fun cohereDuringSpeakers(speakerThreads: Int, together: Boolean): Boolean = speakerThreads == 2 && together

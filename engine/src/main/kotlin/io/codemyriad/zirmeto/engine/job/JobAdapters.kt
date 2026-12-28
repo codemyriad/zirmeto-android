@@ -84,7 +84,7 @@ class CohereRecognizers(
     private val replay: CohereReplay? = null,
     private val scratchDir: File? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
-    private val accelerated: (() -> Boolean)? = null,
+    private val mayDecodeAhead: (() -> Boolean)? = null,
     private val finalRuntime: ((remainingSpeechSamples: Long) -> TranscribeRuntime?)? = null,
 ) : RecognizerFactory {
     override fun open(restored: RecognitionState?, callbacks: Recognizer.Callbacks): Recognizer {
@@ -100,7 +100,7 @@ class CohereRecognizers(
             File.createTempFile("zirmeto-cohere-pcm-", ".f32", dir)
         }
         return CohereFinalRecognizer(
-            accelerated = accelerated,
+            mayDecodeAhead = mayDecodeAhead,
             style = style,
             openDecoder = { remaining ->
                 CohereDecoder(

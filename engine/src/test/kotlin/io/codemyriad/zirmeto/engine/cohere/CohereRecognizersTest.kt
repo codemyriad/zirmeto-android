@@ -161,7 +161,7 @@ class CohereRecognizersTest {
                 detector = { "fake-vad" },
                 runtime = FakeTranscribe(),
                 expectedModelSha256 = null,
-                accelerated = if (ahead) ({ true }) else null,
+                mayDecodeAhead = if (ahead) ({ true }) else null,
                 openVad = { alwaysSpeechVad() },
             )
             val pause = IllegalStateException("stop")
@@ -279,7 +279,7 @@ class CohereRecognizersTest {
         val factory = CohereRecognizers(
             model = { folder.newFile().absolutePath },
             detector = { "fake-vad" },
-            accelerated = { error("Live capture must not query the accelerator") },
+            mayDecodeAhead = { error("Live capture must not ask to decode ahead") },
             runtime = FakeTranscribe(onRun = { assertEquals(owner, Thread.currentThread()) }),
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
@@ -484,7 +484,7 @@ class CohereRecognizersTest {
         val runtime = FakeTranscribe()
         val model = folder.newFile("signal.gguf").absolutePath
         val open = { CohereDecoder(model, runtime, threads = 1, expectedSha256 = null) }
-        CohereDecodeSession(open, cancellationJob = null, accelerated = { true }).use { session ->
+        CohereDecodeSession(open, cancellationJob = null, mayDecodeAhead = { true }).use { session ->
             val worker = checkNotNull(session.worker)
             val pcm = FloatArray(16_000)
             worker.executor.submit { session.decode(pcm) }.get()
@@ -508,7 +508,7 @@ class CohereRecognizersTest {
             runtime = runtime,
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
-            accelerated = { true },
+            mayDecodeAhead = { true },
         )
         val batch = Recognizer.Callbacks(
             callbacks.onChunk,
