@@ -46,6 +46,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.CopyOnWriteArrayList
@@ -205,6 +206,26 @@ class ProcessingServiceTest {
 
         job.finish(JobOutcome.Paused(PauseReason.USER))
         until { shadowOf(service).isStoppedBySelf }
+    }
+
+    @Test fun readingAudioRenewsTheWakeLockBeforeTheFirstWindowCompletes() {
+        queuedNote()
+        val service = Robolectric.buildService(ProcessingService::class.java).create().get()
+        service.onStartCommand(ProcessingService.drainIntent(app), 0, 1)
+        val job = awaitJob()
+        job.send(JobEvent.Started(4_300_000, restored = null, speakers = false, prints = false, lowMemory = false))
+        until { ShadowPowerManager.getLatestWakeLock()?.isHeld == true }
+        val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
+        assertEquals("Zirmeto:processing", shadowOf(lock).tag)
+        val acquisitions = shadowOf(lock).timesHeld
+
+        // Cohere scans the recording for speech before reporting any completed words.
+        job.send(JobEvent.Reading(3_000_000, 4_300_000))
+        until { shadowOf(lock).timesHeld > acquisitions }
+
+        job.finish(JobOutcome.Paused(PauseReason.USER))
+        until { shadowOf(service).isStoppedBySelf }
+        assertFalse(lock.isHeld)
     }
 
     @Test fun aRefusedFirstStartLeavesTheQueueAndPostsReadyToTranscribe() {
