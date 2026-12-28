@@ -74,6 +74,9 @@ class Script {
 
     val recognizers = CopyOnWriteArrayList<FakeRecognizer>()
     val diarizers = CopyOnWriteArrayList<FakeDiarizer>()
+
+    /** How many of [diarizers] were opened to run beside the recognizer. */
+    val besideWords = AtomicLong()
     val sinks = CopyOnWriteArrayList<FakeSink>()
     val printCalls = AtomicLong()
 

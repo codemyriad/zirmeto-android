@@ -141,6 +141,9 @@ fun interface DiarizerFactory {
 
     /** [restored] continues a checkpoint's speaker cache and turns. The caller already holds [NativeBudget]. */
     fun open(restored: DiarizerState?): StreamingDiarizer
+
+    /** [open] for a diarizer that shares the cores with the recognizer ([duringWords]). */
+    fun openBesideWords(restored: DiarizerState?): StreamingDiarizer = open(restored)
 }
 
 /**

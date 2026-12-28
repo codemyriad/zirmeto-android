@@ -157,6 +157,14 @@ class SortformerDiarizers(
 
     override fun open(restored: DiarizerState?): StreamingDiarizer =
         SortformerSeam(SortformerStream(model(), restored, threads()))
+
+    /** Four threads were only measured alone. Beside the recognizer they would compete with it for the fast cores. */
+    override fun openBesideWords(restored: DiarizerState?): StreamingDiarizer =
+        SortformerSeam(SortformerStream(model(), restored, THREADS_BESIDE_WORDS))
+
+    private companion object {
+        const val THREADS_BESIDE_WORDS = 2
+    }
 }
 
 private class SortformerSeam(private val stream: SortformerStream) : StreamingDiarizer {

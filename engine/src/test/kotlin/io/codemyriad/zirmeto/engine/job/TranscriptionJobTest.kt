@@ -62,6 +62,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -1290,11 +1291,11 @@ class TranscriptionJobTest {
         assertEquals(labels, listOf(sp1, sp2, sp3).associateWith { sealed.speakerLabel(it) })
     }
 
-    /** Each window's words wait until its speakers have started, so this passes only when both really overlap. */
+    /** Within each window, the words and the speakers both wait until the other has started. */
     private fun Harness.requireOverlap() {
-        val started = Semaphore(0)
-        script.beforeSpeakers = { started.release() }
-        script.beforeDecode = { assertTrue("speakers did not start", started.tryAcquire(10, TimeUnit.SECONDS)) }
+        val meet = CyclicBarrier(2)
+        script.beforeSpeakers = { meet.await(10, TimeUnit.SECONDS) }
+        script.beforeDecode = { meet.await(10, TimeUnit.SECONDS) }
     }
 
     @Test fun speakersFoundDuringTheWordsGiveTheSameNoteAndCheckpoints() = runBlocking {
@@ -1310,6 +1311,26 @@ class TranscriptionJobTest {
         assertEquals(states(turns), states(together))
         assertEquals(turns.script.diarizers.single().overlaps, together.script.diarizers.single().overlaps)
         assertTrue(together.script.diarizers.single().closed)
+        assertEquals(0L to 1L, turns.script.besideWords.get() to together.script.besideWords.get())
+    }
+
+    @Test fun thePolicyMayChangeBetweenWindows() = runBlocking {
+        val expected = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        val h = Harness(together = true)
+        // Together, in turns, together.
+        h.script.beforeDecode = { start -> h.together = start != 0L }
+        assertEquals(JobOutcome.Done, h.run().first)
+        assertEquals(expected.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+        assertEquals(expected.script.diarizers.single().overlaps, h.script.diarizers.single().overlaps)
+    }
+
+    @Test fun runningOutOfMemoryBesideTheWordsPausesAndKeepsTheCheckpoint() = runBlocking {
+        val h = Harness(together = true)
+        h.script.beforeSpeakers = { start -> if (start == 25_000L) throw OutOfMemoryError("speakers") }
+        assertEquals(JobOutcome.Paused(PauseReason.MEMORY), h.run().first)
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
+        assertTrue(h.script.diarizers.single().closed)
+        assertFalse(NativeBudget.isHeld)
     }
 
     @Test fun aStopWithSpeakersDuringTheWordsResumesToTheSameNote() = runBlocking {
@@ -1508,7 +1529,7 @@ class TranscriptionJobTest {
         private val maxBodyBytes: Long = WordBodyBudget.MAX_BYTES,
         private val runPrefix: String = "diar_test_",
         private val autoNameVoices: Boolean = true,
-        private val together: Boolean = false,
+        @Volatile var together: Boolean = false,
     ) {
         val noteDir: File = temp.newFolder("notes-$source-${System.nanoTime()}", "note-1")
         val audio = File(noteDir, source)
@@ -1528,10 +1549,15 @@ class TranscriptionJobTest {
                     ?: FakeRecognizer(restored, callbacks, script).also { script.recognizers += it }
             },
             diarizers = object : DiarizerFactory {
-                override val duringWords = together
+                override val duringWords get() = together
 
                 override fun open(restored: DiarizerState?) =
                     FakeDiarizer(restored, script).also { script.diarizers += it }
+
+                override fun openBesideWords(restored: DiarizerState?): StreamingDiarizer {
+                    script.besideWords.incrementAndGet()
+                    return open(restored)
+                }
             },
             prints = FakePrints(script),
             audio = object : AudioSource {

@@ -27,9 +27,12 @@ internal class SpeakerWorker : AutoCloseable {
         return turns.awaitDecoder()
     }
 
-    /** Waits for a native call that still runs: the caller closes the diarizer next. Drops its result. */
+    /**
+     * Stops work that has not reached the model, waits for a native call that still runs, and drops its result: the
+     * caller closes the diarizer next.
+     */
     override fun close() {
-        pending?.cancel(false)
+        pending?.cancel(true)
         pending = null
         try {
             executor.submit {}.awaitDecoder()

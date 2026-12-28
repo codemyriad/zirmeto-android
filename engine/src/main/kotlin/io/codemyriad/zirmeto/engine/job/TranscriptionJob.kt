@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
+import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.QuotePairing
@@ -67,7 +68,7 @@ import java.util.concurrent.atomic.AtomicReference
  * | 1 | [prepare]: checkpoint, voices, memory preflight | IO |
  * | 2 | [installModels]: consent, then the missing models | IO |
  * | 3 | [restore]: names, clips, encoder, diarizer | inference |
- * | 4 | [decodeLoop], with [onWindow] for each 28 s window and a checkpoint after it | inference |
+ * | 4 | [decodeLoop], with [onWindow] for each window and a checkpoint after it | inference, [SpeakerWorker] |
  * | 5 | [finish]: last window, final checkpoint, encoder end | inference |
  * | 6 | [attribute]: close naming, merges, diarization record | inference |
  * | 7 | [matchVoices]: final prints and matches | inference |
@@ -437,7 +438,7 @@ class TranscriptionJob(
         }
         run.speakerFailure = resumed?.speakerFailure ?: !models.ready(ModelPart.SPEAKERS)
         run.previousSaved = resumed?.doneMs ?: -1L
-        run.diarizer = resumed?.diarizer?.let(engines.diarizers::open)
+        run.diarizer = resumed?.diarizer?.let(::newDiarizer)
         val restored = resumed?.let {
             JobEvent.Restored(it.doneMs, it.durationMs, it.recognition.chunks.words, it.elapsedMs)
         }
@@ -535,7 +536,13 @@ class TranscriptionJob(
         worker.start { openDiarizer(run).process(audio, startMs, speechModel.overlappingWindows) }
     }
 
-    private fun openDiarizer(run: Run) = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
+    private fun openDiarizer(run: Run) = run.diarizer ?: newDiarizer(null).also { run.diarizer = it }
+
+    /** Only Parakeet reports the audio of a window before its words, so only its speakers can run beside them. */
+    private fun newDiarizer(restored: DiarizerState?): StreamingDiarizer {
+        val besideWords = speechModel == SpeechModel.PARAKEET && engines.diarizers.duringWords
+        return engines.diarizers.run { if (besideWords) openBesideWords(restored) else open(restored) }
+    }
 
     /**
      * Step 4, per window: Sortformer, word assignment, the clip cache and live voice matching. Telling speakers apart
@@ -1054,7 +1061,10 @@ class TranscriptionJob(
         }
     }
 
-    /** One run's work files and native state, confined to the inference thread. */
+    /**
+     * One run's work files and native state, confined to the inference thread. Only [diarizer] is shared: between
+     * [startSpeakers] and the [SpeakerWorker.take] of [onWindow] it belongs to the speaker worker.
+     */
     private class Run(
         val prepared: Prepared,
         val clips: PcmFile,

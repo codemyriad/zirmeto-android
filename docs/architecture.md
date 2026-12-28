@@ -763,7 +763,7 @@ The seams are interfaces in the `job/` package of `:engine` (section 2): `Recogn
 | 4a | Decode until the first 28 s window is full | inference | READING | Reading |
 | 4b | The Parakeet decoder loads | inference | PREPARING | Preparing |
 | 4c | For each window: recognition | inference | WORDS | Words & voices |
-| 4d | For each window: Sortformer, assignment, clip cache, live voice matching | inference | SPEAKERS | Words & voices |
+| 4d | For each window: Sortformer, assignment, clip cache, live voice matching. With Parakeet, Sortformer starts together with 4c unless battery saver, low memory or few cores keep them in turns. | inference; Sortformer beside 4c on `zirmeto-speakers` | SPEAKERS | Words & voices |
 | 4e | Progress, and the checkpoint save (only after the first window is done, so a stop before that leaves no checkpoint) | inference | – | – |
 | 5 | `finish`: the last partial window, the final checkpoint, the end of the encoder | inference | WORDS/SPEAKERS | Words & voices |
 | 6 | `attribute`: close naming, merges, attribution | inference | – | → Matching |
@@ -953,6 +953,7 @@ The text comes from `inAppLanguage()` (`AppLanguage.kt`). Below API 33, this fun
 |---|---|---|
 | Main | Compose, `StateFlow` collection, ExoPlayer and MediaSession control, `startForeground`/`stopSelf`, notification posts | File I/O (StrictMode logs it), sherpa, `capture.stop()` |
 | `zirmeto-inference` (`InferenceDispatcher`, one thread) | Each sherpa call, `StreamingOpusEncoder`, decoder callbacks, the checkpoint and `names.json` writes of the job, the seal | `runBlocking`, suspension inside the native loop |
+| `zirmeto-speakers` (`SpeakerWorker`, one thread for each Parakeet run) | The Sortformer call of one window while its words are recognized. The inference thread waits for the result before it labels the words, saves a checkpoint or closes the diarizer. | Reading the diarizer on another thread before that result is taken |
 | IO | Room, DataStore, each repository call, `ModelInstaller` (`runInterruptible(IO)`), adopt, recovery, imports, exports | sherpa |
 | `ProgressTracker` (`Default.limitedParallelism(1)`) | `TranscriptionProgress`, `BatteryProjection`, battery reads, the construction of `RunningProgress`/`DraftState` | Blocking I/O |
 | Coordinator (`appScope`, Default) | Queue transitions (each one a Room transaction on IO), the drain loop, the holds | Native calls |
