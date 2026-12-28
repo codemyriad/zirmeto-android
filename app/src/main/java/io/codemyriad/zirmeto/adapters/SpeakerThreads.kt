@@ -33,11 +33,12 @@ internal fun speakerThreads(soc: String, charging: Boolean, saver: Boolean, cool
 // very hot phone keep them in turns. Low memory does too.
 internal fun speakersDuringWords(context: Context): Boolean {
     val power = context.getSystemService(PowerManager::class.java)
-    val heat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) power?.currentThermalStatus else null
+    val hot = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && power != null &&
+        ThermalMonitor.isThrottled(power.currentThermalStatus)
     return speakersDuringWords(
         cores = Runtime.getRuntime().availableProcessors(),
         saver = power?.isPowerSaveMode != false,
-        hot = heat != null && ThermalMonitor.isThrottled(heat),
+        hot = hot,
         lowMemory = InstalledEngines.lowMemory(context, null),
     )
 }
