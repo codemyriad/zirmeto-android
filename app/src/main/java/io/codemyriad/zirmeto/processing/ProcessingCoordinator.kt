@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.library.JobKind
 import io.codemyriad.zirmeto.core.library.JobState
 import io.codemyriad.zirmeto.core.library.PauseReason
 import io.codemyriad.zirmeto.core.models.ModelPart
+import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.data.checkpoint.CheckpointStatus
 import io.codemyriad.zirmeto.data.db.NoteDetails
@@ -139,7 +140,13 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
     private enum class Cancel { DISCARD, KEEP, RESTORE }
 
     /** The job that runs now. [run] starts when it is claimed; [finished] completes after its outcome is written. */
-    private class Active(val noteId: String, val title: String, val job: ProcessingJob, val run: Deferred<JobOutcome>) {
+    private class Active(
+        val noteId: String,
+        val title: String,
+        val modelSetting: String?,
+        val job: ProcessingJob,
+        val run: Deferred<JobOutcome>,
+    ) {
         val finished = CompletableDeferred<Unit>()
 
         /** How the job ends when it is interrupted; null for a plain stop. Read once per outcome, in [record]. */
@@ -618,7 +625,7 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
         var next: Active? = null
         var claim = catalogue.jobs.claimNext()
         while (next == null && claim is ClaimOutcome.Claimed) {
-            next = start(catalogue, claim.job.noteId)
+            next = start(catalogue, claim.job.noteId, claim.job.speechIdentity)
             if (next == null) claim = catalogue.jobs.claimNext()
         }
         if (claim is ClaimOutcome.Busy) Log.w(TAG, "A RUNNING row without a job here: ${claim.runningNoteId}")
@@ -627,8 +634,9 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
 
     /** Builds and starts the job of the claimed [noteId]; a job that cannot be built fails, and null is returned. */
     @OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC, see below
-    private suspend fun start(catalogue: Catalogue, noteId: String): Active? {
+    private suspend fun start(catalogue: Catalogue, noteId: String, speechIdentity: String): Active? {
         val title = catalogue.database.notes().note(noteId)?.title.orEmpty()
+        val modelSetting = SpeechModel.identityOrNull(speechIdentity)?.setting
         val processing = try {
             parts.jobs.create(noteId)
         } catch (
@@ -641,7 +649,7 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
         } ?: return null
         // ATOMIC: the job always enters run(), so its event channel is closed on every path, also after a cancel.
         val run = scope.async(start = CoroutineStart.ATOMIC) { processing.run() }
-        return Active(noteId, title, processing, run).also { active = it }
+        return Active(noteId, title, modelSetting, processing, run).also { active = it }
     }
 
     /**
@@ -692,11 +700,13 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
     private suspend fun follow(catalogue: Catalogue, current: Active): JobOutcome = coroutineScope {
         val noteId = current.noteId
         val names = AtomicReference(catalogue.checkpoints.names.current(noteId))
+        val initialSpeed = current.modelSetting?.let { settings.processingSpeed(it).first() }
         val tracker = ProgressTracker(
             DraftSources({ names.get() }, { voiceNames.value }, parts.placeholderLabel),
             settings.finalizationMs.first() ?: 0L,
             parts.battery,
             SystemClock::elapsedRealtime,
+            initialSpeed = initialSpeed,
         )
         current.tracker = tracker
         running.value = RunningJob(noteId, current.title, JobPhase.Starting)
@@ -713,6 +723,13 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
         withTimeoutOrNull(TRACKER_END_MS) { tracked.await() } ?: tracked.cancel()
         phases.cancelAndJoin()
         watchNames.cancelAndJoin()
+        val model = current.modelSetting
+        val sample = tracker.completedRun
+        if (outcome == JobOutcome.Done && model != null && sample != null) {
+            guarded("record processing speed of $noteId") {
+                settings.recordProcessingSpeed(model, sample.audioMs, sample.elapsedMs)
+            }
+        }
         outcome
     }
 

@@ -6,11 +6,13 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.codemyriad.zirmeto.core.asr.ProcessingSpeed
 import io.codemyriad.zirmeto.core.asr.TranscriptionMode
 import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -273,6 +276,37 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             prefs[Keys.FINALIZATION_MS] = estimate
         }
         return estimate
+    }
+
+    /** Persisted per-model whole-job realtime speed (`audioMs / elapsedMs`), or null before any completed run. */
+    fun processingSpeed(model: String): Flow<Double?> {
+        if (model.isBlank()) return flowOf(null)
+        val prefKey = Keys.processingSpeed(model)
+        return preferences.map { prefs ->
+            prefs[prefKey]?.takeIf { ProcessingSpeed.rate(it) != null }
+        }.distinctUntilChanged()
+    }
+
+    /**
+     * Folds a completed job's whole-job realtime speed into `processing.speed.<model>` via EMA
+     * (`old * 0.75 + new * 0.25`). Invalid or out-of-range readings leave the stored value unchanged.
+     */
+    suspend fun recordProcessingSpeed(model: String, audioMs: Long, elapsedMs: Long): Double? {
+        if (model.isBlank()) return null
+        val measured = ProcessingSpeed.realtime(audioMs, elapsedMs)
+        return if (measured == null) {
+            processingSpeed(model).first()
+        } else {
+            val prefKey = Keys.processingSpeed(model)
+            var result: Double? = null
+            store.edit { prefs ->
+                val previous = prefs[prefKey]?.takeIf { ProcessingSpeed.rate(it) != null }
+                val updated = ProcessingSpeed.update(previous, measured)
+                if (updated != null) prefs[prefKey] = updated
+                result = updated
+            }
+            result
+        }
     }
 
     /** The queue hold, or null when the queue may start its next job. An unknown stored value reads as no hold. */
@@ -530,6 +564,9 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val VOICES_CONSENT_AT = longPreferencesKey("models.voicesConsentAt")
         val DECLINED_AT = longPreferencesKey("models.declinedAt")
         val FINALIZATION_MS = longPreferencesKey("processing.finalizationMs")
+        const val PROCESSING_SPEED_PREFIX = "processing.speed."
+        fun processingSpeed(model: String): Preferences.Key<Double> =
+            doublePreferencesKey("$PROCESSING_SPEED_PREFIX$model")
         val QUEUE_HOLD = stringPreferencesKey("queue.hold")
         val LAST_FORMAT = stringPreferencesKey("recording.lastFormat")
         val RECOVERED_ACK = longPreferencesKey("notices.recoveredAck")

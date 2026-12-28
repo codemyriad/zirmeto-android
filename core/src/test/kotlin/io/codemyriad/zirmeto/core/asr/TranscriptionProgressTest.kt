@@ -73,4 +73,30 @@ class TranscriptionProgressTest {
         assertEquals(108000L, resumed.snapshot(254000).remainingMs)
     }
 
+    @Test fun seededSpeedProvidesImmediateEtaUntilThreeLiveCompletionsTakeOver() {
+        // 2x realtime -> seededRate = 0.5 ms wall per ms audio.
+        val seeded = TranscriptionProgress(200_000, initialSpeed = 2.0)
+        val initial = seeded.snapshot(0)
+        assertEquals(100_000L, initial.remainingMs)
+        assertEquals(75_000L, initial.remainingLowMs)
+        assertEquals(125_000L, initial.remainingHighMs)
+        assertEquals(90_000L, seeded.snapshot(10_000).remainingMs)
+
+        // First two completions still use seededRate (not enough live windows yet).
+        seeded.complete(27_000, 200_000, 20, 40_000)
+        assertEquals(86_500L, seeded.snapshot(40_000).remainingMs)
+        seeded.complete(52_000, 200_000, 40, 65_000)
+        assertEquals(74_000L, seeded.snapshot(65_000).remainingMs)
+
+        // Third completion switches to live measured pace (25_000 ms wall per 25_000 ms audio = 1.0 rate).
+        seeded.complete(77_000, 200_000, 60, 90_000)
+        val live = seeded.snapshot(90_000)
+        assertEquals(123_000L, live.remainingMs)
+        assertEquals((123_000 * 0.85).toLong(), live.remainingLowMs)
+        assertEquals((123_000 * 1.15).toLong(), live.remainingHighMs)
+
+        // Invalid or out-of-range seeds fall back to cold-start behaviour.
+        val invalid = TranscriptionProgress(200_000, initialSpeed = 500.0)
+        assertNull(invalid.snapshot(0).remainingMs)
+    }
 }

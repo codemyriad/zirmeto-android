@@ -122,7 +122,7 @@ class DeviceSmokeTest {
             }) { done, _ -> decodedMs = done }
             returned = true
             pipeline.finish()
-            assertEquals(28_000L, firstRecognitionMs)
+            assertEquals(27_000L, firstRecognitionMs)
             assertNotNull(firstProgressMs)
             assertTrue(firstProgressMs!! < audio.durationMs)
             assertArrayEquals(audio.samples, emitted.build(), 0f)
@@ -522,7 +522,7 @@ class DeviceSmokeTest {
                     assertTrue(progressCount >= 2)
                     assertTrue(transcript.words.size >= 10)
                     assertTrue(transcript.words.all { it.startMs >= 0 && it.endMs >= it.startMs && it.endMs <= audio.durationMs })
-                    assertTrue("Final chunk must be recognized", transcript.words.any { it.startMs >= 28_000 })
+                    assertTrue("Final chunk must be recognized", transcript.words.any { it.startMs >= 27_000 })
                     instrumentation.sendStatus(0, Bundle().apply {
                         putString("stream", "Incremental: ${transcript.words.size} words, $progressCount updates, early words=$sawEarlyWords\n")
                     })

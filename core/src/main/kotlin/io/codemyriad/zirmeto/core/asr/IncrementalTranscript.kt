@@ -14,15 +14,17 @@ import io.codemyriad.zirmeto.core.requireUser
 class IncrementalState(val start: Long, val end: Long, val window: FloatArray, val words: List<Word>)
 
 /**
- * Consumes the resampler's borrowed buffers synchronously. Recognition starts after 28 s of audio,
+ * Consumes the resampler's borrowed buffers synchronously. Recognition starts after 27 s of audio,
  * before the container has been fully decoded. Two seconds of recorded overlap protect words at
  * boundaries; the existing seam reconciliation keeps each word once on the recording clock.
+ * Capped at 27 s (`432_000 <= SpeakerBudget.ONE_CALL_SAMPLES`) so live Sortformer diarization
+ * runs in a single model call per window instead of two.
  * Only a window is copied here; encoding consumes the same decoded blocks, and voiceprints
  * retain a bounded selection of clean clips on disk.
  */
 class IncrementalTranscript(restored: IncrementalState? = null, private val recognize: (PcmAudio, Long) -> Transcript) {
     private val rate = Limits.ASR_RATE
-    private val window = FloatArray(28 * rate)
+    private val window = FloatArray(LEGACY_WINDOW_SAMPLES)
     private val overlap = OVERLAP_SAMPLES
     private var size = 0
     private var start = 0L
@@ -49,28 +51,31 @@ class IncrementalTranscript(restored: IncrementalState? = null, private val reco
         var offset = 0
         while (offset < count) {
             requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-            val n = minOf(window.size - size, count - offset)
-            samples.copyInto(window, size, offset, offset + n)
-            size += n
-            offset += n
-            if (size == window.size) {
-                decode()
+            if (size < WINDOW_SAMPLES) {
+                val n = minOf(WINDOW_SAMPLES - size, count - offset)
+                samples.copyInto(window, size, offset, offset + n)
+                size += n
+                offset += n
+            }
+            if (size >= WINDOW_SAMPLES) {
+                decode(WINDOW_SAMPLES)
                 onProgress(decodedEnd * 1000 / rate, words)
-                window.copyInto(window, 0, size - overlap, size)
-                start += size - overlap
-                size = overlap
+                val step = WINDOW_SAMPLES - overlap
+                window.copyInto(window, 0, step, size)
+                start += step
+                size -= step
             }
         }
     }
 
-    private fun decode() {
+    private fun decode(count: Int = size) {
         val offsetMs = start * 1000 / rate
-        val recognized = recognize(PcmAudio(window.copyOf(size), rate), offsetMs)
+        val recognized = recognize(PcmAudio(window.copyOf(count), rate), offsetMs)
         val found = recognized.words.map {
             it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs)
         }
         words = if (start == 0L) found else SeamMerge.splice(words, found, offsetMs, overlap * 1000L / rate)
-        decodedEnd = start + size
+        decodedEnd = start + count
     }
 
     fun finish(): Transcript {
@@ -82,8 +87,11 @@ class IncrementalTranscript(restored: IncrementalState? = null, private val reco
     }
 
     companion object {
-        /** The longest window a checkpoint can hold: 28 s at the recognition rate. */
-        const val WINDOW_SAMPLES = 28 * Limits.ASR_RATE
+        /** The longest new window to cut: 27 s at the recognition rate (`<= ONE_CALL_SAMPLES`). */
+        const val WINDOW_SAMPLES = 27 * Limits.ASR_RATE
+
+        /** The longest window a checkpoint from an earlier release can hold: 28 s at the recognition rate. */
+        const val LEGACY_WINDOW_SAMPLES = 28 * Limits.ASR_RATE
 
         /** The recorded overlap of consecutive windows: the next window starts this far before a full one ends. */
         const val OVERLAP_SAMPLES = 2 * Limits.ASR_RATE

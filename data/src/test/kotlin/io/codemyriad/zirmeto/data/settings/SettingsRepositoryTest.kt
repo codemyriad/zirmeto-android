@@ -495,6 +495,25 @@ class SettingsRepositoryTest {
         }
     }
 
+    @Test fun perModelProcessingSpeedPersistsAndUpdatesWithEma() = runTest {
+        assertEquals("processing.speed.parakeet", SettingsRepository.Keys.processingSpeed("parakeet").name)
+        withStore { store ->
+            assertNull(store.processingSpeed("parakeet").first())
+            assertEquals(4.0, store.recordProcessingSpeed("parakeet", audioMs = 120_000, elapsedMs = 30_000)!!, 0.0)
+            assertEquals(5.0, store.recordProcessingSpeed("parakeet", audioMs = 120_000, elapsedMs = 15_000)!!, 0.0)
+            assertEquals(2.0, store.recordProcessingSpeed("cohere-nano", audioMs = 60_000, elapsedMs = 30_000)!!, 0.0)
+            // Out-of-range or non-positive measurements leave the stored EMA untouched.
+            assertEquals(5.0, store.recordProcessingSpeed("parakeet", audioMs = 0, elapsedMs = 10_000)!!, 0.0)
+            assertEquals(5.0, store.recordProcessingSpeed("parakeet", audioMs = 10_000_000, elapsedMs = 100)!!, 0.0)
+            assertNull(store.recordProcessingSpeed(" ", audioMs = 60_000, elapsedMs = 30_000))
+        }
+        withStore { store ->
+            assertEquals(5.0, store.processingSpeed("parakeet").first()!!, 0.0)
+            assertEquals(2.0, store.processingSpeed("cohere-nano").first()!!, 0.0)
+            assertNull(store.processingSpeed("included").first())
+        }
+    }
+
     @Test fun holdsClearAndRecoveredAckNeverGoesBack() = runTest {
         withStore { store ->
             store.setQueueHold(QueueHold.USER)
