@@ -64,6 +64,7 @@ interface Recognizer : AutoCloseable {
         val onStage: (Long, Long, Boolean) -> Unit,
         val onProgress: (Parakeet.Progress) -> Unit,
         val checkReplayActive: () -> Unit = {},
+        val onReading: (Long, Long?) -> Unit = { _, _ -> },
         val onCheckpoint: () -> Unit = {},
         // A finished recording offers its whole track before the first onChunk. Live audio has no look-ahead to offer.
         val onTrack: (SpeechTrack) -> Unit = {},

@@ -27,6 +27,7 @@ import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.engine.asr.NativeWordDecoder
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.cohere.CohereFinalRecognizer
+import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import kotlinx.coroutines.Dispatchers
@@ -169,6 +170,7 @@ class TranscriptionJobTest {
         var spanIndex = restored?.cohere?.completedGroups ?: 0
         val wrapped = Recognizer.Callbacks(
             checkReplayActive = callbacks.checkReplayActive,
+            onReading = callbacks.onReading,
             onChunk = callbacks.onChunk,
             onStage = callbacks.onStage,
             onProgress = callbacks.onProgress,
@@ -214,8 +216,9 @@ class TranscriptionJobTest {
             callbacks = wrapped,
             pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
             restored = restored,
-            replay = { limit, sink ->
-                val pcm = FloatArray(limit.toInt()) { 0.1f }
+            replay = CohereReplay { start, end, sink, onProgress ->
+                onProgress(end * 1000L / 16_000L, 6_000L)
+                val pcm = FloatArray((end - start).toInt()) { 0.1f }
                 sink(pcm, pcm.size)
             },
         )
@@ -238,7 +241,12 @@ class TranscriptionJobTest {
         assertEquals(100L, saved.elapsedMs)
 
         val second = h.job().also(jobRef::set)
-        assertEquals(JobOutcome.Done, h.run(second).first)
+        val (secondOutcome, secondEvents) = h.run(second)
+        assertEquals(JobOutcome.Done, secondOutcome)
+        assertTrue(
+            "Resumed Cohere replay should emit Reading progress for wake-lock renewal",
+            secondEvents.any { it is JobEvent.Reading && it.readMs == 6_000L && it.totalMs == 6_000L },
+        )
         assertEquals(2, decoded)
         // One call for the whole 6 s, before the pause: none for the second window.
         val resumed = h.script.diarizers.last()

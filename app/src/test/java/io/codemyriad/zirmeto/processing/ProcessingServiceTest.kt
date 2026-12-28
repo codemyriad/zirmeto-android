@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.codemyriad.zirmeto.AppGraph
 import io.codemyriad.zirmeto.GraphFactory
 import io.codemyriad.zirmeto.ZirmetoApplication
+import io.codemyriad.zirmeto.core.asr.TranscriptionProgress
 import io.codemyriad.zirmeto.core.library.JobState
 import io.codemyriad.zirmeto.core.library.PauseReason
 import io.codemyriad.zirmeto.core.models.ModelCatalog
@@ -24,6 +25,8 @@ import io.codemyriad.zirmeto.data.settings.QueueHold
 import io.codemyriad.zirmeto.engine.job.InstallOutcome
 import io.codemyriad.zirmeto.engine.job.JobEvent
 import io.codemyriad.zirmeto.engine.job.JobOutcome
+import io.codemyriad.zirmeto.engine.job.JobPhase
+import io.codemyriad.zirmeto.engine.job.Step
 import io.codemyriad.zirmeto.testing.MainDispatchEvents
 import io.codemyriad.zirmeto.testing.NoUncaughtCoroutines
 import kotlinx.coroutines.Dispatchers
@@ -222,6 +225,46 @@ class ProcessingServiceTest {
         // Cohere scans the recording for speech before reporting any completed words.
         job.send(JobEvent.Reading(3_000_000, 4_300_000))
         until { shadowOf(lock).timesHeld > acquisitions }
+
+        job.finish(JobOutcome.Paused(PauseReason.USER))
+        until { shadowOf(service).isStoppedBySelf }
+        assertFalse(lock.isHeld)
+    }
+
+    @Test fun finalizationStepsRenewTheWakeLockWhenDoneMsIsFixed() {
+        queuedNote()
+        val service = Robolectric.buildService(ProcessingService::class.java).create().get()
+        service.onStartCommand(ProcessingService.drainIntent(app), 0, 1)
+        val job = awaitJob()
+        job.send(JobEvent.Started(4_300_000, restored = null, speakers = true, prints = true, lowMemory = false))
+        until { ShadowPowerManager.getLatestWakeLock()?.isHeld == true }
+        val lock = checkNotNull(ShadowPowerManager.getLatestWakeLock())
+        val atStart = shadowOf(lock).timesHeld
+
+        job.send(JobEvent.StageChanged(TranscriptionProgress.Stage.WORDS, 0, 4_300_000))
+        job.send(JobEvent.WindowDone(4_300_000, 4_300_000, emptyList()))
+        awaitProcessingState {
+            val phase = it.running?.phase as? JobPhase.Transcribing
+            phase?.progress?.step == Step.WORDS_AND_VOICES && phase.progress.doneMs == 4_300_000L
+        }
+        until { shadowOf(lock).timesHeld > atStart }
+        val atWords = shadowOf(lock).timesHeld
+
+        // Finalization keeps doneMs fixed at durationMs; each step transition still renews the lease.
+        job.send(JobEvent.StageChanged(TranscriptionProgress.Stage.MATCHING, 0, 0))
+        awaitProcessingState { (it.running?.phase as? JobPhase.Transcribing)?.progress?.step == Step.MATCHING }
+        until { shadowOf(lock).timesHeld > atWords }
+        val atMatching = shadowOf(lock).timesHeld
+
+        job.send(JobEvent.StageChanged(TranscriptionProgress.Stage.SAVING, 0, 0))
+        awaitProcessingState { (it.running?.phase as? JobPhase.Transcribing)?.progress?.step == Step.SAVING }
+        until { shadowOf(lock).timesHeld > atMatching }
+        val atSaving = shadowOf(lock).timesHeld
+
+        // A repeated identical position within the same step does not renew the lock.
+        job.send(JobEvent.StageChanged(TranscriptionProgress.Stage.SAVING, 0, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(atSaving, shadowOf(lock).timesHeld)
 
         job.finish(JobOutcome.Paused(PauseReason.USER))
         until { shadowOf(service).isStoppedBySelf }

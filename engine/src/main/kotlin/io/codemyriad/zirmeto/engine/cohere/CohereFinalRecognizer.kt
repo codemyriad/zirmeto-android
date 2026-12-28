@@ -31,6 +31,16 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import java.io.File
 
+/** Replays canonical 16 kHz PCM in `[startSample, endSample)` into `sink`, reporting source progress to `onProgress`. */
+fun interface CohereReplay {
+    fun replay(
+        startSample: Long,
+        endSample: Long,
+        sink: (FloatArray, Int) -> Unit,
+        onProgress: (Long, Long?) -> Unit,
+    )
+}
+
 /**
  * [Recognizer] adapter for Cohere Transcribe 2 Nano following GNOME's approved final transcription contract
  * (`docs/cohere-final.md`, D-1352).
@@ -51,7 +61,7 @@ class CohereFinalRecognizer(
     private val languageProvider: () -> CohereLanguage.Classifier? = CohereLanguage::defaultClassifier,
     pcmScratch: File? = null,
     restored: RecognitionState? = null,
-    replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)? = null,
+    replay: CohereReplay? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     accelerated: (() -> Boolean)? = null,
 ) : Recognizer {
@@ -159,7 +169,7 @@ class CohereFinalRecognizer(
 
     private fun restoreState(
         restored: RecognitionState,
-        replay: ((Long, (FloatArray, Int) -> Unit) -> Unit)?,
+        replay: CohereReplay?,
     ) {
         requireMatch(restored.whistle == null, "Whistle progress cannot resume through Cohere Transcribe 2 Nano")
         val resume = restored.cohere
@@ -192,14 +202,18 @@ class CohereFinalRecognizer(
         requireMatch(position >= baseSample && completedGroups >= baseGroups, "Speech gate is ahead of the checkpoint")
         if (!finished && position > baseSample) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
-            var before = baseSample
-            checkNotNull(replay).invoke(position) { samples, count ->
-                callbacks.checkReplayActive()
-                val skip = minOf(before, count.toLong()).toInt()
-                before -= skip
-                val rest = if (skip == 0) samples else samples.copyOfRange(skip, count)
-                hear(rest, count - skip)
-            }
+            checkNotNull(replay).replay(
+                startSample = baseSample,
+                endSample = position,
+                sink = { samples, count ->
+                    callbacks.checkReplayActive()
+                    hear(samples, count)
+                },
+                onProgress = { readMs, totalMs ->
+                    callbacks.checkReplayActive()
+                    callbacks.onReading(readMs, totalMs)
+                },
+            )
         }
     }
 
