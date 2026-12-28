@@ -3,6 +3,7 @@
 package io.codemyriad.zirmeto.engine.job
 
 import io.codemyriad.zirmeto.core.Failure
+import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.asr.CohereFinalProfile
 import io.codemyriad.zirmeto.core.asr.CohereRawCache
 import io.codemyriad.zirmeto.core.asr.CohereWords
