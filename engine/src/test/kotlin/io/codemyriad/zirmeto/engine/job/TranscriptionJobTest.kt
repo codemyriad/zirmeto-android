@@ -1371,8 +1371,10 @@ class TranscriptionJobTest {
         }
     }
 
-    @Test fun runningOutOfMemoryInTheWordsWaitsForTheSpeakersBeforeReleasingThem() =
-        speakersOutliveTheWords(JobOutcome.Paused(PauseReason.MEMORY), cancel = false) { throw OutOfMemoryError("words") }
+    @Test fun runningOutOfMemoryInTheWordsWaitsForTheSpeakersBeforeReleasingThem() {
+        val expected = JobOutcome.Paused(PauseReason.MEMORY)
+        speakersOutliveTheWords(expected, cancel = false) { throw OutOfMemoryError("words") }
+    }
 
     /** [words] ends the second window, on request of [cancel] or by itself, inside a speaker call of that window. */
     private fun speakersOutliveTheWords(expected: JobOutcome, cancel: Boolean, words: () -> Unit) = runBlocking {
