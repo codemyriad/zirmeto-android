@@ -63,6 +63,9 @@ class Script {
     /** Runs inside the "native" decode of the window starting at the given millisecond. */
     @Volatile var beforeDecode: (Long) -> Unit = {}
 
+    /** Runs inside the "native" speaker call of the window starting at the given millisecond. */
+    @Volatile var beforeSpeakers: (Long) -> Unit = {}
+
     /** Runs inside the "native" print extraction; the argument counts the calls from 1. */
     @Volatile var beforePrints: (Int) -> Unit = {}
 
@@ -71,6 +74,9 @@ class Script {
 
     val recognizers = CopyOnWriteArrayList<FakeRecognizer>()
     val diarizers = CopyOnWriteArrayList<FakeDiarizer>()
+
+    /** How many of [diarizers] were opened to run beside the recognizer. */
+    val besideWords = AtomicLong()
     val sinks = CopyOnWriteArrayList<FakeSink>()
     val printCalls = AtomicLong()
 
@@ -103,6 +109,7 @@ class FakeRecognizer(
     private var loaded = false
     private val chunks = IncrementalTranscript(restored?.chunks) { audio, startMs ->
         callbacks.onStage(startMs, startMs + audio.durationMs, !loaded)
+        callbacks.onAudio(audio, startMs)
         script.beforeDecode(startMs)
         loaded = true
         callbacks.onStage(startMs, startMs + audio.durationMs, false)
@@ -140,6 +147,7 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
     @Volatile var closed = false
 
     override fun process(audio: PcmAudio, startMs: Long, overlapping: Boolean): List<SpeakerTurn> {
+        script.beforeSpeakers(startMs)
         speechWindows = true
         return find(audio, startMs, overlapping)
     }

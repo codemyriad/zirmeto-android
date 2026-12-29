@@ -8,6 +8,10 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 ## [Unreleased]
 
+### Changed
+
+- Parakeet Ultra transcripts with speakers are ready sooner on phones with six or more cores. The app now finds the speakers of each passage while it recognizes the words, instead of after them.
+
 ## [1.0.1] - 2026-12-28
 
 Stable release, version code 91. The universal APK is `zirmeto-android-1.0.1.apk`; smaller packages end in `-arm64-v8a.apk` or `-x86_64.apk`. Requires Android 8.0 or later and a 64-bit device. Install over an earlier Zirmeto (`io.codemyriad.zirmeto`) build to keep your notes, saved voices, downloaded models and settings. Models download separately after consent. Native sources (`zirmeto-native-sources.tar`), notices and SHA-256 checksums accompany the APKs.

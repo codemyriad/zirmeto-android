@@ -71,6 +71,8 @@ interface Recognizer : AutoCloseable {
         val recordingJob: Job? = null,
         // Both modes can abort a native call. Only recordingJob selects live audio and cache writes.
         val cancellationJob: Job? = recordingJob,
+        // The audio and start of a window whose words are about to be recognized. Only Parakeet reports it.
+        val onAudio: (PcmAudio, Long) -> Unit = { _, _ -> },
     )
 }
 
@@ -134,8 +136,14 @@ class SpeechTrack(
 
 /** Opens a [StreamingDiarizer] over the installed diarizer model. */
 fun interface DiarizerFactory {
+    /** Whether the job may find the speakers of a window while it recognizes the words. Read before each window. */
+    val duringWords: Boolean get() = false
+
     /** [restored] continues a checkpoint's speaker cache and turns. The caller already holds [NativeBudget]. */
     fun open(restored: DiarizerState?): StreamingDiarizer
+
+    /** [open] for a diarizer that shares the cores with the recognizer ([duringWords]). */
+    fun openBesideWords(restored: DiarizerState?): StreamingDiarizer = open(restored)
 }
 
 /**

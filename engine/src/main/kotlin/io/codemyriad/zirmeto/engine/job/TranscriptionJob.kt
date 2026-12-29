@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
+import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.QuotePairing
@@ -67,7 +68,7 @@ import java.util.concurrent.atomic.AtomicReference
  * | 1 | [prepare]: checkpoint, voices, memory preflight | IO |
  * | 2 | [installModels]: consent, then the missing models | IO |
  * | 3 | [restore]: names, clips, encoder, diarizer | inference |
- * | 4 | [decodeLoop], with [onWindow] for each 28 s window and a checkpoint after it | inference |
+ * | 4 | [decodeLoop], with [onWindow] for each window and a checkpoint after it | inference, [SpeakerWorker] |
  * | 5 | [finish]: last window, final checkpoint, encoder end | inference |
  * | 6 | [attribute]: close naming, merges, diarization record | inference |
  * | 7 | [matchVoices]: final prints and matches | inference |
@@ -437,7 +438,7 @@ class TranscriptionJob(
         }
         run.speakerFailure = resumed?.speakerFailure ?: !models.ready(ModelPart.SPEAKERS)
         run.previousSaved = resumed?.doneMs ?: -1L
-        run.diarizer = resumed?.diarizer?.let(engines.diarizers::open)
+        run.diarizer = resumed?.diarizer?.let(::newDiarizer)
         val restored = resumed?.let {
             JobEvent.Restored(it.doneMs, it.durationMs, it.recognition.chunks.words, it.elapsedMs)
         }
@@ -469,6 +470,7 @@ class TranscriptionJob(
             },
             onCheckpoint = onCheckpoint,
             onTrack = { run.track = it },
+            onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
         )
     }
 
@@ -527,6 +529,21 @@ class TranscriptionJob(
         }
     }
 
+    /** Step 4, per window: starts Sortformer beside the recognizer when the phone allows it. [onWindow] takes the turns. */
+    private fun startSpeakers(run: Run, audio: PcmAudio, startMs: Long) {
+        if (run.speakerFailure || run.track != null || !engines.diarizers.duringWords) return
+        val worker = run.speakerWorker ?: SpeakerWorker().also { run.speakerWorker = it }
+        worker.start { openDiarizer(run).process(audio, startMs, speechModel.overlappingWindows) }
+    }
+
+    private fun openDiarizer(run: Run) = run.diarizer ?: newDiarizer(null).also { run.diarizer = it }
+
+    /** Only Parakeet reports the audio of a window before its words, so only its speakers can run beside them. */
+    private fun newDiarizer(restored: DiarizerState?): StreamingDiarizer {
+        val besideWords = speechModel == SpeechModel.PARAKEET && engines.diarizers.duringWords
+        return engines.diarizers.run { if (besideWords) openBesideWords(restored) else open(restored) }
+    }
+
     /**
      * Step 4, per window: Sortformer, word assignment, the clip cache and live voice matching. Telling speakers apart
      * is best effort: a failure gives every later word one voice (Failure.SPEAKERS degrades, never fails the job).
@@ -540,10 +557,13 @@ class TranscriptionJob(
         if (run.speakerFailure) return oneVoice(run, words)
         return try {
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
-            val diarizer = run.diarizer ?: engines.diarizers.open(null).also { run.diarizer = it }
+            val ready = run.speakerWorker?.take()
+            checkActive()
+            val diarizer = openDiarizer(run)
             val overlapping = speechModel.overlappingWindows
             val speakers = run.trackSpeakers ?: run.track?.let { TrackSpeakers(it, diarizer) }.also { run.trackSpeakers = it }
-            val found = speakers?.window(chunk, startMs, ::checkActive) ?: diarizer.process(chunk, startMs, overlapping)
+            val found = ready ?: speakers?.window(chunk, startMs, ::checkActive)
+                ?: diarizer.process(chunk, startMs, overlapping)
             val assigned = if (found.isEmpty()) {
                 oneVoice(run, words).words
             } else {
@@ -666,10 +686,19 @@ class TranscriptionJob(
             run.encoder?.close()
         } finally {
             try {
-                run.diarizer?.close()
+                releaseSpeakers(run)
             } finally {
                 if (!keepClips) run.clips.close()
             }
+        }
+    }
+
+    /** The speaker worker first: a cancelled run can leave it inside a call on the diarizer. */
+    private fun releaseSpeakers(run: Run) {
+        try {
+            run.speakerWorker?.close()
+        } finally {
+            run.diarizer?.close()
         }
     }
 
@@ -1032,7 +1061,10 @@ class TranscriptionJob(
         }
     }
 
-    /** One run's work files and native state, confined to the inference thread. */
+    /**
+     * One run's work files and native state, confined to the inference thread. Only [diarizer] is shared: between
+     * [startSpeakers] and the [SpeakerWorker.take] of [onWindow] it belongs to the speaker worker.
+     */
     private class Run(
         val prepared: Prepared,
         val clips: PcmFile,
@@ -1054,7 +1086,10 @@ class TranscriptionJob(
         /** The length progress starts from: the checkpoint's, else the row's, else unknown (0). */
         val initialTotalMs: Long get() = resumed?.durationMs?.takeIf { it > 0 } ?: prepared.knownMs ?: 0L
         var encoder: OpusSink? = null
-        var diarizer: StreamingDiarizer? = null
+
+        /** Opened by [speakerWorker] or the inference thread, which waits for the worker before it reads this. */
+        @Volatile var diarizer: StreamingDiarizer? = null
+        var speakerWorker: SpeakerWorker? = null
         var track: SpeechTrack? = null
         var trackSpeakers: TrackSpeakers? = null
         var speakerFailure = false

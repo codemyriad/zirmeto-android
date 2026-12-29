@@ -56,6 +56,7 @@ class ParakeetRecognizers(
             callbacks.onChunk,
             callbacks.onStage,
             callbacks.onProgress,
+            callbacks.onAudio,
         )
         return IncrementalRecognizerSeam(recognizer, Parakeet.incrementalProvenance(detectorModel))
     }
@@ -149,10 +150,21 @@ private class IncrementalRecognizerSeam(
 /** [StreamingDiarizer]s over `SortformerStream`, with the installed diarizer model at [model]. */
 class SortformerDiarizers(
     private val threads: () -> Int = { 2 },
+    private val together: () -> Boolean = { false },
     private val model: () -> String,
 ) : DiarizerFactory {
+    override val duringWords: Boolean get() = together()
+
     override fun open(restored: DiarizerState?): StreamingDiarizer =
         SortformerSeam(SortformerStream(model(), restored, threads()))
+
+    /** Four threads were only measured alone. Beside the recognizer they would compete with it for the fast cores. */
+    override fun openBesideWords(restored: DiarizerState?): StreamingDiarizer =
+        SortformerSeam(SortformerStream(model(), restored, THREADS_BESIDE_WORDS))
+
+    private companion object {
+        const val THREADS_BESIDE_WORDS = 2
+    }
 }
 
 private class SortformerSeam(private val stream: SortformerStream) : StreamingDiarizer {

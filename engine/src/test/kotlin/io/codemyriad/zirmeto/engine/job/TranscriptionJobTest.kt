@@ -3,6 +3,7 @@
 package io.codemyriad.zirmeto.engine.job
 
 import io.codemyriad.zirmeto.core.Failure
+import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.asr.CohereFinalProfile
 import io.codemyriad.zirmeto.core.asr.CohereRawCache
 import io.codemyriad.zirmeto.core.asr.CohereWords
@@ -10,6 +11,7 @@ import io.codemyriad.zirmeto.core.asr.TranscriptionProgress.Stage
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
+import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.RecordingDetails
 import io.codemyriad.zirmeto.core.format.TimedWord
@@ -61,6 +63,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -1289,8 +1292,131 @@ class TranscriptionJobTest {
         assertEquals(labels, listOf(sp1, sp2, sp3).associateWith { sealed.speakerLabel(it) })
     }
 
-    @Test fun aDiarizerFailureDegradesToOneVoice() = runBlocking {
-        val h = Harness()
+    /** Within each window, the words and the speakers both wait until the other has started. */
+    private fun Harness.requireOverlap() {
+        val meet = CyclicBarrier(2)
+        script.beforeSpeakers = { meet.await(10, TimeUnit.SECONDS) }
+        script.beforeDecode = { meet.await(10, TimeUnit.SECONDS) }
+    }
+
+    @Test fun speakersFoundDuringTheWordsGiveTheSameNoteAndCheckpoints() = runBlocking {
+        val turns = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        val together = Harness(together = true).also { it.requireOverlap() }
+        assertEquals(JobOutcome.Done, together.run().first)
+
+        assertEquals(turns.sealed().selected(null)!!.transcript, together.sealed().selected(null)!!.transcript)
+        assertTrue(sameJson(turns.provenance(), together.provenance()))
+        val states = { h: Harness ->
+            h.storage.saved.map { state -> listOf(state.doneMs, state.positionSamples, state.diarizer!!.turns) }
+        }
+        assertEquals(states(turns), states(together))
+        assertEquals(turns.script.diarizers.single().overlaps, together.script.diarizers.single().overlaps)
+        assertTrue(together.script.diarizers.single().closed)
+        assertEquals(0L to 1L, turns.script.besideWords.get() to together.script.besideWords.get())
+    }
+
+    @Test fun thePolicyMayChangeBetweenWindows() = runBlocking {
+        val expected = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        val h = Harness(together = true)
+        // Together, in turns, together.
+        h.script.beforeDecode = { start -> h.together = start != 0L }
+        assertEquals(JobOutcome.Done, h.run().first)
+        assertEquals(expected.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+        assertEquals(expected.script.diarizers.single().overlaps, h.script.diarizers.single().overlaps)
+    }
+
+    @Test fun runningOutOfMemoryBesideTheWordsPausesAndKeepsTheCheckpoint() = runBlocking {
+        val h = Harness(together = true)
+        h.script.beforeSpeakers = { start -> if (start == 25_000L) throw OutOfMemoryError("speakers") }
+        assertEquals(JobOutcome.Paused(PauseReason.MEMORY), h.run().first)
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
+        assertTrue(h.script.diarizers.single().closed)
+        assertFalse(NativeBudget.isHeld)
+    }
+
+    @Test fun aStopWithSpeakersDuringTheWordsResumesToTheSameNote() = runBlocking {
+        val whole = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        val h = Harness(together = true)
+        val job = h.job()
+        h.script.beforeDecode = { start -> if (start == 25_000L) job.stop() }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(job).first)
+        assertEquals(52_000L, h.storage.saved.last().doneMs)
+        assertTrue(h.script.diarizers.single().closed)
+        h.requireOverlap()
+        assertEquals(JobOutcome.Done, h.run().first)
+        assertEquals(listOf(0L, 25_000L, 50_000L), h.script.windows)
+        assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+    }
+
+    @Test fun cancellingTheWordsWaitsForTheSpeakersBeforeReleasingThem() {
+        val neverDecoded = CountDownLatch(1)
+        try {
+            speakersOutliveTheWords(JobOutcome.Cancelled, cancel = true) {
+                try {
+                    neverDecoded.await()
+                } catch (_: InterruptedException) {
+                    throw UserFacingException(Failure.CANCELLED)
+                }
+            }
+        } finally {
+            neverDecoded.countDown()
+        }
+    }
+
+    @Test fun runningOutOfMemoryInTheWordsWaitsForTheSpeakersBeforeReleasingThem() {
+        val expected = JobOutcome.Paused(PauseReason.MEMORY)
+        speakersOutliveTheWords(expected, cancel = false) { throw OutOfMemoryError("words") }
+    }
+
+    /** [words] ends the second window, on request of [cancel] or by itself, inside a speaker call of that window. */
+    private fun speakersOutliveTheWords(expected: JobOutcome, cancel: Boolean, words: () -> Unit) = runBlocking {
+        val h = Harness(together = true)
+        val bothRun = CyclicBarrier(3)
+        val wordsEnded = CountDownLatch(1)
+        val returnFromNative = Semaphore(0)
+        val closedDuringCall = AtomicBoolean()
+        h.script.beforeSpeakers = { start ->
+            if (start == 25_000L) {
+                bothRun.await(10, TimeUnit.SECONDS)
+                returnFromNative.acquireUninterruptibly()
+                closedDuringCall.set(h.script.diarizers.single().closed || !NativeBudget.isHeld)
+            }
+        }
+        h.script.beforeDecode = { start ->
+            if (start == 25_000L) {
+                bothRun.await(10, TimeUnit.SECONDS)
+                try {
+                    words()
+                } finally {
+                    wordsEnded.countDown()
+                }
+            }
+        }
+        val job = h.job()
+        val running = async(Dispatchers.Default) { job.run() }
+        try {
+            bothRun.await(10, TimeUnit.SECONDS)
+            if (cancel) running.cancel()
+            assertTrue(wordsEnded.await(10, TimeUnit.SECONDS))
+            assertFalse(h.script.diarizers.single().closed)
+            assertTrue(NativeBudget.isHeld)
+        } finally {
+            returnFromNative.release()
+        }
+        withTimeout(10_000) { running.join() }
+        assertFalse(closedDuringCall.get())
+        assertEquals(JobEvent.Ended(expected), job.events.toList().last())
+        assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
+        assertTrue(h.script.diarizers.single().closed)
+        assertFalse(NativeBudget.isHeld)
+    }
+
+    @Test fun aDiarizerFailureDegradesToOneVoice() = degradesToOneVoice(together = false)
+
+    @Test fun aDiarizerFailureDuringTheWordsDegradesToOneVoice() = degradesToOneVoice(together = true)
+
+    private fun degradesToOneVoice(together: Boolean) = runBlocking {
+        val h = Harness(together = together)
         h.script.diarizerFailsFrom = 25_000L
         val (outcome, events) = h.run()
         assertEquals(JobOutcome.Done, outcome)
@@ -1425,6 +1551,7 @@ class TranscriptionJobTest {
         private val maxBodyBytes: Long = WordBodyBudget.MAX_BYTES,
         private val runPrefix: String = "diar_test_",
         private val autoNameVoices: Boolean = true,
+        @Volatile var together: Boolean = false,
     ) {
         val noteDir: File = temp.newFolder("notes-$source-${System.nanoTime()}", "note-1")
         val audio = File(noteDir, source)
@@ -1443,7 +1570,17 @@ class TranscriptionJobTest {
                 recognizerFactory?.open(restored, callbacks)
                     ?: FakeRecognizer(restored, callbacks, script).also { script.recognizers += it }
             },
-            diarizers = { restored -> FakeDiarizer(restored, script).also { script.diarizers += it } },
+            diarizers = object : DiarizerFactory {
+                override val duringWords get() = together
+
+                override fun open(restored: DiarizerState?) =
+                    FakeDiarizer(restored, script).also { script.diarizers += it }
+
+                override fun openBesideWords(restored: DiarizerState?): StreamingDiarizer {
+                    script.besideWords.incrementAndGet()
+                    return open(restored)
+                }
+            },
             prints = FakePrints(script),
             audio = object : AudioSource {
                 override fun stream(
