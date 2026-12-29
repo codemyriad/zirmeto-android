@@ -1348,35 +1348,54 @@ class TranscriptionJobTest {
         assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
     }
 
-    @Test fun cancellingTheWordsWaitsForTheSpeakersBeforeReleasingThem() = runBlocking {
+    @Test fun cancellingTheWordsWaitsForTheSpeakersBeforeReleasingThem() {
+        val neverDecoded = CountDownLatch(1)
+        try {
+            speakersOutliveTheWords(JobOutcome.Cancelled, cancel = true) {
+                try {
+                    neverDecoded.await()
+                } catch (_: InterruptedException) {
+                    throw UserFacingException(Failure.CANCELLED)
+                }
+            }
+        } finally {
+            neverDecoded.countDown()
+        }
+    }
+
+    @Test fun runningOutOfMemoryInTheWordsWaitsForTheSpeakersBeforeReleasingThem() =
+        speakersOutliveTheWords(JobOutcome.Paused(PauseReason.MEMORY), cancel = false) { throw OutOfMemoryError("words") }
+
+    /** [words] ends the second window, on request of [cancel] or by itself, inside a speaker call of that window. */
+    private fun speakersOutliveTheWords(expected: JobOutcome, cancel: Boolean, words: () -> Unit) = runBlocking {
         val h = Harness(together = true)
-        val entered = CountDownLatch(1)
-        val wordsCancelled = CountDownLatch(1)
+        val bothRun = CyclicBarrier(3)
+        val wordsEnded = CountDownLatch(1)
         val returnFromNative = Semaphore(0)
         val closedDuringCall = AtomicBoolean()
         h.script.beforeSpeakers = { start ->
             if (start == 25_000L) {
-                entered.countDown()
+                bothRun.await(10, TimeUnit.SECONDS)
                 returnFromNative.acquireUninterruptibly()
                 closedDuringCall.set(h.script.diarizers.single().closed || !NativeBudget.isHeld)
             }
         }
         h.script.beforeDecode = { start ->
             if (start == 25_000L) {
+                bothRun.await(10, TimeUnit.SECONDS)
                 try {
-                    Thread.sleep(10_000)
-                } catch (_: InterruptedException) {
-                    wordsCancelled.countDown()
-                    throw UserFacingException(Failure.CANCELLED)
+                    words()
+                } finally {
+                    wordsEnded.countDown()
                 }
             }
         }
         val job = h.job()
         val running = async(Dispatchers.Default) { job.run() }
         try {
-            assertTrue(entered.await(10, TimeUnit.SECONDS))
-            running.cancel()
-            assertTrue(wordsCancelled.await(10, TimeUnit.SECONDS))
+            bothRun.await(10, TimeUnit.SECONDS)
+            if (cancel) running.cancel()
+            assertTrue(wordsEnded.await(10, TimeUnit.SECONDS))
             assertFalse(h.script.diarizers.single().closed)
             assertTrue(NativeBudget.isHeld)
         } finally {
@@ -1384,7 +1403,7 @@ class TranscriptionJobTest {
         }
         withTimeout(10_000) { running.join() }
         assertFalse(closedDuringCall.get())
-        assertEquals(JobEvent.Ended(JobOutcome.Cancelled), job.events.toList().last())
+        assertEquals(JobEvent.Ended(expected), job.events.toList().last())
         assertEquals(listOf(27_000L), h.storage.saved.map { it.doneMs })
         assertTrue(h.script.diarizers.single().closed)
         assertFalse(NativeBudget.isHeld)
