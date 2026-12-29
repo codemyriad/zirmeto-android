@@ -116,6 +116,10 @@ object RecordingResourceGuard {
         )
     }
 
+    /** True when a fresh sample passes the higher resume threshold. Heat has its own signal and is left out. */
+    fun hasRecovered(context: Context): Boolean =
+        !shouldBackOff(sample(context, thermalThrottled = false), currentlyConstrained = true)
+
     /**
      * Samples system resource state periodically on [scope] only while [recordingState] is
      * [RecordingState.Active], exposing the cached result as a [StateFlow] so inference hot paths

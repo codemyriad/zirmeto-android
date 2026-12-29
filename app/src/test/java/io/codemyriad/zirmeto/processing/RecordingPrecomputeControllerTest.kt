@@ -24,11 +24,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Verifies [RecordingPrecomputeController] policy, resource/pause/background/thermal/preemption yielding,
- * AAC skip, OOM suppression, and [ThermalMonitor] threshold using deterministic event gates (D88: zero sleeps).
+ * AAC skip, OOM suppression, low-memory retry, and [ThermalMonitor] threshold using deterministic event gates (D88: zero sleeps).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordingPrecomputeControllerTest {
@@ -50,6 +51,7 @@ class RecordingPrecomputeControllerTest {
         val busy = MutableStateFlow(false)
         val speech = MutableStateFlow<SpeechModel?>(SpeechModel.PARAKEET)
         val resourceConstrained = MutableStateFlow(initialResourceConstrained)
+        val memoryRecovered = AtomicBoolean(true)
         val controller = RecordingPrecomputeController(
             RecordingPrecomputeController.Parts(
                 scope = scope,
@@ -61,6 +63,7 @@ class RecordingPrecomputeControllerTest {
                 speechModel = speech,
                 deviceTotalRamBytes = { deviceTotalRamBytes },
                 resourceConstrained = resourceConstrained,
+                memoryRecovered = { memoryRecovered.get() },
                 onRecordingEnded = onRecordingEnded,
                 runPrecompute = run,
             ),
@@ -302,7 +305,7 @@ class RecordingPrecomputeControllerTest {
         h.controller.close()
     }
 
-    @Test fun lowMemorySuppressesRestartForSameRecordingButThermalAllowsResume() = runTest(UnconfinedTestDispatcher()) {
+    @Test fun lowMemoryBlocksRestartDuringCooldownButThermalAllowsResume() = runTest(UnconfinedTestDispatcher()) {
         val starts = AtomicInteger()
         val h = Harness(backgroundScope) { noteId, shouldContinue ->
             starts.incrementAndGet()
@@ -323,7 +326,7 @@ class RecordingPrecomputeControllerTest {
         assertEquals(1, starts.get())
         h.recording.value = active(noteId = "note-lm", elapsedMs = 2_000L)
         runCurrent()
-        assertEquals("LOW_MEMORY must suppress restart on same note", 1, starts.get())
+        assertEquals("LOW_MEMORY must block restart on same note during its cooldown", 1, starts.get())
 
         h.recording.value = active(noteId = "note-th")
         runCurrent()
@@ -333,6 +336,125 @@ class RecordingPrecomputeControllerTest {
         h.throttled.value = false
         runCurrent()
         assertEquals("Thermal yield must resume once unthrottled", 3, starts.get())
+        h.controller.close()
+    }
+
+    @Test fun eachLowMemoryStopDoublesTheCooldownUpToABoundAndTheNextRecordingStartsAgain() =
+        runTest(UnconfinedTestDispatcher()) {
+            val cooldown = RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS
+            val starts = AtomicInteger()
+            val h = Harness(backgroundScope) { _, _ ->
+                starts.incrementAndGet()
+                PrecomputeStopReason.LOW_MEMORY
+            }
+
+            h.recording.value = active(noteId = "first")
+            runCurrent()
+            listOf(1, 2, 4, 8, 16, 16).forEachIndexed { index, factor ->
+                advanceTimeBy(cooldown * factor)
+                assertEquals("No restart before cooldown ${index + 1} ends", index + 1, starts.get())
+                runCurrent()
+                assertEquals("Cooldown ${index + 1} must end with one restart", index + 2, starts.get())
+            }
+
+            h.recording.value = active(noteId = "second")
+            runCurrent()
+            assertEquals("Another recording must start without waiting", 8, starts.get())
+            advanceTimeBy(cooldown)
+            runCurrent()
+            assertEquals("Another recording must begin with the first cooldown", 9, starts.get())
+            h.controller.close()
+        }
+
+    @Test fun lowMemoryRetryWaitsForRecoveredMemoryAndAClearGuard() = runTest(UnconfinedTestDispatcher()) {
+        val cooldown = RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS
+        val starts = AtomicInteger()
+        val h = Harness(backgroundScope) { _, _ ->
+            if (starts.incrementAndGet() == 1) PrecomputeStopReason.LOW_MEMORY else awaitCancellation()
+        }
+
+        h.memoryRecovered.set(false)
+        h.recording.value = active()
+        runCurrent()
+        advanceTimeBy(cooldown + 10 * RecordingResourceGuard.SAMPLE_INTERVAL_MS)
+        runCurrent()
+        assertEquals("Memory below the resume threshold must block the retry", 1, starts.get())
+
+        h.resourceConstrained.value = true
+        h.memoryRecovered.set(true)
+        advanceTimeBy(RecordingResourceGuard.SAMPLE_INTERVAL_MS)
+        runCurrent()
+        assertEquals("A constrained guard must block the retry", 1, starts.get())
+
+        h.resourceConstrained.value = false
+        runCurrent()
+        assertEquals("The retry must start without a clock tick", 2, starts.get())
+        h.recording.value = active(elapsedMs = 2_000L)
+        advanceTimeBy(cooldown * 2)
+        runCurrent()
+        assertEquals("One cooldown must cause one restart", 2, starts.get())
+        h.controller.close()
+    }
+
+    @Test fun lowMemoryRetryRespectsPauseAndRecordingEnd() = runTest(UnconfinedTestDispatcher()) {
+        val cooldown = RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS
+        val starts = AtomicInteger()
+        val h = Harness(backgroundScope) { _, _ ->
+            starts.incrementAndGet()
+            PrecomputeStopReason.LOW_MEMORY
+        }
+
+        h.recording.value = active(noteId = "note-1")
+        runCurrent()
+        h.recording.value = active(noteId = "note-1", pause = RecordingPause.USER)
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals("A paused recording must not retry", 1, starts.get())
+        h.recording.value = active(noteId = "note-1")
+        runCurrent()
+        assertEquals("Resuming after the cooldown must retry", 2, starts.get())
+
+        h.recording.value = RecordingState.Idle
+        advanceTimeBy(cooldown * 2)
+        runCurrent()
+        assertEquals("An ended recording must not retry", 2, starts.get())
+        h.recording.value = active(noteId = "note-2")
+        runCurrent()
+        assertEquals("The next recording must start without waiting", 3, starts.get())
+        h.controller.close()
+    }
+
+    @Test fun lowMemoryCooldownReplacesTheShorterGuardCooldown() = runTest(UnconfinedTestDispatcher()) {
+        val cooldown = RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS
+        val starts = AtomicInteger()
+        // The guard trips while the worker is already ending with LOW_MEMORY.
+        val h = Harness(backgroundScope) { _, _ ->
+            starts.incrementAndGet()
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                PrecomputeStopReason.LOW_MEMORY
+            }
+        }
+
+        h.recording.value = active()
+        runCurrent()
+        h.resourceConstrained.value = true
+        runCurrent()
+        h.resourceConstrained.value = false
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals(2, starts.get())
+
+        h.resourceConstrained.value = true
+        runCurrent()
+        h.resourceConstrained.value = false
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals("The guard's cooldown must not shorten the second low-memory cooldown", 2, starts.get())
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals(3, starts.get())
         h.controller.close()
     }
 

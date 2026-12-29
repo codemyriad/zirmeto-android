@@ -874,6 +874,7 @@ class AppGraph(context: Context, val config: Config) {
                 speechModel = speech.state.map { it.selected },
                 deviceTotalRamBytes = ::deviceTotalRamBytes,
                 resourceConstrained = resourceConstrained,
+                memoryRecovered = { RecordingResourceGuard.hasRecovered(app) },
                 onRecordingEnded = { recordingLiveBoard.clear() },
                 runPrecompute = ::runRecordingPrecompute,
             ),

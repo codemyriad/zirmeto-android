@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Yields immediately on pause, backgrounding, thermal throttling, OOM/low memory, resource constraint, model switch,
  * preemption, or recording Stop without ever disturbing `OpusCapture`.
+ *
+ * `OUT_OF_MEMORY` ends precomputation for the rest of the recording. `LOW_MEMORY` only pauses it: each such stop in
+ * one recording doubles the cooldown, up to a bound, and the retry then waits until [Parts.memoryRecovered].
  */
 class RecordingPrecomputeController(
     private val parts: Parts,
@@ -53,6 +57,8 @@ class RecordingPrecomputeController(
         val deviceTotalRamBytes: () -> Long = { ParakeetSuggestion.MIN_TOTAL_BYTES },
         val resourceConstrained: StateFlow<Boolean> = MutableStateFlow(false),
         val resourceBackoffCooldownMs: Long = DEFAULT_RESOURCE_COOLDOWN_MS,
+        /** Fresh check of the resource guard's higher resume threshold; read only after a low-memory cooldown. */
+        val memoryRecovered: () -> Boolean,
         val onRecordingEnded: () -> Unit = {},
         val runPrecompute: suspend (noteId: String, shouldContinue: () -> Boolean) -> PrecomputeStopReason,
     )
@@ -82,6 +88,9 @@ class RecordingPrecomputeController(
     @Volatile private var failedCohereNoteId: String? = null
 
     @Volatile private var cooldownNoteId: String? = null
+
+    /** `LOW_MEMORY` stops of the recording [cooldownNoteId]; guarded by [cooldownLock]. */
+    private var lowMemoryStops = 0
 
     private val watcher: Job = parts.scope.launch {
         val inputs = combine(
@@ -182,8 +191,10 @@ class RecordingPrecomputeController(
                 } catch (_: CancellationException) {
                     PrecomputeStopReason.CANCELLED
                 }
-                if (reason == PrecomputeStopReason.OUT_OF_MEMORY || reason == PrecomputeStopReason.LOW_MEMORY) {
+                if (reason == PrecomputeStopReason.OUT_OF_MEMORY) {
                     suppressedNoteId = targetNote
+                } else if (reason == PrecomputeStopReason.LOW_MEMORY) {
+                    startResourceCooldown(targetNote, lowMemory = true)
                 } else if (reason == PrecomputeStopReason.DECODE_ERROR && targetModel == SpeechModel.COHERE_NANO) {
                     // Cohere replays from zero. Retrying on every elapsed-time tick repeats the same failing span.
                     failedCohereNoteId = targetNote
@@ -194,19 +205,22 @@ class RecordingPrecomputeController(
         }
     }
 
-    private fun startResourceCooldown(noteId: String) {
-        if (parts.resourceBackoffCooldownMs <= 0L) return
+    /** A [lowMemory] cooldown replaces a running one, because it can be longer and must also see memory recover. */
+    private fun startResourceCooldown(noteId: String, lowMemory: Boolean = false) {
+        if (!lowMemory && parts.resourceBackoffCooldownMs <= 0L) return
         synchronized(cooldownLock) {
-            if (cooldownNoteId == noteId && cooldownActive.value) return
+            if (!lowMemory && cooldownNoteId == noteId && cooldownActive.value) return
+            if (cooldownNoteId != noteId) lowMemoryStops = 0
+            val doublings = if (lowMemory) minOf(lowMemoryStops++, MAX_LOW_MEMORY_DOUBLINGS) else 0
             cooldownJob?.cancel()
             cooldownNoteId = noteId
             cooldownActive.value = true
             cooldownJob = parts.scope.launch {
-                delay(parts.resourceBackoffCooldownMs)
+                delay(parts.resourceBackoffCooldownMs shl doublings)
+                while (lowMemory && !parts.memoryRecovered()) delay(RecordingResourceGuard.SAMPLE_INTERVAL_MS)
                 synchronized(cooldownLock) {
-                    if (cooldownNoteId == noteId) {
-                        cooldownActive.value = false
-                    }
+                    // Cancelled under the same lock when another cooldown replaces this one.
+                    if (isActive) cooldownActive.value = false
                 }
             }
         }
@@ -217,6 +231,7 @@ class RecordingPrecomputeController(
             cooldownJob?.cancel()
             cooldownJob = null
             cooldownNoteId = null
+            lowMemoryStops = 0
             cooldownActive.value = false
         }
     }
@@ -250,5 +265,8 @@ class RecordingPrecomputeController(
     companion object {
         /** Cooldown before restarting precomputation after a resource-guard yield, preventing thrashing. */
         const val DEFAULT_RESOURCE_COOLDOWN_MS: Long = 30_000L
+
+        /** Bounds the low-memory cooldown to 16 times the first one: 8 minutes with the default. */
+        private const val MAX_LOW_MEMORY_DOUBLINGS = 4
     }
 }
