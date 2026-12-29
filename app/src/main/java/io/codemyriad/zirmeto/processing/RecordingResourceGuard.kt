@@ -117,7 +117,8 @@ object RecordingResourceGuard {
     }
 
     /** True when [snapshot] passes the higher resume threshold. */
-    fun hasRecovered(snapshot: RecordingResourceSnapshot): Boolean = !shouldBackOff(snapshot, currentlyConstrained = true)
+    fun hasRecovered(snapshot: RecordingResourceSnapshot): Boolean =
+        !shouldBackOff(snapshot, currentlyConstrained = true)
 
     /**
      * Samples system resource state periodically on [scope] only while [recordingState] is

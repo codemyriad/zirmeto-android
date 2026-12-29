@@ -874,10 +874,7 @@ class AppGraph(context: Context, val config: Config) {
                 speechModel = speech.state.map { it.selected },
                 deviceTotalRamBytes = ::deviceTotalRamBytes,
                 resourceConstrained = resourceConstrained,
-                // Heat has its own signal.
-                memoryRecovered = {
-                    RecordingResourceGuard.hasRecovered(RecordingResourceGuard.sample(app, thermalThrottled = false))
-                },
+                memoryRecovered = ::recordingMemoryRecovered,
                 onRecordingEnded = { recordingLiveBoard.clear() },
                 runPrecompute = ::runRecordingPrecompute,
             ),
@@ -890,6 +887,10 @@ class AppGraph(context: Context, val config: Config) {
         val manager = app.getSystemService(ActivityManager::class.java) ?: return 0L
         return ActivityManager.MemoryInfo().also(manager::getMemoryInfo).totalMem
     }
+
+    /** Leaves heat out: it has its own signal. */
+    private fun recordingMemoryRecovered(): Boolean =
+        RecordingResourceGuard.hasRecovered(RecordingResourceGuard.sample(app, thermalThrottled = false))
 
     private fun preemptRecordingPrecompute() {
         recordingPrecompute.get()?.preempt()
