@@ -10,7 +10,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 ### Changed
 
-- Parakeet Ultra transcripts with speakers are ready sooner on phones with six or more cores. The app now finds the speakers of each passage while it recognizes the words, instead of after them.
+- Transcripts with speakers are ready sooner on most phones. The app now recognizes words and finds speakers at the same time, instead of in turns.
 
 ## [1.0.1] - 2026-12-28
 

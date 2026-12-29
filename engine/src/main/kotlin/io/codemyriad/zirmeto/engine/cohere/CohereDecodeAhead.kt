@@ -29,7 +29,7 @@ private class Decoded<T>(val value: T?, val ready: Boolean)
 
 /**
  * While the caller labels and checkpoints window N, the single decoder can work on the windows after it. One speaker
- * call covers several windows, so one window ahead would leave the decoder idle. Each window rechecks the hardware on
+ * call covers several windows, so one window ahead would leave the decoder idle. Each window rechecks the phone on
  * the decoder thread before the next one starts. Keep every callback on the caller. A failure ahead is only observed
  * after the checkpoints of the windows before it. Never interrupt a file read or close the native session mid-call.
  */
@@ -141,14 +141,14 @@ internal fun <T> Future<T>.awaitDecoder(abandon: () -> Unit = {}): T {
 internal class CohereDecodeSession(
     openDecoder: () -> NativeWordDecoder,
     private val cancellationJob: Job?,
-    private val accelerated: (() -> Boolean)?,
+    private val mayDecodeAhead: (() -> Boolean)?,
 ) : AutoCloseable {
     private val decoder = lazy(openDecoder)
     private var ready = false
 
     @Volatile private var abandoned = false
 
-    val worker = accelerated?.let {
+    val worker = mayDecodeAhead?.let {
         val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "zirmeto-cohere") }
         // A cache hit must not reuse a signal from a previous segment.
         CohereDecodeAhead(executor, { ready.also { ready = false } }, ::abandon)
@@ -176,8 +176,8 @@ internal class CohereDecodeSession(
             CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-        // The decoder thread reads its own hardware status, and uses it before the next window.
-        ready = accelerated?.invoke() == true && timed.complete
+        // The decoder thread asks for itself, and uses the answer before the next window.
+        ready = mayDecodeAhead?.invoke() == true && timed.complete
         return CohereDecode(timed.words.map { it.word }, timed.complete, elapsedMs)
     }
 

@@ -28,7 +28,7 @@ internal fun speakerThreads(soc: String, charging: Boolean, saver: Boolean, cool
     return if (canUseMoreCpu && soc in measuredChips) FAST_THREADS else 2
 }
 
-// Parakeet and the speaker model each keep only a few cores busy, so a long job ends sooner when they work on the same
+// The speech model and the speaker model each keep only a few cores busy, so a long job ends sooner when they work on the same
 // window at once. That took about a third more processor time than in turns on two phones, so battery saver and a
 // very hot phone keep them in turns. Low memory does too.
 internal fun speakersDuringWords(context: Context): Boolean {

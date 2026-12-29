@@ -342,7 +342,7 @@ class CohereFinalPipelineTest {
 
         var firstRef: CohereFinalRecognizer? = null
         val first = CohereFinalRecognizer(
-            accelerated = if (ahead) ({ true }) else null,
+            mayDecodeAhead = if (ahead) ({ true }) else null,
             openDecoder = {
                 val decoderThread = Thread.currentThread()
                 assertEquals(ahead, decoderThread !== owner)
@@ -409,7 +409,7 @@ class CohereFinalPipelineTest {
         // Resume from checkpoint: group 0 is skipped, only group 1 is decoded, and final result matches full run.
         val resumedDecodes = AtomicInteger(0)
         val resumed = CohereFinalRecognizer(
-            accelerated = if (ahead) ({ true }) else null,
+            mayDecodeAhead = if (ahead) ({ true }) else null,
             openDecoder = { remaining ->
                 object : NativeWordDecoder {
                     override fun decode(

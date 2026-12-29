@@ -1315,6 +1315,14 @@ class TranscriptionJobTest {
         assertEquals(0L to 1L, turns.script.besideWords.get() to together.script.besideWords.get())
     }
 
+    @Test fun cohereOpensTheSpeakerModelForSharedCoresToo() = runBlocking {
+        for (together in listOf(false, true)) {
+            val h = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L, together = together)
+            assertEquals(JobOutcome.Done, h.run().first)
+            assertEquals(if (together) 1L else 0L, h.script.besideWords.get())
+        }
+    }
+
     @Test fun thePolicyMayChangeBetweenWindows() = runBlocking {
         val expected = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
         val h = Harness(together = true)
