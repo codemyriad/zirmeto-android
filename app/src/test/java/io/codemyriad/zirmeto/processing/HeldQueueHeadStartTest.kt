@@ -100,7 +100,13 @@ class HeldQueueHeadStartTest {
         val platform = FakePlatform()
         val visibility = FakeVisibility().apply { state.value = true }
         val hooks = AppGraph.ProcessingHooks(
-            jobs = { app -> ProcessingJobFactory { id -> BudgetedJob(FakeJob(id, app).also { claimed.complete(it) }) } },
+            jobs = { app ->
+                ProcessingJobFactory { id ->
+                    val job = FakeJob(id, app)
+                    claimed.complete(job)
+                    BudgetedJob(job)
+                }
+            },
             starter = { app ->
                 ServiceStarter {
                     app.processing.drain()
@@ -137,7 +143,8 @@ class HeldQueueHeadStartTest {
         val id = notes.createRecording("Waiting", 1_000, "opus")
         fixture.copyTo(File(paths.note(id), "capture.opus"))
         assertTrue(notes.finishRecording(id, DURATION_MS))
-        assertEquals(TranscribeOutcome.Queued(changed = true), coordinator.transcribe(id, origin = StartOrigin.AUTOMATIC))
+        val outcome = coordinator.transcribe(id, origin = StartOrigin.AUTOMATIC)
+        assertEquals(TranscribeOutcome.Queued(changed = true), outcome)
         withTimeout(TIMEOUT_MS) { coordinator.hasForegroundWork.first { it } }
         return id
     }
