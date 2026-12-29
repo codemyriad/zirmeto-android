@@ -207,6 +207,14 @@ class ProcessingCoordinator internal constructor(private val graph: AppGraph, pr
         .map { it.running != null || it.queue.isNotEmpty() || it.downloading }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
+    /**
+     * True while a saved-audio transcription or a model download runs or is about to. Notes that wait under a hold do
+     * not count: nothing runs for them, so a new recording can still be transcribed early.
+     */
+    val blocksHeadStart: StateFlow<Boolean> = state
+        .map { it.running != null || it.downloading || (it.hold == null && it.queue.isNotEmpty()) }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
     /** True until the queue loads and while any saved-audio transcription or model download owns foreground processing budget. */
     val blocksSummaries: StateFlow<Boolean> = state
         .map { it.loading || it.running != null || it.downloading || (it.hold == null && it.queue.isNotEmpty()) }

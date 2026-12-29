@@ -61,6 +61,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * The queue of architecture 5.2-5.6 over the real AppGraph, JobRepository and Room on Robolectric, with a fake job
  * runner: each claim gets a [FakeJob] that the test ends.
  */
+@Suppress("LargeClass") // one test per queue rule
 @RunWith(RobolectricTestRunner::class)
 class ProcessingCoordinatorTest {
     @get:Rule(order = Int.MIN_VALUE)
@@ -203,10 +204,12 @@ class ProcessingCoordinatorTest {
         withTimeout(TIMEOUT_MS) {
             coordinator.blocksSummaries.first { !it }
             coordinator.hasForegroundWork.first { it }
+            coordinator.blocksHeadStart.first { !it }
         }
 
         coordinator.continueQueue()
         assertEquals(b, job(1).noteId)
+        withTimeout(TIMEOUT_MS) { coordinator.blocksHeadStart.first { it } }
         assertNull(graph.settings.queueHold.first())
     }
 
@@ -544,9 +547,15 @@ class ProcessingCoordinatorTest {
         assertEquals("every screen shows Paused at once", JobState.PAUSED, row.state)
         assertEquals(PauseReason.SYSTEM, row.pauseReason)
         assertEquals("the row has the numbers of the saved checkpoint", 28_000L, row.doneMs)
+        // The stopped job has not ended yet, so early transcription still waits.
+        withTimeout(TIMEOUT_MS) {
+            coordinator.state.first { it.hold == QueueHold.SYSTEM && it.running?.noteId == a }
+            coordinator.blocksHeadStart.first { it }
+        }
 
         first.finish(JobOutcome.Paused(PauseReason.SYSTEM))
         coordinator.awaitIdle()
+        withTimeout(TIMEOUT_MS) { coordinator.blocksHeadStart.first { !it } }
         assertEquals(JobState.QUEUED, catalogue().jobs.job(b)?.state)
         assertEquals(1, created.size)
 

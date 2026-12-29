@@ -383,6 +383,7 @@ class AppGraph(context: Context, val config: Config) {
     }
     private val thermalHolder = lazy<ThermalMonitor> { config.processing.thermal ?: AndroidThermalMonitor(app) }
     private val foregroundBusy = MutableStateFlow(false)
+    private val headStartBlocked = MutableStateFlow(false)
     private val recordingPrecompute = AtomicReference<RecordingPrecomputeController?>(null)
     internal val recordingLiveBoard = RecordingLiveBoard()
 
@@ -812,6 +813,13 @@ class AppGraph(context: Context, val config: Config) {
         val coordinator = ProcessingCoordinator(this, parts)
         created.set(coordinator)
         appScope.launch { coordinator.hasForegroundWork.collect { foregroundBusy.value = it } }
+        appScope.launch {
+            coordinator.blocksHeadStart.collect { blocked ->
+                headStartBlocked.value = blocked
+                // The recorder worker keeps the native budget while it waits for bytes, so it must be woken to stop.
+                if (blocked) recorderLivePrecompute.get()?.preempt()
+            }
+        }
         bindRunningJobCanceller { noteId -> coordinator.cancelAndJoin(noteId) }
         return coordinator
     }
@@ -862,7 +870,7 @@ class AppGraph(context: Context, val config: Config) {
                 transcriptionMode = settings.transcriptionModeResolution,
                 visible = visibility.visible,
                 throttled = thermalHolder.value.throttled,
-                foregroundBusy = foregroundBusy,
+                foregroundBusy = headStartBlocked,
                 speechModel = speech.state.map { it.selected },
                 deviceTotalRamBytes = ::deviceTotalRamBytes,
                 resourceConstrained = resourceConstrained,
@@ -909,7 +917,7 @@ class AppGraph(context: Context, val config: Config) {
             )
         val decision = TranscriptionMode.evaluate(
             rawMode = if (parsedMode.fellBackToDefault) null else parsedMode.mode.canonical,
-            hasForegroundSavedJob = foregroundBusy.value,
+            hasForegroundSavedJob = headStartBlocked.value,
             manualTranscribeRequested = false,
             platformSupportsPrecompute = ramOk,
         )
@@ -1066,7 +1074,7 @@ class AppGraph(context: Context, val config: Config) {
     }
 
     private fun isRecorderPrecomputeAllowed(): Boolean =
-        !foregroundBusy.value && !thermalHolder.value.throttled.value && !isPhoneRecording()
+        !headStartBlocked.value && !thermalHolder.value.throttled.value && !isPhoneRecording()
 
     private class LivePrecomputeHandle(
         private val precomputer: RecorderLivePrecomputer,
