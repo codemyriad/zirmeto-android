@@ -116,9 +116,8 @@ object RecordingResourceGuard {
         )
     }
 
-    /** True when a fresh sample passes the higher resume threshold. Heat has its own signal and is left out. */
-    fun hasRecovered(context: Context): Boolean =
-        !shouldBackOff(sample(context, thermalThrottled = false), currentlyConstrained = true)
+    /** True when [snapshot] passes the higher resume threshold. */
+    fun hasRecovered(snapshot: RecordingResourceSnapshot): Boolean = !shouldBackOff(snapshot, currentlyConstrained = true)
 
     /**
      * Samples system resource state periodically on [scope] only while [recordingState] is

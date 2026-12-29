@@ -272,6 +272,9 @@ class RecordingPrecomputeControllerTest {
         h.recording.value = active(noteId = "note-1", pause = null, elapsedMs = 5_000L)
         runCurrent()
         assertEquals(1, starts.get())
+        advanceTimeBy(RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS * 32)
+        runCurrent()
+        assertEquals("OUT_OF_MEMORY must not end like a cooldown", 1, starts.get())
 
         h.recording.value = RecordingState.Idle
         runCurrent()
@@ -455,6 +458,75 @@ class RecordingPrecomputeControllerTest {
         advanceTimeBy(cooldown)
         runCurrent()
         assertEquals(3, starts.get())
+        h.controller.close()
+    }
+
+    @Test fun everyMemoryYieldAfterALowMemoryStopDoublesTheCooldown() = runTest(UnconfinedTestDispatcher()) {
+        val cooldown = RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS
+        val starts = AtomicInteger()
+        // The second run yields to its own sampler while the guard is clear. Its model is closed, so memory looks recovered.
+        val h = Harness(backgroundScope) { _, _ ->
+            when (starts.incrementAndGet()) {
+                1 -> PrecomputeStopReason.LOW_MEMORY
+                2 -> PrecomputeStopReason.YIELDED
+                else -> awaitCancellation()
+            }
+        }
+
+        h.recording.value = active()
+        runCurrent()
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals(2, starts.get())
+        h.recording.value = active(elapsedMs = 2_000L)
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals("A yield without a guard trip must wait for the second cooldown", 2, starts.get())
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals(3, starts.get())
+
+        h.resourceConstrained.value = true
+        runCurrent()
+        h.resourceConstrained.value = false
+        advanceTimeBy(cooldown * 3)
+        runCurrent()
+        assertEquals("A guard trip must wait for the third cooldown", 3, starts.get())
+        advanceTimeBy(cooldown)
+        runCurrent()
+        assertEquals(4, starts.get())
+        h.controller.close()
+    }
+
+    @Test fun screenOffAndHeatAfterALowMemoryStopResumeWithoutACooldown() = runTest(UnconfinedTestDispatcher()) {
+        val starts = AtomicInteger()
+        val h = Harness(backgroundScope) { _, _ ->
+            if (starts.incrementAndGet() == 1) {
+                PrecomputeStopReason.LOW_MEMORY
+            } else {
+                try {
+                    awaitCancellation()
+                } catch (_: CancellationException) {
+                    PrecomputeStopReason.YIELDED
+                }
+            }
+        }
+
+        h.recording.value = active()
+        runCurrent()
+        advanceTimeBy(RecordingPrecomputeController.DEFAULT_RESOURCE_COOLDOWN_MS)
+        runCurrent()
+        assertEquals(2, starts.get())
+        h.visible.value = false
+        runCurrent()
+        h.visible.value = true
+        runCurrent()
+        assertEquals("Screen on must resume at once", 3, starts.get())
+        h.throttled.value = true
+        runCurrent()
+        h.throttled.value = false
+        runCurrent()
+        assertEquals("Cooling down must resume at once", 4, starts.get())
         h.controller.close()
     }
 

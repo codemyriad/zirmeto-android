@@ -39,7 +39,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * preemption, or recording Stop without ever disturbing `OpusCapture`.
  *
  * `OUT_OF_MEMORY` ends precomputation for the rest of the recording. `LOW_MEMORY` only pauses it: each such stop in
- * one recording doubles the cooldown, up to a bound, and the retry then waits until [Parts.memoryRecovered].
+ * one recording doubles the cooldown, up to a bound, and the retry then waits until [Parts.memoryRecovered]. After the
+ * first one, a yield to the resource guard or to the worker's own sampler counts too: both see pressure before the OS.
  */
 class RecordingPrecomputeController(
     private val parts: Parts,
@@ -89,8 +90,8 @@ class RecordingPrecomputeController(
 
     @Volatile private var cooldownNoteId: String? = null
 
-    /** `LOW_MEMORY` stops of the recording [cooldownNoteId]; guarded by [cooldownLock]. */
-    private var lowMemoryStops = 0
+    /** Memory stops of the recording [cooldownNoteId], from its first `LOW_MEMORY` on; written under [cooldownLock]. */
+    @Volatile private var lowMemoryStops = 0
 
     private val watcher: Job = parts.scope.launch {
         val inputs = combine(
@@ -191,6 +192,9 @@ class RecordingPrecomputeController(
                 } catch (_: CancellationException) {
                     PrecomputeStopReason.CANCELLED
                 }
+                // Nobody asked for the stop, so the worker's own sampler did. Closing the model already freed its memory.
+                val yieldedByItself = allowed.get() && parts.visible.value && !parts.throttled.value
+                val yieldedForMemory = yieldedByItself && lowMemoryStops > 0
                 if (reason == PrecomputeStopReason.OUT_OF_MEMORY) {
                     suppressedNoteId = targetNote
                 } else if (reason == PrecomputeStopReason.LOW_MEMORY) {
@@ -198,26 +202,32 @@ class RecordingPrecomputeController(
                 } else if (reason == PrecomputeStopReason.DECODE_ERROR && targetModel == SpeechModel.COHERE_NANO) {
                     // Cohere replays from zero. Retrying on every elapsed-time tick repeats the same failing span.
                     failedCohereNoteId = targetNote
-                } else if (reason == PrecomputeStopReason.YIELDED && parts.resourceConstrained.value) {
+                } else if (reason == PrecomputeStopReason.YIELDED && (parts.resourceConstrained.value || yieldedForMemory)) {
                     startResourceCooldown(targetNote)
                 }
             }
         }
     }
 
-    /** A [lowMemory] cooldown replaces a running one, because it can be longer and must also see memory recover. */
+    /**
+     * The first [lowMemory] cooldown replaces a running one, because it must also see memory recover. Later stops of the
+     * same recording use the low-memory cooldown too, except for heat, and count once each.
+     */
     private fun startResourceCooldown(noteId: String, lowMemory: Boolean = false) {
         if (!lowMemory && parts.resourceBackoffCooldownMs <= 0L) return
         synchronized(cooldownLock) {
-            if (!lowMemory && cooldownNoteId == noteId && cooldownActive.value) return
             if (cooldownNoteId != noteId) lowMemoryStops = 0
-            val doublings = if (lowMemory) minOf(lowMemoryStops++, MAX_LOW_MEMORY_DOUBLINGS) else 0
+            val afterLowMemory = lowMemoryStops > 0
+            val cooling = cooldownNoteId == noteId && cooldownActive.value
+            if (cooling && (afterLowMemory || !lowMemory)) return
+            val forMemory = lowMemory || (afterLowMemory && !parts.throttled.value)
+            val doublings = if (forMemory) minOf(lowMemoryStops++, MAX_LOW_MEMORY_DOUBLINGS) else 0
             cooldownJob?.cancel()
             cooldownNoteId = noteId
             cooldownActive.value = true
             cooldownJob = parts.scope.launch {
                 delay(parts.resourceBackoffCooldownMs shl doublings)
-                while (lowMemory && !parts.memoryRecovered()) delay(RecordingResourceGuard.SAMPLE_INTERVAL_MS)
+                while (forMemory && !parts.memoryRecovered()) delay(RecordingResourceGuard.SAMPLE_INTERVAL_MS)
                 synchronized(cooldownLock) {
                     // Cancelled under the same lock when another cooldown replaces this one.
                     if (isActive) cooldownActive.value = false

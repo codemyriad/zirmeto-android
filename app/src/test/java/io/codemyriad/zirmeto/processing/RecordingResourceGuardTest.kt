@@ -111,8 +111,10 @@ class RecordingResourceGuardTest {
         )
         assertFalse(RecordingResourceGuard.shouldBackOff(betweenThresholds, currentlyConstrained = false))
         assertTrue(RecordingResourceGuard.shouldBackOff(betweenThresholds, currentlyConstrained = true))
+        assertFalse(RecordingResourceGuard.hasRecovered(betweenThresholds))
 
         val recoveredThreshold = betweenThresholds.copy(availableRamBytes = threshold * 2L)
         assertFalse(RecordingResourceGuard.shouldBackOff(recoveredThreshold, currentlyConstrained = true))
+        assertTrue(RecordingResourceGuard.hasRecovered(recoveredThreshold))
     }
 }
