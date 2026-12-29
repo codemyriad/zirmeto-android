@@ -116,6 +116,10 @@ object RecordingResourceGuard {
         )
     }
 
+    /** True when [snapshot] passes the higher resume threshold. */
+    fun hasRecovered(snapshot: RecordingResourceSnapshot): Boolean =
+        !shouldBackOff(snapshot, currentlyConstrained = true)
+
     /**
      * Samples system resource state periodically on [scope] only while [recordingState] is
      * [RecordingState.Active], exposing the cached result as a [StateFlow] so inference hot paths
