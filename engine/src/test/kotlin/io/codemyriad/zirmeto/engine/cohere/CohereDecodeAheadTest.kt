@@ -16,6 +16,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class CohereDecodeAheadTest {
@@ -65,6 +66,22 @@ class CohereDecodeAheadTest {
         assertEquals((0..7).toList(), decoded)
         // Window 2 loses the hardware: 3 waits for the caller, then the rest runs ahead again.
         assertEquals(listOf(3, 3, 3, 8, 8, 8, 8, 8), seen)
+    }
+
+    @Test
+    fun anAcceleratorThatReportsEachResultOnceKeepsTheWindowsAhead() {
+        val encoded = AtomicBoolean()
+        val decoded = AtomicInteger()
+        withExecutor(mayStart = { encoded.getAndSet(false) }) { worker ->
+            processCohereWindows(0..3, worker, checkActive = {}, prepare = {
+                decoded.incrementAndGet()
+                encoded.set(true)
+                it
+            }) { _, _ ->
+                worker.executor.submit {}.get(10, TimeUnit.SECONDS)
+                assertEquals(4, decoded.get())
+            }
+        }
     }
 
     @Test
@@ -303,9 +320,32 @@ class CohereDecodeAheadTest {
     }
 
     @Test
+    fun aPhoneThatStopsAllowingOverlapInAPauseDecodesTheNextPhraseOnlyWhileTheReaderWaits() {
+        val allowed = AtomicBoolean(true)
+        withExecutor(mayStart = { allowed.get() }) { worker ->
+            track(worker).use { track ->
+                hear(0)
+                track.readOn { false }
+                worker.settle()
+                assertEquals(1, decoded.get())
+                // The decoder has nothing to do while the reader goes through a pause.
+                allowed.set(false)
+                hear(1)
+                track.readOn { false }
+                worker.settle()
+                assertEquals(1, decoded.get())
+                // The first call publishes the phrase from before the pause.
+                repeat(2) { track.readOn { true } }
+                assertEquals(2, decoded.get())
+            }
+        }
+        assertEquals(listOf(0L, 1L), published)
+    }
+
+    @Test
     fun aPhoneThatDoesNotOverlapDecodesOnlyWhileTheReaderWaits() {
         val asked = AtomicInteger()
-        // Only the first answer counts before a phrase is done. A later yes must not decode the second phrase first.
+        // After a phrase that had to wait, a later yes must not decode the second phrase first.
         withExecutor(ready = { false }, mayStart = { asked.getAndIncrement() > 0 }) { worker ->
             track(worker).use { track ->
                 repeat(3) {
@@ -344,7 +384,7 @@ class CohereDecodeAheadTest {
     private fun withExecutor(
         ready: () -> Boolean = { true },
         abandon: () -> Unit = {},
-        mayStart: () -> Boolean = { false },
+        mayStart: () -> Boolean = { true },
         block: (CohereDecodeAhead) -> Unit,
     ) {
         val executor = Executors.newSingleThreadExecutor()

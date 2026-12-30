@@ -495,7 +495,8 @@ class TranscriptionJob(
                 if (count > 0) skippingPrefix = false
                 checkActive()
                 run.encoder?.let { writing { it.accept(samples, count) } }
-                recognizer.accept(samples, count)
+                // It uses work files, and can recognize and find speakers here: only the read itself gives OPEN.
+                writing { recognizer.accept(samples, count) }
                 val stopping = stopReason.get() != null
                 // No checkpoint before the first window is done: a stop then leaves none ("Paused before any words").
                 val progressed = recognizer.doneMs > maxOf(run.previousSaved, 0L)

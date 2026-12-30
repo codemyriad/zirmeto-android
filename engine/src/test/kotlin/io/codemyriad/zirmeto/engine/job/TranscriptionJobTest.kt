@@ -535,6 +535,13 @@ class TranscriptionJobTest {
         assertFalse(NativeBudget.isHeld)
     }
 
+    @Test fun aWorkFileFailureWhileRecognizingDuringTheReadIsASaveFailureNotAnOpenOne() = runBlocking {
+        val h = Harness()
+        h.script.beforeDecode = { throw IOException("Read error") }
+        assertEquals(JobOutcome.Failed(JobFailure.Processing(Failure.SAVE)), h.run().first)
+        assertFalse(NativeBudget.isHeld)
+    }
+
     @Test fun anErrorThatIsNotOutOfMemoryStillClosesTheEvents() = runBlocking {
         val h = Harness()
         h.script.beforeDecode = { throw NotImplementedError("native library missing") }

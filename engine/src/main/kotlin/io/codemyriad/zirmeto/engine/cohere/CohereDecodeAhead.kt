@@ -17,23 +17,24 @@ import java.util.concurrent.TimeUnit
 /** One worker per batch, owned by its decoder. The calling thread still owns speaker and checkpoint state. */
 class CohereDecodeAhead internal constructor(
     internal val executor: ExecutorService,
+    /** True once after a complete decode. */
     internal val takeReady: () -> Boolean,
     internal val abandon: () -> Unit,
-    /** Whether the first window can go ahead of a caller that still reads the track. Asked on the decoder thread. */
-    internal val mayStart: () -> Boolean = { false },
+    /** Whether the phone allows a window ahead of the caller now. Asked on the decoder thread as each window starts. */
+    internal val mayStart: () -> Boolean,
 )
 
 /** Windows decoded ahead: enough for the longest speaker call, and a bounded amount of audio (15 s each). */
 internal const val COHERE_WINDOWS_AHEAD = 4
 
-/** [value] is null when a window was not decoded ahead. [ready] tells if the next one can be. */
+/** [value] is null when a window was not decoded ahead. [ready] tells if the next one can be, when the phone agrees. */
 private class Decoded<T>(val value: T?, val ready: Boolean)
 
 /**
  * While the caller labels and checkpoints window N, the single decoder can work on the windows after it. One speaker
- * call covers several windows, so one window ahead would leave the decoder idle. Each window rechecks the phone on
- * the decoder thread before the next one starts. Keep every callback on the caller. A failure ahead is only observed
- * after the checkpoints of the windows before it. Never interrupt a file read or close the native session mid-call.
+ * call covers several windows, so one window ahead would leave the decoder idle. Each window checks the phone on the
+ * decoder thread as it starts. Keep every callback on the caller. A failure ahead is only observed after the
+ * checkpoints of the windows before it. Never interrupt a file read or close the native session mid-call.
  */
 @Suppress("LongParameterList") // The windows of a track that was already started while it was read.
 internal fun <T : Any> processCohereWindows(
@@ -62,14 +63,15 @@ internal fun <T : Any> processCohereWindows(
     }
 }
 
-/** The decoder's queue. The caller owns [queue]; only the decoder thread uses [started] and [ready]. */
+/** The decoder's queue. The caller owns [queue]; only the decoder thread uses [ready]. */
 internal class CohereWindowsAhead<T : Any>(
     private val worker: CohereDecodeAhead,
     private val prepare: (Int) -> T,
 ) {
     private val queue = ArrayDeque<Future<Decoded<T>>>()
-    private var started = false
-    private var ready = false
+
+    /** False after a window that was skipped or not complete. Before the first window only the phone decides. */
+    private var ready = true
 
     /**
      * True when the decoder is done with the first queued window: it decoded it, or the phone did not allow that
@@ -118,13 +120,14 @@ internal class CohereWindowsAhead<T : Any>(
 
     private fun submit(index: Int, speculative: Boolean): Future<Decoded<T>> = worker.executor.submit(
         Callable {
-            // Before the first window there is no result to go by. Ask only once: after a skipped window all are skipped.
-            if (speculative && !started) ready = worker.mayStart()
-            started = true
-            if (speculative && !ready) {
+            // Ask now: a caller that still reads the track can queue this window long after the last one ended. Ask for
+            // every window, also when the answer is not used: an accelerator reports each result only once.
+            val mayGoAhead = worker.mayStart() && ready
+            // After a skipped window all are skipped, until the caller waits for one.
+            ready = false
+            if (speculative && !mayGoAhead) {
                 Decoded<T>(null, ready = false)
             } else {
-                ready = false
                 val value = prepare(index)
                 ready = worker.takeReady()
                 Decoded(value, ready)
@@ -157,7 +160,7 @@ internal fun <T> Future<T>.awaitDecoder(abandon: () -> Unit = {}): T {
 internal class CohereDecodeSession(
     openDecoder: () -> NativeWordDecoder,
     private val cancellationJob: Job?,
-    private val mayDecodeAhead: (() -> Boolean)?,
+    mayDecodeAhead: (() -> Boolean)?,
 ) : AutoCloseable {
     private val decoder = lazy(openDecoder)
     private var ready = false
@@ -192,8 +195,7 @@ internal class CohereDecodeSession(
             CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-        // The decoder thread asks for itself, and uses the answer before the next window.
-        ready = mayDecodeAhead?.invoke() == true && timed.complete
+        ready = timed.complete
         return CohereDecode(timed.words.map { it.word }, timed.complete, elapsedMs)
     }
 
