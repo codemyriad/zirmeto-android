@@ -620,6 +620,38 @@ class TranscriptionJobTest {
         assertTrue("$wholeRecord\n$resumedRecord", sameJson(wholeRecord, resumedRecord))
     }
 
+    /** AudioDecoder reads a damaged m4a again, and gives empty blocks for the audio that it passed on before. */
+    @Test fun aStopWhileTheDecoderReadsTheFileAgainKeepsTheProgress() = runBlocking {
+        val whole = Harness(source = "source.mp3").also { assertEquals(JobOutcome.Done, it.run().first) }
+        val h = Harness(source = "source.mp3")
+        val first = h.job()
+        val given = 40_000L * Limits.ASR_RATE / 1000
+        var continuedAfterStop = false
+        h.audioOverride = object : AudioSource {
+            override fun stream(
+                file: File,
+                startSample: Long,
+                onSamples: (FloatArray, Int) -> Unit,
+                onProgress: (Long, Long?) -> Unit,
+            ): Long {
+                FakeAudio(40_000L).stream(file, startSample, onSamples, onProgress)
+                onSamples(FloatArray(0), 0)
+                first.stop(PauseReason.USER)
+                onSamples(FloatArray(0), 0)
+                continuedAfterStop = true
+                return 40_000L
+            }
+        }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+        assertFalse("An empty block must be enough to stop", continuedAfterStop)
+        assertEquals("No audio twice", given, h.storage.saved.last().positionSamples)
+
+        h.audioOverride = null
+        assertEquals(JobOutcome.Done, h.run().first)
+        assertEquals(given, h.audioSource.starts.last())
+        assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+    }
+
     @Test fun stopDuringRecognizerReplayKeepsTheExistingCheckpoint() = runBlocking {
         val h = Harness(source = "source.mp3")
         val first = h.job()

@@ -47,7 +47,8 @@ class AudioDecoder(
 ) {
     /**
      * [onSamples] receives borrowed 16 kHz mono buffers on the calling thread; consume or copy
-     * them before returning. [onProgress] reports source milliseconds read and optional duration.
+     * them before returning. An empty one only lets the receiver stop, while a file is read again.
+     * [onProgress] reports source milliseconds read and optional duration.
      * The returned PCM remains available for speaker identification and document creation.
      */
     fun decode(uri: Uri, onSamples: (FloatArray, Int) -> Unit = { _, _ -> },
@@ -294,6 +295,9 @@ class AudioDecoder(
                                             position.passed(firstFrame + playableFrames)
                                             onProgress(position.count * 1000L / sampleRate, durationUs?.div(1000))
                                             passingOn = false
+                                        } else if (codecUse.replays > 0) {
+                                            // Passed on before the replay. The receiver can stop here too.
+                                            onSamples(NOTHING, 0)
                                         }
                                         offset += frames * sampleBytes * channels
                                     }
@@ -384,6 +388,8 @@ class AudioDecoder(
     }
 
     private companion object {
+        val NOTHING = FloatArray(0)
+
         /** False sends every AAC packet to the decoder in its own buffer again. */
         const val BATCH_AAC = true
 

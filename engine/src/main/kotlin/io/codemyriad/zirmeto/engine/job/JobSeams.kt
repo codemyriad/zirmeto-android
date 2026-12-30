@@ -182,8 +182,9 @@ typealias ExtractedPrint = Pair<FloatArray, Double>
 interface AudioSource {
     /**
      * Streams [file] from [startSample] on: [onSamples] receives borrowed blocks (consume or copy them before
-     * returning) and [onProgress] the source milliseconds read and the duration when the container tells it. Returns
-     * the decoded duration in milliseconds. Throws UserFacingException for unreadable, empty or too long audio.
+     * returning) and [onProgress] the source milliseconds read and the duration when the container tells it. An empty
+     * block has no audio: it lets the receiver stop while the decoder reads audio again that it has given already.
+     * Returns the decoded duration in milliseconds. Throws UserFacingException for unreadable, empty or too long audio.
      */
     fun stream(
         file: File,
