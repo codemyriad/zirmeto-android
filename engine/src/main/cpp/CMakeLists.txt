@@ -19,7 +19,8 @@ target_link_libraries(zirmeto_opus PRIVATE opus)
 target_compile_features(zirmeto_opus PRIVATE cxx_std_17)
 target_link_options(zirmeto_opus PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined" "-Wl,--exclude-libs,ALL")
 
-# The app's own recordings are decoded by a fixed-point libopus in a library of its own.
+# The app's own recordings and mono Ogg Opus files from other writers are decoded by a fixed-point libopus in a
+# library of its own.
 add_subdirectory(opus-decoder)
 
 # Read the process architecture/HWCAP without loading any model runtime. Supported on both packaged ABIs.

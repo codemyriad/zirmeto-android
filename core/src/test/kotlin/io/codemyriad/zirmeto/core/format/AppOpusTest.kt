@@ -107,12 +107,16 @@ class AppOpusTest {
         it[1] = 3
     }
 
+    /** Two frames of 60 ms in one packet, 5760 samples: the longest one, without a frame count. */
+    private val longest = ByteArray(241).also { it[0] = 0x59 }
+
     @Test fun readsFilesOfOtherWritersWithCountedTimes() {
         assertTrue("one packet on a page", reads(file(page(960, short), page(1920, short), page(2880, short))))
         assertTrue("a trimmed end", reads(file(page(960, short), page(1920, short), page(2000, short))))
         assertTrue("the whole last packet trimmed", reads(file(page(960, short), page(1920, short), page(1920, short))))
         assertTrue("one page", reads(file(page(2000, short, short, short))))
         assertTrue("60 ms packets", reads(file(page(2880, long), page(8640, three, long), page(11_520, three))))
+        assertTrue("120 ms packets", reads(file(page(11_520, longest, longest), page(17_280, longest))))
         assertTrue("silent packets", reads(file(page(2880, short, silent, silent), page(4800, silent, short))))
         assertTrue("a last page without packets", reads(file(page(1920, short, short), page(1920))))
         val packet = ByteArray(300).also { it[0] = 0x78 }

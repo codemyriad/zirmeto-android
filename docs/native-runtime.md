@@ -128,9 +128,11 @@ These files go to MediaCodec:
 - A last page that ends after its packets, or before its first one. Android's reader places such a page differently.
 - Two streams in a row, a file without an end page, and damaged pages. The scan cannot verify them.
 
-There are two differences from MediaCodec. We know them from the source of Android's reader and decoder (`OggExtractor`, `C2SoftOpusDec`), not from a measurement. In each, the app's decoder follows the file:
+There are four differences from MediaCodec. We know them from the source of Android's reader and decoder (`OggExtractor`, `C2SoftOpusDec`), not from a measurement. In each, the app's decoder follows the file:
 
 - `OggExtractor` reads the number of frames in a packet from the wrong byte if the packet has a frame count (code 3). It then gives wrong times to the packets that follow on the same page. Encoders make such packets for 60 ms of music or wide-band speech.
+- `OggExtractor` counts a packet of 100 or 120 ms too short, with or without a frame count, because the product in its calculation does not fit in 32 bits. 120 ms count as 31 ms. The packets that follow on the same page get wrong times here too, and speech can be lost.
+- `OggExtractor` gives the pre-skip to the decoder in whole nanoseconds, and the decoder rounds down. If the pre-skip is not a multiple of 3, MediaCodec drops one sample less, and its audio is one 48 kHz sample (0.02 ms) later. Nobody can hear this, but an exact comparison of such a file fails.
 - The decoder drops the pre-skip again for each packet with the time 0. If the pre-skip is one packet or longer, the first milliseconds are silent.
 
 **Saved progress.** A checkpoint does not name the decoder, except for Cohere (`pcmVersion`). [architecture.md](architecture.md) section 3.5 tells what a resume does after an update.

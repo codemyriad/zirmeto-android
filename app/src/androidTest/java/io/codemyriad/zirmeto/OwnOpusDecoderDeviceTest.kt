@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import io.codemyriad.zirmeto.background.Background
+import io.codemyriad.zirmeto.core.format.AppOpus
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CommittedOggOpusDecoder
@@ -83,6 +84,7 @@ class OwnOpusDecoderDeviceTest {
             }
             // Android's reader miscounts 60 ms packets without padding, so here only the app's decoder counts.
             write(other, stream, joined(stream.audio, padding = 0), PER_PAGE)
+            assertTrue("The app's decoder reads 60 ms packets", AppOpus.readsFile(OggOpus.scan(other)))
             assertArrayEquals("60 ms packets", expected, decode(other, included = true), 0f)
         } finally {
             listOf(source, own, other).forEach { it.delete() }
@@ -97,8 +99,9 @@ class OwnOpusDecoderDeviceTest {
             record(source, own)
             val stream = OggOpus.read(own.readBytes())
             write(late, stream, stream.audio, PER_PAGE, start = LATE)
+            assertFalse("Only Android's decoder reads it", AppOpus.readsFile(OggOpus.scan(late)))
             val audio = decode(late, included = true)
-            assertArrayEquals("Android's decoder reads it", decode(late, included = true, platform = true), audio, 0f)
+            assertArrayEquals("The same audio", decode(late, included = true, platform = true), audio, 0f)
             assertFalse("The times count", audio.contentEquals(decode(own, included = true)))
         } finally {
             listOf(source, own, late).forEach { it.delete() }
@@ -175,6 +178,8 @@ class OwnOpusDecoderDeviceTest {
 
     /** Compares both decoders on [file] and returns the audio of the app's own. */
     private fun compare(file: File, included: Boolean): FloatArray {
+        // Otherwise Android's decoder would be compared with itself.
+        assertTrue("The app's decoder reads the file", AppOpus.readsFile(OggOpus.scan(file)))
         val before = System.nanoTime()
         val direct = decode(file, included)
         val between = System.nanoTime()

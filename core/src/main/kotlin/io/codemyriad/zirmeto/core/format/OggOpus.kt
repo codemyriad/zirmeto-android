@@ -27,6 +27,7 @@ object OggOpus {
             return Hasher(head).also { h -> audio.forEach(h::add) }.finish(finalGranule)
         }
     }
+
     /** What a streaming pass learns: headers, shape, and the audio digest when framing and packets are sound. */
     @Suppress("LongParameterList") // One value for each thing that the pass learns.
     class Info(
