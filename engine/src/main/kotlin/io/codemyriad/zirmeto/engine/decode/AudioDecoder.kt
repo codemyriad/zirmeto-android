@@ -374,6 +374,8 @@ class AudioDecoder(
     }
 
     private fun mp3Batches(format: MediaFormat): Mp3Batches? {
+        // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
         val trimmed = number(format, "encoder-delay") != 0 || number(format, "encoder-padding") != 0
         val rate = number(format, MediaFormat.KEY_SAMPLE_RATE)
@@ -419,7 +421,7 @@ class AudioDecoder(
         /** False sends every MP3 packet to the decoder in its own buffer again. */
         const val BATCH_MP3 = true
 
-        /** Google's decoder from Android 11 on. It decodes every MP3 frame in a buffer; others may stop after one. */
+        /** On Android 12 and up this decoder reads every MP3 frame in a buffer. Others may stop after one. */
         const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
     }
 }

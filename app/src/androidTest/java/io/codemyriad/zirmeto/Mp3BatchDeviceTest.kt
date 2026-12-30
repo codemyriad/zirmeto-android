@@ -49,7 +49,7 @@ class Mp3BatchDeviceTest {
 
     /** The decoder would silence the rest of the batch, and nothing in its output would show that. */
     @Test fun aDamagedPacketIsReadAgainOneByOne() {
-        if (!google) return
+        if (!expectsBatches) return
         val speech = Mp3(SPEECH)
         val frames = damaged(speech)
         batched("damaged packet", speech.tag + frames, replays = 1)
@@ -58,7 +58,7 @@ class Mp3BatchDeviceTest {
     }
 
     @Test fun aStopWhileADamagedFileIsReadAgain() {
-        if (!google) return
+        if (!expectsBatches) return
         val speech = Mp3(SPEECH)
         assertStopsOnReplay("mp3-stop.mp3", speech.tag + damaged(speech))
     }
@@ -75,11 +75,27 @@ class Mp3BatchDeviceTest {
     }
 
     @Test fun aChangeFromMonoToStereo() {
-        if (!google) return
+        if (!expectsBatches && Build.VERSION.SDK_INT != Build.VERSION_CODES.R) return
         val mono = Mp3(SPEECH_VBR).frames
         val stereo = Mp3(SPEECH_320K).frames
         assertEquals(listOf(1, 2), listOf(mono, stereo).map { Mp3Frame.parse(it.first())!!.channels })
-        batched("mono, then stereo", mono.join() + stereo.join(), replays = 1)
+        val audio = mono.join() + stereo.join()
+        if (expectsBatches) {
+            batched("mono, then stereo", audio, replays = 1)
+        } else {
+            // Android 11 can give different samples on two ordinary reads. Check the original path directly.
+            val file = File(context.cacheDir, "mp3-channel-change.mp3")
+            try {
+                file.writeBytes(audio)
+                val result = reading(file, 0, included = false, batched = true)
+                assertFalse(result.codec.batched)
+                assertEquals(0, result.codec.replays)
+                assertEquals(mono.size + stereo.size, result.codec.inputBuffers)
+                assertTrue(result.samples > 0)
+            } finally {
+                file.delete()
+            }
+        }
     }
 
     private fun wholeFile(name: String) {
@@ -89,7 +105,7 @@ class Mp3BatchDeviceTest {
         for (included in listOf(false, true)) {
             for ((kind, bytes) in listOf("with its tag" to audio.tagged, "without its tag" to audio.untagged)) {
                 val (single, batched) = batched("$name $kind, included $included", bytes, included = included)
-                if (google) {
+                if (expectsBatches) {
                     val packets = audio.frames.size
                     assertEquals("$name $kind: one packet in a buffer", packets, single.inputBuffers)
                     assertEquals("$name $kind: sixteen packets in a buffer", (packets + 15) / 16, batched.inputBuffers)
@@ -113,12 +129,12 @@ class Mp3BatchDeviceTest {
             val api = Build.VERSION.SDK_INT
             Log.i("ZirmetoCompatibility", "API $api, MP3, $name, one packet in a buffer: $single")
             Log.i("ZirmetoCompatibility", "API $api, MP3, $name, batches allowed: $batched")
-            if (onEmulator && api >= Build.VERSION_CODES.R) {
-                assertTrue("The emulator has ${single.codec.decoder}, so nothing would be tested", google)
+            if (onEmulator && api >= Build.VERSION_CODES.S) {
+                assertTrue("The emulator has ${single.codec.decoder}, so nothing would be tested", expectsBatches)
             }
             assertFalse(single.codec.batched)
-            assertEquals("$name: batches", google, batched.codec.batched)
-            assertEquals("$name: replays", if (google) replays else 0, batched.codec.replays)
+            assertEquals("$name: batches", expectsBatches, batched.codec.batched)
+            assertEquals("$name: replays", if (expectsBatches) replays else 0, batched.codec.replays)
             assertTrue("$name: no audio", single.samples > 0)
             assertEquals("$name: length", single.samples, batched.samples)
             assertEquals("$name: samples", single.sha, batched.sha)
@@ -133,7 +149,10 @@ class Mp3BatchDeviceTest {
     }
 
     /** Whether this device has the decoder that gets batches. */
-    private val google by lazy { takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder") }
+    private val expectsBatches by lazy {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder")
+    }
 
     /** An MP3 asset in its parts: the [tag] is all bytes up to the first [frames] with audio. */
     private class Mp3(name: String) {
