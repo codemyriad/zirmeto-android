@@ -24,6 +24,7 @@ import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
 import io.codemyriad.zirmeto.engine.asr.NativeWordDecoder
 import io.codemyriad.zirmeto.engine.asr.Parakeet
+import io.codemyriad.zirmeto.engine.job.AudioReplay
 import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import io.codemyriad.zirmeto.engine.job.Recognizer
 import io.codemyriad.zirmeto.engine.job.SpeechTrack
@@ -32,20 +33,6 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import java.io.File
 import java.util.Collections
-
-/**
- * Replays canonical 16 kHz PCM in `[startSample, endSample)` into `sink`, reporting source progress to `onProgress`.
- * For a voice message, `nativeOpusImport` selects the same decoder that supplied the saved samples.
- */
-fun interface CohereReplay {
-    fun replay(
-        startSample: Long,
-        endSample: Long,
-        sink: (FloatArray, Int) -> Unit,
-        onProgress: (Long, Long?) -> Unit,
-        nativeOpusImport: Boolean,
-    )
-}
 
 /**
  * [Recognizer] adapter for Cohere Transcribe 2 Nano following GNOME's approved final transcription contract
@@ -71,7 +58,6 @@ class CohereFinalRecognizer(
     private val languageProvider: () -> CohereLanguage.Classifier? = CohereLanguage::defaultClassifier,
     pcmScratch: File? = null,
     restored: RecognitionState? = null,
-    replay: CohereReplay? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     mayDecodeAhead: (() -> Boolean)? = null,
     private val recognizeWhileReading: Boolean = false,
@@ -150,6 +136,8 @@ class CohereFinalRecognizer(
     private var checkpointMs = 0L
     private var finished = false
 
+    override var replay: AudioReplay? = null
+        private set
     override var totalMs: Long = 0L
     override var inferenceMs: Long = 0L
         private set
@@ -166,7 +154,7 @@ class CohereFinalRecognizer(
     init {
         if (restored != null) {
             try {
-                restoreState(restored, replay)
+                restoreState(restored)
             } catch (
                 @Suppress("TooGenericExceptionCaught")
                 error: Throwable,
@@ -192,10 +180,7 @@ class CohereFinalRecognizer(
         return detector
     }
 
-    private fun restoreState(
-        restored: RecognitionState,
-        replay: CohereReplay?,
-    ) {
+    private fun restoreState(restored: RecognitionState) {
         requireMatch(restored.whistle == null, "Whistle progress cannot resume through Cohere Transcribe 2 Nano")
         val resume = restored.cohere
         requireMatch(resume != null, "Not a Cohere checkpoint")
@@ -226,20 +211,10 @@ class CohereFinalRecognizer(
         position = restored.chunks.end
         requireMatch(position >= baseSample && completedGroups >= baseGroups, "Speech gate is ahead of the checkpoint")
         if (!finished && position > baseSample) {
-            requireMatch(replay != null, "Cohere resume requires audio replay")
-            checkNotNull(replay).replay(
-                nativeOpusImport = checked.nativeOpusImport,
-                startSample = baseSample,
-                endSample = position,
-                sink = { samples, count ->
-                    callbacks.checkReplayActive()
-                    hear(samples, count)
-                },
-                onProgress = { readMs, totalMs ->
-                    callbacks.checkReplayActive()
-                    callbacks.onReading(readMs, totalMs)
-                },
-            )
+            replay = AudioReplay(baseSample, position) { samples, count ->
+                callbacks.checkReplayActive()
+                if (count > 0) hear(samples, count)
+            }
         }
     }
 
@@ -256,6 +231,7 @@ class CohereFinalRecognizer(
         check(!closed) { "CohereFinalRecognizer is closed" }
         require(count in 0..samples.size)
         if (count == 0) return
+        replay?.requireComplete()
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
         hear(samples, count)
         position += count
@@ -296,6 +272,7 @@ class CohereFinalRecognizer(
     }
 
     override fun finish(durationMs: Long): Transcript {
+        replay?.requireComplete()
         check(live == null) { "A recording follower must leave the open tail to batch" }
         check(!closed) { "CohereFinalRecognizer is closed" }
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)

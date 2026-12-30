@@ -435,12 +435,12 @@ class CohereFinalPipelineTest {
             ),
             pcmScratch = folder.newFile("cohere-stop-2.f32"),
             restored = checkpoint,
-            replay = CohereReplay { start, end, sink, _, _ ->
-                val slice = audio.copyOfRange(start.toInt(), end.toInt())
-                sink(slice, slice.size)
-            },
         )
-        val resumedTranscript = resumed.use { rec -> rec.finish(6_000L) }
+        val resumedTranscript = resumed.use { rec ->
+            val replay = checkNotNull(rec.replay)
+            replay.accept(audio, audio.size, rec::accept)
+            rec.finish(6_000L)
+        }
         assertEquals("Resume must decode only remaining group", 1, resumedDecodes.get())
         assertEquals("it", resumedTranscript.language)
         assertEquals(italianA.size + italianB.size, resumedTranscript.words.size)
@@ -543,20 +543,18 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = checkpoint,
-                replay = CohereReplay { start, end, sink, _, _ ->
-                    val startIdx = start.toInt()
-                    val length = (end - start).toInt()
-                    val half = length / 2
-                    sink(audio.copyOfRange(startIdx, startIdx + half), half)
-                    chunksReplayed.incrementAndGet()
-                    sink(audio.copyOfRange(startIdx + half, end.toInt()), length - half)
-                },
-            )
+            ).use { recognizer ->
+                val replay = checkNotNull(recognizer.replay)
+                val half = audio.size / 2
+                replay.accept(audio, half, recognizer::accept)
+                chunksReplayed.incrementAndGet()
+                replay.accept(audio.copyOfRange(half, audio.size), audio.size - half, recognizer::accept)
+            }
         }
         assertEquals("stop during replay", thrown.message)
         assertTrue("VAD must have been opened during first replay chunk", vadOpened.get())
-        assertTrue("VAD must be closed when constructor replay fails", vadClosed.get())
-        assertFalse("Scratch PCM file must be deleted when constructor replay fails", scratchFile.exists())
+        assertTrue("VAD must be closed when replay fails", vadClosed.get())
+        assertFalse("Scratch PCM file must be deleted when replay fails", scratchFile.exists())
     }
 
     @Test
@@ -596,7 +594,6 @@ class CohereFinalPipelineTest {
         assertEquals(CohereResume.LEGACY_PCM_VERSION, legacyCheckpoint.cohere?.pcmVersion)
 
         val scratchFile = folder.newFile("cohere-legacy-resume.f32")
-        val replayed = AtomicBoolean(false)
         assertThrows(RecognitionCheckpointMismatch::class.java) {
             CohereFinalRecognizer(
                 openDecoder = { error("Decoder must not open for legacy checkpoint") },
@@ -604,14 +601,8 @@ class CohereFinalPipelineTest {
                 callbacks = callbacks,
                 pcmScratch = scratchFile,
                 restored = legacyCheckpoint,
-                replay = CohereReplay { start, end, sink, _, _ ->
-                    replayed.set(true)
-                    val slice = audio.copyOfRange(start.toInt(), end.toInt())
-                    sink(slice, slice.size)
-                },
             )
         }
-        assertFalse("Legacy checkpoint must fail before replaying audio", replayed.get())
         assertFalse("Scratch PCM file must be deleted when version check fails", scratchFile.exists())
     }
 
@@ -634,7 +625,6 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = retired,
-                replay = CohereReplay { _, _, _, _, _ -> error("A retired profile must fail before replay") },
             )
         }
         assertFalse("Scratch PCM file must be deleted when the profile check fails", scratchFile.exists())
@@ -657,7 +647,6 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = folder.newFile("cohere-mismatch-resume.f32"),
                 restored = mismatched,
-                replay = CohereReplay { _, _, _, _, _ -> error("Mismatched version must fail before replay") },
             )
         }
     }

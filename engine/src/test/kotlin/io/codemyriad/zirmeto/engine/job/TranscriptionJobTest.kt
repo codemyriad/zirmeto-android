@@ -31,7 +31,6 @@ import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.engine.asr.NativeWordDecoder
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.cohere.CohereFinalRecognizer
-import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
@@ -137,9 +136,8 @@ class TranscriptionJobTest {
             val audio = ImportAudio(h.audioSource, libraryAvailable = native)
             h.audioOverride = audio
             val job = AtomicReference<TranscriptionJob?>()
-            val replays = mutableListOf<Boolean>()
             var decoded = 0
-            h.recognizerFactory = cohereInTwoGroups(groups, job, AtomicBoolean(true), { replays += it }) { decoded++ }
+            h.recognizerFactory = cohereInTwoGroups(groups, job, AtomicBoolean(true)) { decoded++ }
             val first = h.job().also(job::set)
             assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
             assertEquals(1, decoded)
@@ -155,7 +153,8 @@ class TranscriptionJobTest {
             val second = h.job().also(job::set)
             assertEquals(JobOutcome.Done, h.run(second).first)
             assertEquals(2, decoded)
-            assertEquals(listOf(native), replays)
+            // Once to create the checkpoint and once for the entire resume, with the original reader.
+            assertEquals(listOf(0L, 0L), h.audioSource.starts)
             assertImportReaders(h, audio, native)
             assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
         }
@@ -232,14 +231,12 @@ class TranscriptionJobTest {
         groupWords: List<List<Word>>,
         jobRef: AtomicReference<TranscriptionJob?>,
         pauseAfterFirstCheckpoint: AtomicBoolean,
-        onReplay: (Boolean) -> Unit = {},
         onDecode: () -> Unit,
     ) = RecognizerFactory { restored, callbacks ->
         // Span numbering restarts with each recognizer (from its restored progress, if any).
         var spanIndex = restored?.cohere?.completedGroups ?: 0
         val wrapped = Recognizer.Callbacks(
             checkReplayActive = callbacks.checkReplayActive,
-            onReading = callbacks.onReading,
             onChunk = callbacks.onChunk,
             onStage = callbacks.onStage,
             onProgress = callbacks.onProgress,
@@ -285,14 +282,37 @@ class TranscriptionJobTest {
             callbacks = wrapped,
             pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
             restored = restored,
-            replay = CohereReplay { start, end, sink, onProgress, native ->
-                assertEquals(restored?.nativeOpusImport, native)
-                onReplay(native)
-                onProgress(end * 1000L / 16_000L, 6_000L)
-                val pcm = FloatArray((end - start).toInt()) { 0.1f }
-                sink(pcm, pcm.size)
-            },
         )
+    }
+
+    @Test fun anIncompleteReplayCannotReplaceOrAdvanceTheSavedTranscript() = runBlocking {
+        val job = AtomicReference<TranscriptionJob?>()
+        val words = listOf(listOf(Word("spk_1", 0, 400, "uno")), listOf(Word("spk_1", 0, 400, "due")))
+        val h = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L)
+        var calls = 0
+        h.recognizerFactory = cohereInTwoGroups(words, job, AtomicBoolean(true)) { calls++ }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(h.job().also(job::set)).first)
+        val saved = checkNotNull(h.storage.checkpointJson)
+        val failed = JobOutcome.Failed(JobFailure.CheckpointMismatch)
+
+        // The source still matches the note. Its decoder now stops before the saved position.
+        h.audioOverride = FakeAudio(4_000L)
+        assertEquals(failed, h.run().first)
+        assertEquals(saved, h.storage.checkpointJson)
+        h.audioOverride = null
+
+        // Two clocks describing the same reader must agree before it can feed the encoder.
+        val changed = JSONObject(saved)
+        h.storage.checkpointJson = changed.put("positionSamples", changed.getLong("positionSamples") - 1).toString()
+        assertEquals(failed, h.run().first)
+        assertTrue(h.storage.adoptions.isEmpty())
+        assertEquals(listOf(0L), h.audioSource.starts)
+        assertEquals(1, calls)
+
+        h.storage.checkpointJson = saved
+        assertEquals(JobOutcome.Done, h.run().first)
+        assertEquals(2, calls)
+        assertEquals(listOf("uno", "due"), h.sealed().selected(null)!!.transcript!!.words.map { it.text })
     }
 
     /** Speakers follow the whole track, so they can be ahead of the words when a run stops. */
@@ -316,7 +336,7 @@ class TranscriptionJobTest {
         assertEquals(JobOutcome.Done, secondOutcome)
         assertTrue(
             "Resumed Cohere replay should emit Reading progress for wake-lock renewal",
-            secondEvents.any { it is JobEvent.Reading && it.readMs == 6_000L && it.totalMs == 6_000L },
+            JobEvent.Reading(250L, 6_000L) in secondEvents,
         )
         assertEquals(2, decoded)
         // One call for the whole 6 s, before the pause: none for the second window.
@@ -374,9 +394,35 @@ class TranscriptionJobTest {
 
             val rest = FakeTranscribe()
             assertEquals(JobOutcome.Done, runCohere(h, rest, ahead = true))
+            assertEquals(listOf(0L, 0L), h.audioSource.starts)
             assertEquals(all.runs.size - 1, rest.runs.size)
             assertEquals(cohereResult(before), cohereResult(h))
         }
+    }
+
+    @Test fun stoppingDuringCohereReplayKeepsThePreviousCheckpoint() = runBlocking {
+        val h = cohereNote()
+        val second = CountDownLatch(2)
+        val first = runCohere(h, FakeTranscribe(onRun = second::countDown), ahead = true) { at, job ->
+            if (at == COHERE_GATE) assertTrue(second.await(10, TimeUnit.SECONDS))
+            if (at == COHERE_GATE + COHERE_BLOCK) job.stop()
+        }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), first)
+        val saved = checkNotNull(h.storage.checkpointJson)
+        val count = h.storage.saved.size
+        val replay = FakeTranscribe()
+        val stopped = runCohere(h, replay, ahead = true) { at, job ->
+            if (at == COHERE_BLOCK) job.stop()
+        }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), stopped)
+        assertTrue(replay.runs.isEmpty())
+        assertEquals(saved, h.storage.checkpointJson)
+        assertEquals(count, h.storage.saved.size)
+        assertEquals(JobOutcome.Done, runCohere(h, FakeTranscribe(), ahead = true))
+        assertEquals(listOf(0L, 0L, 0L), h.audioSource.starts)
+        val whole = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(whole, FakeTranscribe(), ahead = false))
+        assertEquals(cohereResult(whole), cohereResult(h))
     }
 
     /** An import of 100 s of speech, which closes a phrase about every 15 s. */
@@ -401,11 +447,6 @@ class TranscriptionJobTest {
                     override fun reset() = Unit
                     override fun close() = Unit
                 }
-            },
-            // The samples of FakeAudio.
-            replay = CohereReplay { start, end, sink, _, _ ->
-                val pcm = FloatArray((end - start).toInt()) { ((start + it) % 100).toFloat() / 1000f }
-                sink(pcm, pcm.size)
             },
             mayDecodeAhead = if (ahead) ({ true }) else null,
         )

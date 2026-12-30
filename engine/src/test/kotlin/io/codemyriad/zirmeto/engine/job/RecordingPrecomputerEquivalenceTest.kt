@@ -18,7 +18,6 @@ import io.codemyriad.zirmeto.core.models.ModelPart
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
-import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import io.codemyriad.zirmeto.engine.decode.CommittedPrefixDecoder
@@ -411,10 +410,6 @@ class RecordingPrecomputerEquivalenceTest {
                         }
                         override fun close() = Unit
                     }
-                },
-                replay = CohereReplay { start, end, sink, _, _ ->
-                    val slice = track.copyOfRange(start.toInt(), end.toInt())
-                    sink(slice, slice.size)
                 },
             ),
             diarizers = base.diarizers,
