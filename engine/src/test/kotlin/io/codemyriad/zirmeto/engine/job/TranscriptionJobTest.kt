@@ -32,6 +32,7 @@ import io.codemyriad.zirmeto.engine.cohere.CohereFinalRecognizer
 import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
+import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -263,6 +264,117 @@ class TranscriptionJobTest {
         assertEquals(
             "24 s track steps with 3.2 s look-ahead, persistent Sortformer speaker cache",
             h.provenance().getString("x-incrementalDiarization"),
+        )
+    }
+
+    @Test fun cohereWordsComeWhileTheAudioIsStillReadAndTheResultIsTheSame() = runBlocking {
+        val before = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(before, FakeTranscribe(), ahead = false))
+
+        val h = cohereNote()
+        val second = CountDownLatch(2)
+        var early = emptyList<CheckpointState>()
+        val outcome = runCohere(h, FakeTranscribe(onRun = second::countDown), ahead = true) { at, _ ->
+            // The decoder takes the second phrase only when it is done with the first.
+            if (at == COHERE_GATE) assertTrue(second.await(10, TimeUnit.SECONDS))
+            if (at == COHERE_GATE + COHERE_BLOCK) early = h.storage.saved.toList()
+        }
+        assertEquals(JobOutcome.Done, outcome)
+        assertEquals(listOf(1), early.map { it.recognition.cohere!!.completedGroups })
+        assertTrue(early.single().recognition.chunks.words.isNotEmpty())
+        // The encoder and the recognizer resume at the same sample, wherever the reader was.
+        assertTrue(h.storage.saved.all { it.positionSamples == it.encoder!!.samples })
+        assertEquals(before.storage.saved.map { it.doneMs }, h.storage.saved.map { it.doneMs })
+        assertEquals(cohereResult(before), cohereResult(h))
+    }
+
+    @Test fun aStopWhileCohereStillReadsKeepsThePhraseAndTheResumeGivesTheSameResult() = runBlocking {
+        val before = cohereNote()
+        val all = FakeTranscribe()
+        assertEquals(JobOutcome.Done, runCohere(before, all, ahead = false))
+
+        for (reason in listOf(PauseReason.MEMORY, PauseReason.SYSTEM)) {
+            val h = cohereNote()
+            val second = CountDownLatch(2)
+            val outcome = runCohere(h, FakeTranscribe(onRun = second::countDown), ahead = true) { at, job ->
+                if (at == COHERE_GATE) assertTrue(second.await(10, TimeUnit.SECONDS))
+                if (at == COHERE_GATE + COHERE_BLOCK) job.stop(reason)
+            }
+            assertEquals(JobOutcome.Paused(reason), outcome)
+            val saved = h.storage.saved.last()
+            assertEquals(1, saved.recognition.cohere!!.completedGroups)
+            assertEquals(COHERE_GATE + 2 * COHERE_BLOCK, saved.positionSamples)
+
+            val rest = FakeTranscribe()
+            assertEquals(JobOutcome.Done, runCohere(h, rest, ahead = true))
+            assertEquals(all.runs.size - 1, rest.runs.size)
+            assertEquals(cohereResult(before), cohereResult(h))
+        }
+    }
+
+    /** An import of 100 s of speech, which closes a phrase about every 15 s. */
+    private fun cohereNote() = Harness(source = "source.mp3", totalMs = 100_000L, speechModel = SpeechModel.COHERE_NANO)
+
+    /** Runs [h] with Cohere, which starts before the audio has been read only with [ahead]. [onBlock] precedes each block. */
+    private suspend fun runCohere(
+        h: Harness,
+        runtime: TranscribeRuntime,
+        ahead: Boolean,
+        onBlock: (Long, TranscriptionJob) -> Unit = { _, _ -> },
+    ): JobOutcome {
+        val model = temp.newFile().absolutePath
+        h.recognizerFactory = CohereRecognizers(
+            model = { model },
+            detector = { "fake-vad" },
+            runtime = runtime,
+            expectedModelSha256 = null,
+            openVad = {
+                object : FrameProbabilityVad {
+                    override fun probability(frame512: FloatArray) = 0.9f
+                    override fun reset() = Unit
+                    override fun close() = Unit
+                }
+            },
+            // The samples of FakeAudio.
+            replay = CohereReplay { start, end, sink, _ ->
+                val pcm = FloatArray((end - start).toInt()) { ((start + it) % 100).toFloat() / 1000f }
+                sink(pcm, pcm.size)
+            },
+            mayDecodeAhead = if (ahead) ({ true }) else null,
+        )
+        val job = h.job()
+        h.audioOverride = object : AudioSource {
+            override fun stream(
+                file: File,
+                startSample: Long,
+                onSamples: (FloatArray, Int) -> Unit,
+                onProgress: (Long, Long?) -> Unit,
+            ): Long {
+                var at = startSample
+                val gated = { samples: FloatArray, count: Int ->
+                    onBlock(at, job)
+                    at += count
+                    onSamples(samples, count)
+                }
+                return h.audioSource.stream(file, startSample, gated, onProgress)
+            }
+        }
+        return h.run(job).first
+    }
+
+    /** What must not depend on the order of reading and recognizing: words, speakers, voice clips and the last checkpoint. */
+    private fun cohereResult(h: Harness): List<Any?> {
+        val last = h.storage.saved.last()
+        val diarizer = h.script.diarizers.last()
+        return listOf(
+            h.sealed().selected(null)!!.transcript,
+            CheckpointState.json(last.recognition.copy(inferenceMs = 0L)).toString(),
+            listOf(last.positionSamples, last.doneMs, last.durationMs, last.encoder!!.samples),
+            diarizer.turns,
+            diarizer.trackSamples,
+            diarizer.elapsedMs,
+            sha256(File(h.storage.work, "clips.pcm")),
+            h.storage.adoptions.single().labels,
         )
     }
 
@@ -1673,4 +1785,11 @@ class TranscriptionJobTest {
 
     private fun sha256(file: File) =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+    private companion object {
+        const val COHERE_BLOCK = 4_000L
+
+        /** Two phrases have closed, and only the first has the audio after it that its speakers may need. */
+        const val COHERE_GATE = 45L * Limits.ASR_RATE
+    }
 }

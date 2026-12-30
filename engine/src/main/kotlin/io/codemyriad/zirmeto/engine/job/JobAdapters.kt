@@ -96,11 +96,14 @@ class CohereRecognizers(
         // The CPU may have already transcribed most of a recording. Reuse its
         // verified segments and keep one runtime for all cache misses.
         val select = finalRuntime?.takeIf { !recording && segments === CohereRawCache.Empty }
+        // That choice needs all the speech, so such a phone reads the whole recording first.
+        val whileReading = !recording && select == null && mayDecodeAhead != null
         val scratch = scratchDir?.takeUnless { recording }?.let { dir ->
             File.createTempFile("zirmeto-cohere-pcm-", ".f32", dir)
         }
         return CohereFinalRecognizer(
             mayDecodeAhead = mayDecodeAhead,
+            recognizeWhileReading = whileReading,
             style = style,
             openDecoder = { remaining ->
                 CohereDecoder(

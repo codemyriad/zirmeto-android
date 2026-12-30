@@ -19,6 +19,8 @@ class CohereDecodeAhead internal constructor(
     internal val executor: ExecutorService,
     internal val takeReady: () -> Boolean,
     internal val abandon: () -> Unit,
+    /** Whether the first window can go ahead of a caller that still reads the track. Asked on the decoder thread. */
+    internal val mayStart: () -> Boolean = { false },
 )
 
 /** Windows decoded ahead: enough for the longest speaker call, and a bounded amount of audio (15 s each). */
@@ -33,14 +35,16 @@ private class Decoded<T>(val value: T?, val ready: Boolean)
  * the decoder thread before the next one starts. Keep every callback on the caller. A failure ahead is only observed
  * after the checkpoints of the windows before it. Never interrupt a file read or close the native session mid-call.
  */
+@Suppress("LongParameterList") // The windows of a track that was already started while it was read.
 internal fun <T : Any> processCohereWindows(
     indices: IntRange,
     worker: CohereDecodeAhead?,
     checkActive: () -> Unit,
     prepare: (Int) -> T,
+    windows: CohereWindowsAhead<T>? = worker?.let { CohereWindowsAhead(it, prepare) },
     publish: (Int, T) -> Unit,
 ) {
-    if (worker == null) {
+    if (windows == null) {
         for (index in indices) {
             checkActive()
             val current = prepare(index)
@@ -51,33 +55,41 @@ internal fun <T : Any> processCohereWindows(
         return
     }
 
-    val windows = WindowsAhead(worker, indices.last, prepare)
     try {
-        for (index in indices) {
-            checkActive()
-            val current = windows.take(index)
-            requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-            // A stop while we waited must not start another passage or publish this one.
-            checkActive()
-            if (current.ready) windows.fill(index)
-            publish(index, checkNotNull(current.value))
-            checkActive()
-        }
+        for (index in indices) windows.publish(index, indices.last, checkActive, publish)
     } finally {
         windows.drain()
     }
 }
 
-/** The decoder's queue. The caller owns [queue]; only the decoder thread uses [ready]. */
-private class WindowsAhead<T : Any>(
+/** The decoder's queue. The caller owns [queue]; only the decoder thread uses [started] and [ready]. */
+internal class CohereWindowsAhead<T : Any>(
     private val worker: CohereDecodeAhead,
-    private val last: Int,
     private val prepare: (Int) -> T,
 ) {
     private val queue = ArrayDeque<Future<Decoded<T>>>()
+    private var started = false
     private var ready = false
 
-    fun take(index: Int): Decoded<T> {
+    /**
+     * True when the decoder is done with the first queued window: it decoded it, or the phone did not allow that
+     * beside the caller. Then [publish] decodes it while the caller waits.
+     */
+    val isSettled: Boolean get() = queue.firstOrNull()?.isDone == true
+
+    /** Waits for window [index] and publishes it. Meanwhile the decoder can go on with the windows up to [last]. */
+    fun publish(index: Int, last: Int, checkActive: () -> Unit, deliver: (Int, T) -> Unit) {
+        checkActive()
+        val current = take(index)
+        requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
+        // A stop while we waited must not start another passage or publish this one.
+        checkActive()
+        if (current.ready) fill(index + 1, last)
+        deliver(index, checkNotNull(current.value))
+        checkActive()
+    }
+
+    private fun take(index: Int): Decoded<T> {
         val decoded = queue.removeFirstOrNull()?.awaitDecoder(worker.abandon)
         if (decoded?.value != null) return decoded
         // The windows after a skipped one were skipped too.
@@ -85,9 +97,10 @@ private class WindowsAhead<T : Any>(
         return submit(index, speculative = false).awaitDecoder(worker.abandon)
     }
 
-    fun fill(index: Int) {
-        while (queue.size < COHERE_WINDOWS_AHEAD && index + queue.size < last) {
-            queue.addLast(submit(index + queue.size + 1, speculative = true))
+    /** Queues the windows from [next], the first one that is not published, up to [last]. */
+    fun fill(next: Int, last: Int) {
+        while (queue.size < COHERE_WINDOWS_AHEAD && next + queue.size <= last) {
+            queue.addLast(submit(next + queue.size, speculative = true))
         }
     }
 
@@ -105,6 +118,9 @@ private class WindowsAhead<T : Any>(
 
     private fun submit(index: Int, speculative: Boolean): Future<Decoded<T>> = worker.executor.submit(
         Callable {
+            // Before the first window there is no result to go by. Ask only once: after a skipped window all are skipped.
+            if (speculative && !started) ready = worker.mayStart()
+            started = true
             if (speculative && !ready) {
                 Decoded<T>(null, ready = false)
             } else {
@@ -148,10 +164,10 @@ internal class CohereDecodeSession(
 
     @Volatile private var abandoned = false
 
-    val worker = mayDecodeAhead?.let {
+    val worker = mayDecodeAhead?.let { mayStart ->
         val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "zirmeto-cohere") }
         // A cache hit must not reuse a signal from a previous segment.
-        CohereDecodeAhead(executor, { ready.also { ready = false } }, ::abandon)
+        CohereDecodeAhead(executor, { ready.also { ready = false } }, ::abandon, mayStart)
     }
 
     private fun abandon() {

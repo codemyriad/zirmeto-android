@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.engine.cohere
 
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
+import io.codemyriad.zirmeto.core.asr.CohereRawCache
 import io.codemyriad.zirmeto.core.asr.CohereSpan
 import io.codemyriad.zirmeto.core.asr.InMemoryCohereRawCache
 import io.codemyriad.zirmeto.core.format.Word
@@ -11,6 +12,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -240,14 +242,114 @@ class CohereDecodeAheadTest {
         assertEquals(listOf(100L, 216L, 348L, 348L, 464L, 464L), checkpoints)
     }
 
+    private val growing: MutableList<CohereSpan> = Collections.synchronizedList(ArrayList<CohereSpan>())
+    private val decoded = AtomicInteger()
+    private val published = mutableListOf<Long>()
+
+    /** A track that is still being read: the test adds to [growing] what the reader has heard. */
+    private fun track(worker: CohereDecodeAhead, decoding: (Int) -> Unit = {}) = CohereFinalTrack(
+        spans = growing,
+        readSlice = { start, end -> FloatArray((end - start).toInt()) },
+        decodeRaw = {
+            decoding(decoded.incrementAndGet())
+            CohereDecode(listOf(Word("source", 0, 500, "word")), complete = true)
+        },
+        modelIdentity = "test",
+        cache = CohereRawCache.Empty,
+        speaker = "source",
+        languageProvider = { null },
+        onSegment = { span, _, words ->
+            assertSame(caller, Thread.currentThread())
+            published += span.startSample / 16_000
+            words
+        },
+        skipGroups = 0,
+        initialWords = emptyList(),
+        checkActive = {},
+        decodeAhead = worker,
+        onDecoded = {},
+        onGroupComplete = { _, _, _ -> },
+    )
+
+    private fun hear(second: Int) {
+        growing += CohereSpan(second * 16_000L, (second + 1) * 16_000L, "silence")
+    }
+
+    private fun CohereDecodeAhead.settle() {
+        executor.submit {}.get(10, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun aTrackThatIsStillReadKeepsABoundedNumberOfDecodedPhrases() {
+        withExecutor(mayStart = { true }) { worker ->
+            track(worker).use { track ->
+                repeat(10) {
+                    hear(it)
+                    track.readOn { false }
+                    worker.settle()
+                }
+                assertEquals(COHERE_WINDOWS_AHEAD, decoded.get())
+                assertEquals(emptyList<Long>(), published)
+                // Each published phrase makes room for one more.
+                track.readOn { true }
+                worker.settle()
+                assertEquals(listOf(0L), published)
+                assertEquals(COHERE_WINDOWS_AHEAD + 1, decoded.get())
+                assertEquals(10, track.finish(10_000).decodedSegments)
+            }
+        }
+        assertEquals((0L..9L).toList(), published)
+        assertEquals(10, decoded.get())
+    }
+
+    @Test
+    fun aPhoneThatDoesNotOverlapDecodesOnlyWhileTheReaderWaits() {
+        val asked = AtomicInteger()
+        // Only the first answer counts before a phrase is done. A later yes must not decode the second phrase first.
+        withExecutor(ready = { false }, mayStart = { asked.getAndIncrement() > 0 }) { worker ->
+            track(worker).use { track ->
+                repeat(3) {
+                    hear(it)
+                    track.readOn { false }
+                    worker.settle()
+                    assertEquals(it, decoded.get())
+                    track.readOn { true }
+                    worker.settle()
+                    assertEquals(it + 1, decoded.get())
+                    assertEquals(it + 1, published.size)
+                }
+            }
+        }
+        assertEquals(listOf(0L, 1L, 2L), published)
+    }
+
+    @Test
+    fun closingATrackThatIsStillReadStopsTheDecoderAndDropsTheQueue() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        withExecutor(abandon = { release.countDown() }, mayStart = { true }) { worker ->
+            val reading = track(worker) {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            repeat(3, ::hear)
+            reading.readOn { true }
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            reading.close()
+            assertEquals(1, decoded.get())
+            assertEquals(emptyList<Long>(), published)
+        }
+    }
+
     private fun withExecutor(
         ready: () -> Boolean = { true },
         abandon: () -> Unit = {},
+        mayStart: () -> Boolean = { false },
         block: (CohereDecodeAhead) -> Unit,
     ) {
         val executor = Executors.newSingleThreadExecutor()
         try {
-            block(CohereDecodeAhead(executor, ready, abandon))
+            block(CohereDecodeAhead(executor, ready, abandon, mayStart))
         } finally {
             executor.shutdown()
             assertTrue(executor.awaitTermination(15, TimeUnit.SECONDS))
