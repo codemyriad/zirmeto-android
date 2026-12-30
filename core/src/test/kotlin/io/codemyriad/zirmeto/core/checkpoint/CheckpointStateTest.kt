@@ -301,6 +301,22 @@ class CheckpointStateTest {
         assertTrue(detector.contentEquals(read.detector))
     }
 
+    @Test fun onlyAnImportReadByTheAppChangesTheCheckpoint() {
+        val parakeet = Job().state.recognition
+        val cohere = parakeet.copy(cohere = CohereResume("cohere-vad-final-v1", false, 1, "it"))
+        for (original in listOf(parakeet, cohere)) {
+            val old = CheckpointState.json(original)
+            assertFalse(CheckpointState.recognition(old).nativeOpusImport)
+            assertFalse(old.has("parakeetOpusImport"))
+            val updated = CheckpointState.json(original.withOpusImport(true))
+            assertEquals(original.cohere == null, updated.has("parakeetOpusImport"))
+            val saved = CheckpointState.recognition(JSONObject(updated.toString()))
+            assertTrue(saved.nativeOpusImport)
+            assertEquals(original.chunks.words, saved.chunks.words)
+            assertTrue(CheckpointState.recognition(CheckpointState.json(saved)).nativeOpusImport)
+        }
+    }
+
     @Test fun cohereResumeRoundTripsPcmVersionAndDefaultsLegacyCheckpoints() {
         val current = RecognitionState(
             inferenceMs = 42L,

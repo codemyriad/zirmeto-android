@@ -64,7 +64,8 @@ internal fun assertStopsOnReplay(name: String, audio: ByteArray) {
     val file = File(context.cacheDir, name)
     try {
         file.writeBytes(audio)
-        val single = AudioDecoder(context.contentResolver, context.cacheDir, batchAac = false, batchMp3 = false)
+        val options = AudioDecoder.Options(batchAac = false, batchMp3 = false)
+        val single = AudioDecoder(context.contentResolver, context.cacheDir, options = options)
         val whole = single.decode(Uri.fromFile(file)).samples
         var heard = 0
         assertThrows(Stopped::class.java) {

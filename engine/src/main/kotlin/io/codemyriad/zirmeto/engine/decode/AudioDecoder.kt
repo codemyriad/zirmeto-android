@@ -34,21 +34,33 @@ import java.nio.ByteOrder
 /**
  * Decode to 16 kHz mono, either as borrowed streaming blocks or a bounded retained recording.
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
- * [cacheDir] through [resolver]; a file uri is read in place. A stream of the app's own recordings goes
- * to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * [cacheDir] through [resolver]; a file uri is read in place. The app's own recordings, and voice messages
+ * with regular page times, go to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * With [Options.platformOnly] MediaCodec reads those too: device tests compare the two.
  *
- * Google's AAC and MP3 decoders get several packets in one buffer if [batchAac] and [batchMp3] are set
- * ([PacketBatches]). The samples are the same, and the exchange with the decoder's process is much shorter.
- * [onCodecUse] tells how a file was read.
+ * Google's AAC and MP3 decoders can get several packets per buffer ([PacketBatches]). The options
+ * [Options.batchAac] and [Options.batchMp3] enable each format separately. [onCodecUse] reports the
+ * decoder and the number of buffers it used.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
     private val cacheDir: File,
     private val included: Boolean = false,
-    private val batchAac: Boolean = BATCH_AAC,
-    private val batchMp3: Boolean = BATCH_MP3,
+    private val options: Options = Options(),
+    private val opusImport: OpusImport? = null,
     private val onCodecUse: (CodecUse) -> Unit = {},
 ) {
+    /** Compare each faster path with the previous reader, without changing how the job resamples the audio. */
+    data class Options(
+        val batchAac: Boolean = BATCH_AAC,
+        val batchMp3: Boolean = BATCH_MP3,
+        val platformOnly: Boolean = false,
+    )
+
+    /** The app shares a decoder between jobs. Only this copy remembers how one import is read. */
+    internal fun withOpusImport(choice: OpusImport) =
+        AudioDecoder(resolver, cacheDir, included, options, choice, onCodecUse)
+
     /**
      * [onSamples] receives borrowed 16 kHz mono buffers on the calling thread; consume or copy
      * them before returning. An empty one only lets the receiver stop, while a file is read again.
@@ -113,12 +125,21 @@ class AudioDecoder(
 
     private fun decodeCompressed(file: File, onSamples: (FloatArray, Int) -> Unit, onProgress: (Long, Long?) -> Unit, retainPcm: Boolean, startSample: Long): PcmAudio {
         val opus = try { OggOpus.scan(file).also { it.digest() } } catch (_: Exception) { null }
-        if (!retainPcm && opus != null) {
+        if (!retainPcm && opus != null && !options.platformOnly) {
             Limits.requireDuration(opus.durationMs, false)
-            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, included, onSamples, onProgress)) {
-                return PcmAudio(FloatArray(0), Limits.ASR_RATE)
-            }
+            val direct = AppOpusStream.decode(
+                file,
+                opus,
+                NativeOpusDecoder,
+                startSample,
+                included,
+                onSamples,
+                opusImport ?: OpusImport(),
+                onProgress,
+            )
+            if (direct) return PcmAudio(FloatArray(0), Limits.ASR_RATE)
         }
+        requireUser(opusImport?.native != true, Failure.AUDIO)
         var extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var started = false
@@ -356,8 +377,8 @@ class AudioDecoder(
     /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
     private fun batchesFor(codec: String, format: MediaFormat): PacketBatches? = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> null
-        batchAac && codec == AAC_BATCH_DECODER -> aacBatches(format)
-        batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
+        options.batchAac && codec == AAC_BATCH_DECODER -> aacBatches(format)
+        options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
         else -> null
     }
 

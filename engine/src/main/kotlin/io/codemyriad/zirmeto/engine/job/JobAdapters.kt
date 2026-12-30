@@ -27,6 +27,7 @@ import io.codemyriad.zirmeto.engine.cohere.SileroFrameVad
 import io.codemyriad.zirmeto.engine.cohere.TranscribeNative
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
+import io.codemyriad.zirmeto.engine.decode.OpusImport
 import io.codemyriad.zirmeto.engine.opus.StreamingOpusEncoder
 import io.codemyriad.zirmeto.engine.speakers.SortformerStream
 import io.codemyriad.zirmeto.engine.speakers.VoiceprintExtractor
@@ -225,6 +226,8 @@ class VoiceprintPrints(
 
 /** [AudioSource] over `AudioDecoder.stream` for files in app storage (a file uri is read in place). */
 class DecoderAudioSource(private val decoder: AudioDecoder) : AudioSource {
+    override fun withOpusImport(choice: OpusImport) = DecoderAudioSource(decoder.withOpusImport(choice))
+
     override fun stream(
         file: File,
         startSample: Long,

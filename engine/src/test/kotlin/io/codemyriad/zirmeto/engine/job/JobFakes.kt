@@ -11,6 +11,7 @@ import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.checkpoint.EncoderState
 import io.codemyriad.zirmeto.core.checkpoint.RecognitionState
+import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
@@ -22,6 +23,8 @@ import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.engine.asr.Parakeet
+import io.codemyriad.zirmeto.engine.decode.OpusImport
+import io.codemyriad.zirmeto.engine.decode.OpusPacketDecoder
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -238,6 +241,35 @@ class FakeAudio(private val totalMs: Long, private val reportsTotal: Boolean = t
 
     private companion object {
         const val BLOCK = 4000
+    }
+}
+
+/** Use the real header scan and reader selection on the imported clip, then supply scripted PCM. */
+class ImportAudio(private val samples: AudioSource, var libraryAvailable: Boolean) : AudioSource by samples {
+    val opened = mutableListOf<Boolean>()
+    var attempts = 0
+        private set
+
+    override fun withOpusImport(choice: OpusImport): AudioSource = object : AudioSource {
+        override fun stream(
+            file: File,
+            startSample: Long,
+            onSamples: (FloatArray, Int) -> Unit,
+            onProgress: (Long, Long?) -> Unit,
+        ): Long {
+            val decoder = choice.open(OggOpus.scan(file)) {
+                attempts++
+                if (libraryAvailable) Decoder else null
+            }
+            opened += (decoder != null)
+            decoder?.close()
+            return samples.stream(file, startSample, onSamples, onProgress)
+        }
+    }
+
+    private object Decoder : OpusPacketDecoder {
+        override fun decode(packet: ByteArray, pcm: ShortArray): Int = error("The script supplies the samples")
+        override fun close() = Unit
     }
 }
 

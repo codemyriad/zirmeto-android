@@ -162,7 +162,8 @@ class AacBatchDeviceTest {
     }
 
     private fun reading(file: File, start: Long, included: Boolean, batched: Boolean) = CodecReading(file, start) {
-        AudioDecoder(context.contentResolver, context.cacheDir, included, batchAac = batched, onCodecUse = it)
+        val options = AudioDecoder.Options(batchAac = batched)
+        AudioDecoder(context.contentResolver, context.cacheDir, included, options, onCodecUse = it)
     }
 
     /** Whether this device has the decoder that gets batches. */

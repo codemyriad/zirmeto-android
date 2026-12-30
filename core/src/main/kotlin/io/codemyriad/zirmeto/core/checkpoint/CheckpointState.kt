@@ -20,7 +20,22 @@ data class RecognitionState(
     val chunks: IncrementalState,
     val whistle: WhistleResume? = null,
     val cohere: CohereResume? = null,
-)
+    /** Absent in older Parakeet checkpoints. Cohere records this in its PCM version. */
+    val parakeetOpusImport: Boolean = false,
+) {
+    val nativeOpusImport: Boolean get() = cohere?.nativeOpusImport ?: parakeetOpusImport
+
+    /** Preserve the decoder across pauses. Only actual imports read by the new decoder need a new marker. */
+    fun withOpusImport(native: Boolean): RecognitionState {
+        if (nativeOpusImport == native) return this
+        return if (cohere == null) {
+            copy(parakeetOpusImport = native)
+        } else {
+            val version = if (native) CohereResume.IMPORT_PCM_VERSION else CohereResume.CURRENT_PCM_VERSION
+            copy(cohere = cohere.copy(pcmVersion = version))
+        }
+    }
+}
 
 /** Whistle rebuilds native state from the exact source prefix; [finished] also replays the true EOF flush. */
 data class WhistleResume(val pipeline: String, val finished: Boolean, val pcmSha256: String)
@@ -38,12 +53,18 @@ data class CohereResume(
     val transcriptStyle: String? = null,
     val gate: SpeechGateState? = null,
 ) {
+    val nativeOpusImport: Boolean get() = pcmVersion == IMPORT_PCM_VERSION
+    val knownPcm: Boolean get() = pcmVersion == CURRENT_PCM_VERSION || nativeOpusImport
+
     companion object {
         /** Checkpoints written before Stage 1 FIR 48 kHz decoding omitted `pcmVersion`. */
         const val LEGACY_PCM_VERSION = 1
 
         /** Stage 1 canonical PCM decoding pipeline (48 kHz FIR resampler, parity contract D-1357). */
         const val CURRENT_PCM_VERSION = 2
+
+        /** The same FIR after the app's own decoder read an Opus file from another writer. */
+        const val IMPORT_PCM_VERSION = 3
     }
 }
 
@@ -387,6 +408,7 @@ data class CheckpointState(
             } else {
                 null
             },
+            parakeetOpusImport = json.optBoolean("parakeetOpusImport"),
         )
 
         /** `recognition`, without its first [logged] words, which are in `words.log`. */
@@ -395,6 +417,7 @@ data class CheckpointState(
             require(logged in 0..chunks.words.size) { "More logged words than words" }
             val inline = if (logged == 0) chunks else chunks.withWords(chunks.words.subList(logged, chunks.words.size))
             return JSONObject().put("inferenceMs", recognition.inferenceMs).put("chunks", json(inline)).apply {
+                if (recognition.parakeetOpusImport) put("parakeetOpusImport", true)
                 recognition.whistle?.let {
                     val marker = JSONObject()
                         .put("pipeline", it.pipeline)

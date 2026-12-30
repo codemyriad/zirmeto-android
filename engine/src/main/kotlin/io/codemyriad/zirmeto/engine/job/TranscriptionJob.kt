@@ -39,6 +39,7 @@ import io.codemyriad.zirmeto.core.speakers.Voice
 import io.codemyriad.zirmeto.core.speakers.VoiceClipCache
 import io.codemyriad.zirmeto.core.speakers.VoiceMatcher
 import io.codemyriad.zirmeto.core.speakers.Voiceprints
+import io.codemyriad.zirmeto.engine.decode.OpusImport
 import io.codemyriad.zirmeto.engine.speakers.TrackSpeakers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -488,7 +489,7 @@ class TranscriptionJob(
         val startSample = run.resumed?.positionSamples ?: 0L
         var skippingPrefix = startSample > 0L
         checkPrefixSkipActive(skippingPrefix)
-        return engines.audio.stream(
+        return engines.audio.withOpusImport(run.opusImport).stream(
             run.prepared.audioFile,
             startSample,
             { samples, count ->
@@ -652,7 +653,7 @@ class TranscriptionJob(
             signature = signature,
             model = speechModel.identity,
             speakers = ModelCatalog.diarizationModel.sha256,
-            recognition = recognizer.checkpoint(),
+            recognition = recognizer.checkpoint().withOpusImport(run.opusImport.native),
             encoder = run.encoder?.checkpoint(),
             diarizer = run.diarizer?.checkpoint(),
             speakerPrefix = run.speakerPrefix,
@@ -1080,6 +1081,7 @@ class TranscriptionJob(
         /** The voiceprint model is installed: clips are kept and voices matched. */
         var printsReady = false
         val resumed: CheckpointState? get() = prepared.resumed
+        val opusImport = OpusImport(resumed?.recognition?.nativeOpusImport)
 
         /** The selected voice clips in [clips], restored from the checkpoint on a resume. */
         val clipCache = VoiceClipCache(clips, resumed?.voiceClips?.let(CheckpointState::json))
