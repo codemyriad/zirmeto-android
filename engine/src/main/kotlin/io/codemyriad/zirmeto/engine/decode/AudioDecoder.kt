@@ -32,19 +32,31 @@ import java.nio.ByteOrder
 /**
  * Decode to 16 kHz mono, either as borrowed streaming blocks or a bounded retained recording.
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
- * [cacheDir] through [resolver]; a file uri is read in place. A stream of the app's own recordings goes
- * to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * [cacheDir] through [resolver]; a file uri is read in place. The app's own recordings, and voice messages
+ * with regular page times, go to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * With [Options.platformOnly] MediaCodec reads those too: device tests compare the two.
  *
- * Google's AAC decoder gets several packets in one buffer if [batchAac] is set ([AdtsBatches]). The samples are the
+ * Google's AAC decoder gets several packets in one buffer if [Options.batchAac] is set ([AdtsBatches]). The samples are the
  * same, and the exchange with the decoder's process is much shorter. [onCodecUse] tells how a file was read.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
     private val cacheDir: File,
     private val included: Boolean = false,
-    private val batchAac: Boolean = BATCH_AAC,
+    private val options: Options = Options(),
+    private val opusImport: OpusImport? = null,
     private val onCodecUse: (CodecUse) -> Unit = {},
 ) {
+    /** Compare each faster path with the previous reader, without changing how the job resamples the audio. */
+    data class Options(
+        val batchAac: Boolean = BATCH_AAC,
+        val platformOnly: Boolean = false,
+    )
+
+    /** The app shares a decoder between jobs. Only this copy remembers how one import is read. */
+    internal fun withOpusImport(choice: OpusImport) =
+        AudioDecoder(resolver, cacheDir, included, options, choice, onCodecUse)
+
     /**
      * [onSamples] receives borrowed 16 kHz mono buffers on the calling thread; consume or copy
      * them before returning. An empty one only lets the receiver stop, while a file is read again.
@@ -109,12 +121,21 @@ class AudioDecoder(
 
     private fun decodeCompressed(file: File, onSamples: (FloatArray, Int) -> Unit, onProgress: (Long, Long?) -> Unit, retainPcm: Boolean, startSample: Long): PcmAudio {
         val opus = try { OggOpus.scan(file).also { it.digest() } } catch (_: Exception) { null }
-        if (!retainPcm && opus != null) {
+        if (!retainPcm && opus != null && !options.platformOnly) {
             Limits.requireDuration(opus.durationMs, false)
-            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, included, onSamples, onProgress)) {
-                return PcmAudio(FloatArray(0), Limits.ASR_RATE)
-            }
+            val direct = AppOpusStream.decode(
+                file,
+                opus,
+                NativeOpusDecoder,
+                startSample,
+                included,
+                onSamples,
+                opusImport ?: OpusImport(),
+                onProgress,
+            )
+            if (direct) return PcmAudio(FloatArray(0), Limits.ASR_RATE)
         }
+        requireUser(opusImport?.native != true, Failure.AUDIO)
         var extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var started = false
@@ -158,7 +179,7 @@ class AudioDecoder(
                 // at a seek must not trim that delay a second time from the middle of the recording.
                 format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             }
-            var batches = if (batchAac) aacBatches(codec.name, format) else null
+            var batches = if (options.batchAac) aacBatches(codec.name, format) else null
             if (batches != null) {
                 format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
                 // Android uses a size above the decoder's own, and ignores a smaller one.

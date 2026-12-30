@@ -21,6 +21,7 @@ import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
 import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
+import io.codemyriad.zirmeto.engine.decode.OpusImport
 import io.codemyriad.zirmeto.engine.job.AudioSource
 import io.codemyriad.zirmeto.engine.job.CohereRecognizers
 import io.codemyriad.zirmeto.engine.job.DecoderAudioSource
@@ -131,8 +132,9 @@ object InstalledEngines {
             modelRoot = modelRoot,
             check = check,
             replay = audioFile?.let { file ->
-                CohereReplay { startSample, endSample, sink, onProgress ->
-                    replayPrefix(audio, file, startSample, endSample, sink, onProgress)
+                CohereReplay { startSample, endSample, sink, onProgress, nativeOpusImport ->
+                    val source = audio.withOpusImport(OpusImport(nativeOpusImport))
+                    replayPrefix(source, file, startSample, endSample, sink, onProgress)
                 }
             },
             scratchDir = scratchDir,

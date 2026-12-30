@@ -8,6 +8,7 @@ import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -15,7 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-/** The two readers of the app's own recordings, with a decoder that needs no native library. */
+/** The two readers that use the app's own decoder, with a decoder that needs no native library. */
 class AppOpusStreamTest {
     @get:Rule val temp = TemporaryFolder()
 
@@ -223,11 +224,77 @@ class AppOpusStreamTest {
     @Test fun otherAudioIsLeftToThePlatform() {
         val never = OpusDecoderFactory { error("must not open") }
         val stereo = recording(SAMPLES, headBytes = head(channels = 2))
-        val foreign = temp.newFile()
-        OggOpus.rewrite(recording(SAMPLES), "OpusTags".toByteArray() + ByteArray(8), foreign)
-        for (file in listOf(stereo, foreign)) {
+        for (file in listOf(stereo, startingLate(fromAnotherWriter()))) {
             assertFalse(refused(file, never))
         }
+    }
+
+    @Test fun aFileOfAnotherWriterGivesTheSameAudio() {
+        val own = recording(SAMPLES)
+        val other = fromAnotherWriter()
+        for (included in MODELS) {
+            for (start in listOf(0L, 5_000L)) {
+                val expected = finished(own, start, included = included)
+                assertArrayEquals(expected, finished(other, start, included = included), 0f)
+            }
+        }
+        // The reader of a growing file cannot check the times that are still to come.
+        val never = OpusDecoderFactory { error("must not open") }
+        val info = OggOpus.scan(other)
+        assertNull(AppOpusStream.open(info.head, info.tags, never, 0, true) { _, _ -> })
+    }
+
+    @Test fun anImportKeepsTheDecoderThatReadItsPrefix() {
+        val other = OggOpus.scan(fromAnotherWriter())
+        val fresh = OpusImport()
+        val decoder = FakeDecoder()
+        assertEquals(decoder, fresh.open(other) { decoder })
+        assertTrue(fresh.native)
+        assertEquals(decoder, OpusImport(fresh.native).open(other) { decoder })
+        assertNull(OpusImport(false).open(other) { error("Old imports must stay on MediaCodec") })
+
+        val own = OggOpus.scan(recording(SAMPLES))
+        val oldRecording = OpusImport(false)
+        assertEquals(decoder, oldRecording.open(own) { decoder })
+        assertFalse("A recording is not an import", oldRecording.native)
+    }
+
+    @Test fun aMissingLibraryCannotChangeTheDecoderOnResume() {
+        val other = OggOpus.scan(fromAnotherWriter())
+        val fallback = OpusImport()
+        assertNull(fallback.open(other) { null })
+        assertFalse(fallback.native)
+        assertNull(OpusImport(fallback.native).open(other) { error("Already using MediaCodec") })
+        val error = assertThrows(UserFacingException::class.java) {
+            OpusImport(true).open(other) { null }
+        }
+        assertEquals(Failure.AUDIO, error.failure)
+    }
+
+    /** The packets of [recording] under another vendor's name. */
+    private fun fromAnotherWriter(): File = temp.newFile().also {
+        OggOpus.rewrite(recording(SAMPLES), "OpusTags".toByteArray() + ByteArray(8), it)
+    }
+
+    /** The same file with every page time 100 ms later. */
+    private fun startingLate(file: File): File {
+        val bytes = file.readBytes()
+        var at = 0
+        var index = 0
+        while (at < bytes.size) {
+            val laces = bytes[at + 26].toInt() and 255
+            val size = 27 + laces + (0 until laces).sumOf { bytes[at + 27 + it].toInt() and 255 }
+            // The first two pages hold the headers.
+            if (index++ >= 2) {
+                val page = bytes.copyOfRange(at, at + size)
+                OggOpus.le64(OggOpus.i64(page, 6) + 4_800).copyInto(page, 6)
+                OggOpus.put32(page, 22, 0)
+                OggOpus.put32(page, 22, OggOpus.crc(page))
+                page.copyInto(bytes, at)
+            }
+            at += size
+        }
+        return temp.newFile().also { it.writeBytes(bytes) }
     }
 
     @Test fun aMissingLibraryLeavesTheWholeStreamToThePlatform() {

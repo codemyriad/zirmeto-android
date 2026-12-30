@@ -1,15 +1,25 @@
 package io.codemyriad.zirmeto.core.format
 
 /**
- * The Ogg Opus streams the app itself writes: one voice channel, no output gain, and Zirmeto's vendor string.
+ * Which Ogg Opus streams go to the app's own Opus decoder: one voice channel and no output gain. It counts samples and
+ * does not read the page times.
  *
- * Only these go to the app's own Opus decoder. The rule reads nothing but the two header packets, so a recording
- * that is still growing and the finished file get the same answer.
+ * The app's recordings always go there. The rule for them reads nothing but the two header packets, so a recording that
+ * is still growing and the finished file get the same answer. A file from another writer goes there only when its page
+ * times say what the packets add up to.
  */
 object AppOpus {
     const val VENDOR_PREFIX = "zirmeto-android/"
 
+    /** A recording of the app, finished or not. */
     fun writtenByApp(head: ByteArray, tags: ByteArray): Boolean = plainMono(head) && vendor(tags)
+
+    /** A stream that the app can decode, from another writer: a voice message, for example. */
+    fun fromAnotherWriter(head: ByteArray, tags: ByteArray): Boolean = plainMono(head) && !vendor(tags)
+
+    /** Whether the app's decoder reads the finished file of [info]. */
+    fun readsFile(info: OggOpus.Info): Boolean =
+        writtenByApp(info.head, info.tags) || (plainMono(info.head) && info.timesCounted)
 
     private fun plainMono(head: ByteArray): Boolean =
         head.size == HEAD_BYTES &&

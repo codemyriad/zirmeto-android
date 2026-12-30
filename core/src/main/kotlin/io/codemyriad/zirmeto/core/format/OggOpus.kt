@@ -27,9 +27,19 @@ object OggOpus {
             return Hasher(head).also { h -> audio.forEach(h::add) }.finish(finalGranule)
         }
     }
+
     /** What a streaming pass learns: headers, shape, and the audio digest when framing and packets are sound. */
-    class Info(val head: ByteArray, val tags: ByteArray, val finalGranule: Long, val validFraming: Boolean,
-               val sampleCount: Long, private val audioDigest: String?) {
+    @Suppress("LongParameterList") // One value for each thing that the pass learns.
+    class Info(
+        val head: ByteArray,
+        val tags: ByteArray,
+        val finalGranule: Long,
+        val validFraming: Boolean,
+        val sampleCount: Long,
+        private val audioDigest: String?,
+        /** The audio can be verified, and every page ends at the time that its packets add up to ([PageTimes]). */
+        val timesCounted: Boolean = false,
+    ) {
         val channels get() = head[9].toInt() and 255
         val durationMs get() = sampleCount * 1000 / 48000
         fun digest(): String = audioDigest ?: throw IllegalArgumentException("Opus audio cannot be verified")
@@ -49,6 +59,14 @@ object OggOpus {
             hash.update(marker.code.toByte()); hash.update(le64(bytes.size.toLong())); hash.update(bytes)
         }
         fun add(bytes: ByteArray) { samples += packetSamples(bytes); packet('A', bytes); count++ }
+
+        /** [add], or false when the packet's length cannot be known. */
+        fun offer(bytes: ByteArray): Boolean = try {
+            add(bytes)
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
         fun sampleCount(finalGranule: Long) = minOf(samples, finalGranule) - preSkip
         fun finish(finalGranule: Long): String {
             val sampleCount = sampleCount(finalGranule)
@@ -64,6 +82,10 @@ object OggOpus {
         var eos = false
             private set
         var finalGranule = -1L
+            private set
+
+        /** The granule position of the last page read. */
+        var granule = -1L
             private set
         val complete get() = valid && eos && partial.size() == 0
         private var serial: Int? = null
@@ -110,7 +132,8 @@ object OggOpus {
                     if ((packets == 1 || packets == 2) && i != count - 1) valid = false
                 }
             }
-            if (flags and 4 != 0) { eos = true; finalGranule = i64(page, 6) }
+            granule = i64(page, 6)
+            if (flags and 4 != 0) { eos = true; finalGranule = granule }
             return page
         }
         /** The next whole packet, or null once the input ends. */
@@ -118,6 +141,10 @@ object OggOpus {
             while (ready.isEmpty()) page() ?: return null
             return ready.removeFirst()
         }
+
+        /** The next packet that ends on the last page read, or null when there are no more. */
+        fun pagePacket(): ByteArray? = ready.removeFirstOrNull()
+
         fun headers(): Pair<ByteArray, ByteArray> {
             val head = packet(); val tags = packet()
             require(head != null && tags != null && head.startsWith("OpusHead") && tags.startsWith("OpusTags"))
@@ -132,18 +159,51 @@ object OggOpus {
         return Stream(head, tags, audio, reader.finalGranule, reader.complete)
     }
     fun headers(input: InputStream) = Reader(input).headers()
-    /** One pass over a whole stream, holding a single packet at a time. */
+
+    /**
+     * Compares the granule position of each page with the samples of the packets so far. RFC 7845 counts both from the
+     * first packet, pre-skip included. Only the last page may end earlier, inside its own packets: that trims the end.
+     *
+     * A stream that starts late, has a hole or an overlap, or has a page on which no packet ends (-1) is not counted.
+     */
+    private class PageTimes {
+        private var start = 0L
+        var counted = true
+            private set
+
+        /** [end] is the sample count at the end of [reader]'s last page. */
+        fun page(reader: Reader, end: Long) {
+            val earliest = if (reader.eos) start else end
+            counted = counted && reader.granule in earliest..end
+            start = end
+        }
+    }
+
+    /** One pass over a whole stream, holding the packets of a single page at a time. */
     fun scan(input: InputStream): Info {
         val reader = Reader(input)
         val (head, tags) = reader.headers()
         val hasher = try { Hasher(head) } catch (_: Exception) { null }
         var usable = hasher != null
-        while (true) {
-            val packet = reader.packet() ?: break
-            if (usable) try { hasher!!.add(packet) } catch (_: Exception) { usable = false }
-        }
+        val times = PageTimes()
+        // First the page that ends the tags. Its time must be 0.
+        do {
+            while (true) {
+                val packet = reader.pagePacket() ?: break
+                usable = usable && hasher?.offer(packet) == true
+            }
+            times.page(reader, hasher?.samples ?: 0L)
+        } while (reader.page() != null)
         val digest = if (usable && reader.complete) try { hasher!!.finish(reader.finalGranule) } catch (_: Exception) { null } else null
-        return Info(head, tags, reader.finalGranule, reader.complete, hasher?.sampleCount(reader.finalGranule) ?: 0, digest)
+        return Info(
+            head,
+            tags,
+            reader.finalGranule,
+            reader.complete,
+            hasher?.sampleCount(reader.finalGranule) ?: 0,
+            digest,
+            digest != null && times.counted,
+        )
     }
     /** Lays out one packet per page group, exactly as every Zirmeto writer does, so equal packets give equal bytes. */
     private class Writer(private val out: OutputStream, private val serial: Int, initialSequence: Int = 0) {
