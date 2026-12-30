@@ -68,8 +68,9 @@ object WavDecoder {
             onSamples(samples, size)
         }
         file.seek(dataOffset + initialFrame * 2 * channels)
-        val mono = FloatArray(block.size / 2)
-        val buffer = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
+        val mono = FloatArray(blockFrames)
+        val pcm = Pcm16Mono()
+        val buffer = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         var remaining = dataSize - initialFrame * 2 * channels
         val durationMs = frames * 1000 / sampleRate
         onProgress(startSample * 1000 / Limits.ASR_RATE, durationMs)
@@ -80,11 +81,7 @@ object WavDecoder {
             remaining -= n
             buffer.clear()
             val count = n / (2 * channels)
-            for (i in 0 until count) {
-                var sum = 0f
-                repeat(channels) { sum += buffer.short / 32768f }
-                mono[i] = sum / channels
-            }
+            pcm.read(buffer, count, channels, mono)
             resampler.push(mono, 0, count)
             onProgress((dataSize - remaining) / (2 * channels) * 1000 / sampleRate, durationMs)
         }
