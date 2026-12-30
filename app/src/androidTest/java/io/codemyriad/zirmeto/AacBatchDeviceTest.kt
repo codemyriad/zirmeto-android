@@ -11,8 +11,10 @@ import io.codemyriad.zirmeto.core.audio.AacLc
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CodecUse
 import io.codemyriad.zirmeto.test.CiSmoke
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -58,12 +60,40 @@ class AacBatchDeviceTest {
     }
 
     @Test fun aDamagedPacketIsReadAgainOneByOne() {
+        val damaged = damaged()
+        batched("damaged packet", damaged, replays = 1)
+        batched("damaged packet after a resume", damaged, start = 16_000L * 2, replays = 1)
+    }
+
+    /** The new decoder first gives audio that was passed on already. A stop must not wait for the end of that. */
+    @Test fun aStopWhileADamagedFileIsReadAgain() {
+        if (!google) return
+        val file = File(context.cacheDir, "aac-stop.m4a")
+        try {
+            file.writeBytes(damaged().bytes())
+            val single = AudioDecoder(context.contentResolver, context.cacheDir, batchAac = false)
+            val whole = single.decode(Uri.fromFile(file)).samples
+            var heard = 0
+            assertThrows(Stopped::class.java) {
+                AudioDecoder(context.contentResolver, context.cacheDir).stream(Uri.fromFile(file), { block, count ->
+                    if (count == 0) throw Stopped()
+                    assertArrayEquals(whole.copyOfRange(heard, heard + count), block.copyOf(count), 0f)
+                    heard += count
+                })
+            }
+            assertTrue("Stopped after $heard of ${whole.size} samples", heard in 1 until whole.size)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private class Stopped : RuntimeException()
+
+    private fun damaged(): M4a {
         val speech = encodeAac(speech(48_000), 48_000, 1, 96_000, CodecProfileLevel.AACObjectLC).copy(delay = 1024)
         val packets = speech.packets.toMutableList()
         packets[IN_A_BATCH] = packets[IN_A_BATCH].let { it.copyOf(it.size / 2) }
-        val damaged = speech.copy(packets = packets)
-        batched("damaged packet", damaged, replays = 1)
-        batched("damaged packet after a resume", damaged, start = 16_000L * 2, replays = 1)
+        return speech.copy(packets = packets)
     }
 
     @Test fun heAacKeepsItsWay() {
