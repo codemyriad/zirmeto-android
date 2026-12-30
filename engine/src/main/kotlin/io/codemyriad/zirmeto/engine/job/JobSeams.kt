@@ -8,6 +8,7 @@ import io.codemyriad.zirmeto.core.checkpoint.EncoderState
 import io.codemyriad.zirmeto.core.checkpoint.RecognitionState
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.speakers.PrintWindow
+import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
 import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.decode.OpusImport
@@ -76,6 +77,8 @@ interface Recognizer : AutoCloseable {
         val cancellationJob: Job? = recordingJob,
         // The audio and start of a window whose words are about to be recognized. Only Parakeet reports it.
         val onAudio: (PcmAudio, Long) -> Unit = { _, _ -> },
+        // Whether the job can label this closed span of a growing SpeechTrack without reading more audio.
+        val speakersReady: (index: Int) -> Boolean = { false },
     )
 }
 
@@ -130,9 +133,7 @@ interface StreamingDiarizer : AutoCloseable {
  * The 16 kHz track of a finished recording: its speech [spans] in order, and [read] for `[start, end)`. The words up
  * to [doneSample] came from a checkpoint.
  *
- * The track can still grow while the recording is being read. Then each window comes only when more than
- * `SpeakerBudget.TRACK_CALL_SAMPLES` of audio follow it, so no speaker call for it can reach the end of the track, and
- * the calls are the same as on the whole track.
+ * While the track is growing, publish a window only when its speaker calls will be the same as on the whole track.
  */
 class SpeechTrack(
     val spans: List<CohereSpan>,
@@ -141,6 +142,19 @@ class SpeechTrack(
     val read: (start: Long, end: Long) -> FloatArray,
 ) {
     val samples: Long get() = readSoFar()
+
+    /** Can TrackSpeakers label the next closed span with the audio it has? [followed] includes any restored steps. */
+    internal fun hasSpeakerAudio(index: Int, followed: Long?): Boolean {
+        val span = spans[index]
+        val position = followed ?: doneSample
+        if (position >= span.endSample) return true
+        // Once the earlier spans are covered, the next step skips any gap before this span.
+        val caughtUp = index == 0 || position >= spans[index - 1].endSample
+        val start = maxOf(position, span.startSample)
+        // At equality this would be the last call. It would keep its look-ahead instead of reading it again.
+        return caughtUp && span.endSample <= start + SpeakerBudget.TRACK_KEEP_SAMPLES &&
+            samples > start + SpeakerBudget.TRACK_CALL_SAMPLES
+    }
 }
 
 /** Opens a [StreamingDiarizer] over the installed diarizer model. */
