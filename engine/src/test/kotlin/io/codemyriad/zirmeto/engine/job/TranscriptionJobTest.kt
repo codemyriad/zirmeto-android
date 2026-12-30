@@ -11,8 +11,10 @@ import io.codemyriad.zirmeto.core.asr.TranscriptionProgress.Stage
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
+import io.codemyriad.zirmeto.core.checkpoint.CohereResume
 import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.format.DocumentState
+import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.RecordingDetails
 import io.codemyriad.zirmeto.core.format.TimedWord
 import io.codemyriad.zirmeto.core.format.Transcript
@@ -118,8 +120,23 @@ class TranscriptionJobTest {
 
     @Test fun unspecifiedStyleRestartsBatch() = restartCohere { it.remove("transcriptStyle") }
 
+    /** The fixture is another writer's file. MediaCodec read it before pcmVersion 3; the app's own decoder does now. */
+    @Test fun progressOnAudioFromThePlatformDecoderRestartsBatch() =
+        restartCohere { it.put("pcmVersion", CohereResume.PLATFORM_OPUS_PCM_VERSION) }
+
+    /** The app's own decoder already read its recordings then. */
+    @Test fun progressOnARecordingOfTheAppContinuesAfterAnUpdate() =
+        restartCohere(ownRecording = true, decodes = 2) {
+            it.put("pcmVersion", CohereResume.PLATFORM_OPUS_PCM_VERSION)
+        }
+
+    /** [decodes] is 3 when both groups are decoded again after the one before the pause, and 2 when the job goes on. */
     @Suppress("LongMethod") // Pause, mutate the checkpoint, restart and verify the sealed document.
-    private fun restartCohere(change: (JSONObject) -> Unit) = runBlocking {
+    private fun restartCohere(
+        ownRecording: Boolean = false,
+        decodes: Int = 3,
+        change: (JSONObject) -> Unit,
+    ) = runBlocking {
         val jobRef = AtomicReference<TranscriptionJob?>()
         val pauseAfterFirstCheckpoint = AtomicBoolean(true)
         val groupWords = listOf(
@@ -134,6 +151,7 @@ class TranscriptionJobTest {
         )
         h.recognizerFactory = factory
         h.models.readyParts = emptySet()
+        if (ownRecording) OggOpus.rewrite(FIXTURE_OPUS, ZirmetoDocument.tagsPacket(emptyList()), h.audio)
 
         val firstJob = h.job()
         jobRef.set(firstJob)
@@ -154,8 +172,7 @@ class TranscriptionJobTest {
         jobRef.set(resumedJob)
         val (secondOutcome, _) = h.run(resumedJob)
         assertEquals(JobOutcome.Done, secondOutcome)
-        // Started over: both groups decoded again after the one decoded before the pause.
-        assertEquals(3, decodedGroups)
+        assertEquals(decodes, decodedGroups)
 
         val sealed = h.sealed()
         assertEquals(groupWords.flatten().map { it.text }, sealed.selected(null)!!.transcript!!.words.map { it.text })

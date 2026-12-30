@@ -104,16 +104,38 @@ The same pass that recognizes the words also encodes the Opus audio with libopus
 
 Each variant, debug included, compiles with the CMake Release flags (`-O3 -DNDEBUG`). Thus the encoder gives the same output in each build. If the source is not there, the `checkOpusSource` task stops the build with the message "Missing libopus source … Run scripts/setup.sh."
 
-### The decoder of the app's own recordings
+### The decoder of recordings and voice messages
 
-`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it when a job reads a recording that the app wrote: one channel, mapping family 0, no output gain, the vendor string `zirmeto-android/` and packets that `OggOpus.scan` can verify. All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
+`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it for Ogg Opus with one channel, mapping family 0 and no output gain, when `OggOpus.scan` can verify the packets. A recording of the app (vendor string `zirmeto-android/`) always goes there. A finished file from another writer, for example a voice message, goes there only when its page times are counted (see below). All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
 
 - **Why it exists.** MediaCodec needs at least one exchange with another process for each 20 ms packet. On a Galaxy A56 it took 11 to 13 s to read five minutes of audio. libopus takes less than 1 s.
-- **Why fixed point.** Android's decoder is libopus in fixed point. The samples were equal on the Android 14 and 15 phones that we measured. They were different on a phone with Android 16. A floating-point build changed a word in a test transcript.
+- **Why fixed point.** Android's decoder is libopus in fixed point. The samples of the app's recordings were equal on the Android 14 and 15 phones that we measured. They were different on a phone with Android 16. A floating-point build changed a word in a test transcript.
 - **Why a separate library.** The encoder must keep its floating-point build, and a CMake project can hold libopus only once. `ExternalProject_Add` configures the second build with the same NDK toolchain, ABI and Release flags.
-- **Two readers, one decoder.** `AudioDecoder` reads the finished file and `CommittedOggOpusDecoder` reads the recording while it grows. Both use `AppOpusStream`, so the work done during a recording agrees with the final job sample for sample. The decoder is chosen before the first sample and does not change. A packet that does not decode to its exact length stops the job.
+- **Two readers, one decoder.** `AudioDecoder` reads the finished file and `CommittedOggOpusDecoder` reads the recording while it grows. Both use `AppOpusStream`, so the work done during a recording agrees with the final job sample for sample. The decoder is chosen before the first sample and does not change. A packet that does not decode to its exact length stops the job. The reader of a growing file cannot see the page times that are still to come, so it keeps the rule of the vendor string.
 
-`OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator.
+**Counted page times.** `AppOpusStream` counts samples from 0 and does not read the granule positions. MediaCodec gets its times from them. `OggOpus.scan` compares the two in its one pass (`Info.timesCounted`). As in RFC 7845, both count from the first packet and include the pre-skip. Each page must end exactly at the sum of its packets so far. The page with the tags must have the time 0.
+
+These files are accepted:
+
+- Any number of packets on a page, packets of 2.5 to 120 ms, packets of several frames, packets without audio (DTX), and packets that continue on the next page.
+- A last page that ends inside its own packets. Almost every writer trims the end in this way. MediaCodec's audio is cut at the same sample.
+- A last page without packets, if its time is correct. It adds no audio.
+
+These files go to MediaCodec:
+
+- A stream that starts late, has a hole or an overlap, or gives the start of each packet in place of its end. Android's own Ogg writer (`MediaRecorder`) does the last, and it writes no end page. FFmpeg can make a late start when it copies the packets of a WebM file.
+- A page on which no packet ends (granule position -1). Only a packet of more than 65,025 bytes needs one.
+- A last page that ends after its packets, or before its first one. Android's reader places such a page differently.
+- Two streams in a row, a file without an end page, and damaged pages. The scan cannot verify them.
+
+There are two differences from MediaCodec. We know them from the source of Android's reader and decoder (`OggExtractor`, `C2SoftOpusDec`), not from a measurement. In each, the app's decoder follows the file:
+
+- `OggExtractor` reads the number of frames in a packet from the wrong byte if the packet has a frame count (code 3). It then gives wrong times to the packets that follow on the same page. Encoders make such packets for 60 ms of music or wide-band speech.
+- The decoder drops the pre-skip again for each packet with the time 0. If the pre-skip is one packet or longer, the first milliseconds are silent.
+
+**Saved progress.** A checkpoint does not name the decoder, except for Cohere (`pcmVersion`). [architecture.md](architecture.md) section 3.5 tells what a resume does after an update.
+
+`OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder(platformOnly = true)` sends everything to MediaCodec for this test.
 
 ## Cohere Transcribe 2 Nano
 

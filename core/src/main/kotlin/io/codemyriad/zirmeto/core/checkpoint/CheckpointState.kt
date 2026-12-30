@@ -38,12 +38,21 @@ data class CohereResume(
     val transcriptStyle: String? = null,
     val gate: SpeechGateState? = null,
 ) {
+    /** Whether this build can continue from the audio of this checkpoint. `TranscriptionJob` checks the source file. */
+    val knownPcm: Boolean get() = pcmVersion in PLATFORM_OPUS_PCM_VERSION..CURRENT_PCM_VERSION
+
     companion object {
         /** Checkpoints written before Stage 1 FIR 48 kHz decoding omitted `pcmVersion`. */
         const val LEGACY_PCM_VERSION = 1
 
-        /** Stage 1 canonical PCM decoding pipeline (48 kHz FIR resampler, parity contract D-1357). */
-        const val CURRENT_PCM_VERSION = 2
+        /**
+         * Stage 1 canonical PCM decoding pipeline (48 kHz FIR resampler, parity contract D-1357), with MediaCodec for
+         * the Ogg Opus files of other writers. All other audio is the same in [CURRENT_PCM_VERSION].
+         */
+        const val PLATFORM_OPUS_PCM_VERSION = 2
+
+        /** The same, with the app's own Opus decoder for those files too (`AppOpus.readsFile`). */
+        const val CURRENT_PCM_VERSION = 3
     }
 }
 

@@ -9,8 +9,8 @@ import io.codemyriad.zirmeto.core.requireUser
 import java.io.File
 
 /**
- * From the app's own Opus packets to 16 kHz audio, shared by the finished-file reader ([AudioDecoder]) and the reader
- * of a growing recording ([CommittedOggOpusDecoder]), so that both give the same samples.
+ * From Opus packets to 16 kHz audio with the app's own decoder, shared by the finished-file reader ([AudioDecoder]) and
+ * the reader of a growing recording ([CommittedOggOpusDecoder]), so that both give the same samples.
  *
  * Always starts at the first packet: Opus and the resampler carry history, so a resume decodes the beginning again
  * and [DecoderResampler] drops what comes before `startSample`. A packet that does not decode to its exact length
@@ -60,8 +60,8 @@ internal class AppOpusStream(
         private const val PRE_SKIP = 10
 
         /**
-         * The app's decoder for a stream with these headers, or null for the platform's. Both readers ask here before
-         * the first sample, and neither changes decoder afterwards.
+         * The app's decoder for a recording with these headers that can still grow, or null for the platform's. Asked
+         * before the first sample: the reader does not change decoder afterwards.
          */
         @Suppress("LongParameterList") // The headers, and what AppOpusStream itself takes.
         fun open(
@@ -71,16 +71,23 @@ internal class AppOpusStream(
             startSample: Long,
             included: Boolean,
             sink: (FloatArray, Int) -> Unit,
-        ): AppOpusStream? = if (AppOpus.writtenByApp(head, tags)) {
+        ): AppOpusStream? =
+            if (AppOpus.writtenByApp(head, tags)) start(head, decoders, startSample, included, sink) else null
+
+        private fun start(
+            head: ByteArray,
+            decoders: OpusDecoderFactory,
+            startSample: Long,
+            included: Boolean,
+            sink: (FloatArray, Int) -> Unit,
+        ): AppOpusStream? {
             val preSkip = OggOpus.u16(head, PRE_SKIP)
-            decoders.open()?.let { AppOpusStream(it, preSkip, startSample, included, sink) }
-        } else {
-            null
+            return decoders.open()?.let { AppOpusStream(it, preSkip, startSample, included, sink) }
         }
 
         /**
-         * Decodes the finished recording [file], whose packets [info] has verified. Returns false, with nothing passed
-         * on, when it is not for this decoder.
+         * Decodes the finished [file], whose packets and page times [info] has verified. Returns false, with nothing
+         * passed on, when it is not for this decoder ([AppOpus.readsFile]).
          */
         @Suppress("LongParameterList") // The two callbacks are those of AudioDecoder.stream.
         fun decode(
@@ -92,7 +99,9 @@ internal class AppOpusStream(
             onSamples: (FloatArray, Int) -> Unit,
             onProgress: (Long, Long?) -> Unit,
         ): Boolean {
-            val stream = open(info.head, info.tags, decoders, startSample, included, onSamples) ?: return false
+            val stream = info.takeIf(AppOpus::readsFile)
+                ?.let { start(it.head, decoders, startSample, included, onSamples) }
+                ?: return false
             stream.use {
                 requireUser(info.sampleCount > 0, Failure.EMPTY)
                 onProgress(startSample * MILLIS / Limits.ASR_RATE, info.durationMs)

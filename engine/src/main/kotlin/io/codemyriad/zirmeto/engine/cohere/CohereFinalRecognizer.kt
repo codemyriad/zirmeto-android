@@ -192,7 +192,7 @@ class CohereFinalRecognizer(
         val checked = checkNotNull(resume)
         requireMatch(checked.transcriptStyle == style.wire, "Different or unknown Cohere transcript style")
         requireMatch(
-            checked.pcmVersion == CohereResume.CURRENT_PCM_VERSION,
+            checked.knownPcm,
             "Incompatible Cohere PCM pipeline version: ${checked.pcmVersion}",
         )
         // A checkpoint of the retired `cohere-final-v1` profile planned joined groups: its progress cannot continue.
@@ -442,7 +442,7 @@ class CohereFinalRecognizer(
 
 /** The gate state that this build's detector can continue from, if any. */
 internal fun CohereResume.usableGate(): SpeechGateState? = gate?.takeIf {
-    pcmVersion == CohereResume.CURRENT_PCM_VERSION && it.detectorModel == ModelCatalog.sileroVad.sha256
+    knownPcm && it.detectorModel == ModelCatalog.sileroVad.sha256
 }
 
 /** One raw frame per gate vote. SpeechGate closes at 15 s rounded up to a frame, including pre-roll. */

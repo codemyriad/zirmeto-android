@@ -11,7 +11,9 @@ import io.codemyriad.zirmeto.core.audio.PcmFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointNames
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
+import io.codemyriad.zirmeto.core.checkpoint.CohereResume
 import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
+import io.codemyriad.zirmeto.core.format.AppOpus
 import io.codemyriad.zirmeto.core.format.DocumentState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.QuotePairing
@@ -321,16 +323,18 @@ class TranscriptionJob(
 
     /**
      * Unknown or different styles cannot reuse words. The retired `cohere-final-v1` profile planned joined groups that
-     * the single `cohere-vad-final-v1` path cannot continue. It is discarded so the note is transcribed again from the
+     * the single `cohere-vad-final-v1` path cannot continue. Progress on a voice message that MediaCodec read cannot
+     * continue on the app's own decoder ([readByPlatform]). It is discarded so the note is transcribed again from the
      * start, instead of failing with "Saved progress no longer matches".
      */
     private fun discardIncompatibleCohereProgress(prepared: Prepared): Prepared {
         val cohere = prepared.resumed?.recognition?.cohere
         val profile = cohere?.profile
-        val compatible = cohere != null && cohere.transcriptStyle == style.wire && CohereFinalProfile.of(cohere.profile) != null
+        val compatible = cohere != null && cohere.transcriptStyle == style.wire &&
+            CohereFinalProfile.of(cohere.profile) != null && !readByPlatform(cohere, prepared.audioFile)
         if (prepared.resumed == null || speechModel != SpeechModel.COHERE_NANO || compatible) return prepared
         env.warn(
-            "Saved Cohere progress has an incompatible profile or style ($profile); transcribing from the start",
+            "Saved Cohere progress has an incompatible profile, style or audio ($profile); transcribing from the start",
             RecognitionCheckpointMismatch("Incompatible Cohere progress: $profile"),
         )
         bestEffort("Could not discard incompatible Cohere progress", Unit) { storage.discardWorkBlocking(noteId) }
@@ -1145,14 +1149,26 @@ class TranscriptionJob(
         const val LIVE_MIN_SECONDS = 4.0
         const val LIVE_STEP_SECONDS = 10.0
 
-        /** Any header that does not read as Ogg Opus means "re-encode", as in the 0.1.0 document store. */
+        /** Null when any header does not read as Ogg Opus. */
         @Suppress("TooGenericExceptionCaught", "SwallowedException")
-        fun isOpus(file: File): Boolean = try {
+        fun opusHeaders(file: File): Pair<ByteArray, ByteArray>? = try {
             file.inputStream().use { OggOpus.headers(it) }
-            true
         } catch (error: Exception) {
-            false
+            null
         }
+
+        /** Everything else means "re-encode", as in the 0.1.0 document store. */
+        fun isOpus(file: File): Boolean = opusHeaders(file) != null
+
+        /**
+         * Whether [progress] counts the speech windows of an Opus file that MediaCodec read before an app update, and
+         * the app's own decoder may read now. A resume hears the audio again and skips as many windows as have words.
+         * MediaCodec can place some packets wrong, so the same count could then skip or repeat words.
+         */
+        fun readByPlatform(progress: CohereResume, audio: File): Boolean =
+            progress.pcmVersion == CohereResume.PLATFORM_OPUS_PCM_VERSION &&
+                !progress.finished &&
+                opusHeaders(audio)?.let { (head, tags) -> AppOpus.fromAnotherWriter(head, tags) } == true
 
         /** Flushes the sealed file to disk before the marker that says it is complete. */
         fun sync(file: File) = RandomAccessFile(file, "rw").use { it.fd.sync() }
