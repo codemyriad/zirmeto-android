@@ -94,14 +94,7 @@ class OwnOpusDecoderDeviceTest {
                     assertEquals(packets === stream.audio, info.platformPacketTimes)
                     val direct = compare(other, included = true, imported = true)
                     assertArrayEquals("$perPage packets on a page", expected, direct, 0f)
-                    val fresh = OpusImport()
-                    val actual = decode(other, included = true, choice = fresh)
-                    val native = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || !info.platformPacketTimes
-                    assertEquals(native, fresh.native)
-                    val reference = if (native) expected else decode(other, included = true, platform = true)
-                    assertArrayEquals("New import", reference, actual, 0f)
-                    keepReader(other, included = true, native = native)
-                    if (!native) keepReader(other, included = true, native = true) // Paused on a previous app version.
+                    checkNewImport(other, expected, info.platformPacketTimes)
                 }
             }
             // The padded 60 ms packets work with both readers, even on Android 8.
@@ -123,6 +116,17 @@ class OwnOpusDecoderDeviceTest {
         } finally {
             listOf(source, own, other).forEach { it.delete() }
         }
+    }
+
+    private fun checkNewImport(file: File, expected: FloatArray, platformPacketTimes: Boolean) {
+        val fresh = OpusImport()
+        val actual = decode(file, included = true, choice = fresh)
+        val native = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || !platformPacketTimes
+        assertEquals(native, fresh.native)
+        val reference = if (native) expected else decode(file, included = true, platform = true)
+        assertArrayEquals("New import", reference, actual, 0f)
+        keepReader(file, included = true, native = native)
+        if (!native) keepReader(file, included = true, native = true) // Paused on a previous app version.
     }
 
     /** Check the actual choice as well as the samples. The two readers can give identical audio. */
