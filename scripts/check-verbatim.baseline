@@ -1,6 +1,6 @@
 # Reviewed differences of the verbatim groups from 0.1.0: group, SHA-256 of the changed lines.
 # Written by scripts/check-verbatim.sh --update after a reviewer read every diff.
-AudioDecoder 569d288947679ec5eda715b177a84cf320c931295aededd98b9423f7f0dd4e47
+AudioDecoder c2a68f1f40ca7883e518855a3ac9df013b2530be93e06d0fd54ddadc1ea9e37c
 BatteryProjection 7d02b7f5c9b37db05a659d5b1cefe39650be73c60974681c95c5077c95fad67f
 CMakeLists.txt c0d0a024f9b05f1facb3c0411d4e4f3c1fbb67ebb31314ff7957065aa0de37a6
 CheckpointData 5aa01ec740ba30ff77f6bb95203e83e923808f05020ea5f37521f8ab17442237

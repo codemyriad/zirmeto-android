@@ -4,7 +4,7 @@ package io.codemyriad.zirmeto.core.audio
  * Where the decoded packets go in the recording, in frames of the source.
  *
  * The decoder can start again: a resume that landed too late seeks further back, and a file that does not decode in
- * batches is decoded again one packet at a time ([AdtsBatches]). Audio that was passed on before a [restart] stays
+ * batches is decoded again one packet at a time ([PacketBatches]). Audio that was passed on before a [restart] stays
  * passed on. The new decoder gives it again, and [skip] drops it like every other overlap.
  *
  * [resumeSample] is the 16 kHz sample that a resume needs first, or 0 when the decoder reads from the first packet.

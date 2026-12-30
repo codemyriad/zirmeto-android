@@ -1,0 +1,74 @@
+package io.codemyriad.zirmeto.core.audio
+
+import java.nio.ByteBuffer
+
+/**
+ * MP3 frames in batches, for Google's decoder (`c2.android.mp3.decoder`). It decodes every frame in a buffer.
+ *
+ * The decoder removes its own delay of [DELAY] frames from the first packet after a start or a flush, and adds as many
+ * zeros at the end of the stream. It counts the time from the first packet and ignores the times of the later ones.
+ *
+ * It does not report one kind of damage. After a frame with a forbidden block type, the rest of the buffer is silent,
+ * but it has the right length and time. Thus [inspect] must see each packet before the decoder gets it.
+ */
+class Mp3Batches(private val sampleRate: Int, private val channels: Int) : PacketBatches(sampleRate, channels) {
+    private val packetFrames = Mp3Frame.samplesPerFrame(sampleRate)
+    private var startUs = 0L
+
+    /** The frames since the start. 0 before the first packet. */
+    private var frames = 0L
+
+    init { require(takes(sampleRate, channels)) }
+
+    override val bufferBytes = MAX_PACKETS * Mp3Frame.MAX_BYTES
+
+    /** A batch may have any number of packets, so one that does not fit waits for the next batch. */
+    override fun add(timeUs: Long, size: Long, room: Int): ByteArray? {
+        val fits = size <= room
+        check(!full && (fits || !empty)) { "A packet of $size bytes, $room bytes left" }
+        if (!fits) return null
+        if (frames == 0L) {
+            startUs = timeUs
+            append(packetFrames - DELAY)
+        } else {
+            append(packetFrames)
+        }
+        return NO_HEADER
+    }
+
+    override fun inspect(buffer: ByteBuffer, at: Int, size: Int) {
+        check(size > Mp3Frame.HEADER_BYTES) { "A packet of $size bytes" }
+        val head = ByteArray(minOf(size, Mp3Frame.HEAD_BYTES)) { buffer.get(at + it) }
+        val frame = Mp3Frame.parse(head)
+        check(frame != null && frame.bytes == size) { "A packet of $size bytes is not one MP3 frame" }
+        check(frame.sampleRate == sampleRate && frame.channels == channels) { "A packet of another format" }
+        check(!frame.hasForbiddenBlock(head)) { "A damaged packet" }
+    }
+
+    override fun close() {
+        // The end of the file: the zeros of the decoder.
+        if (empty && frames > 0) append(DELAY)
+        super.close()
+    }
+
+    override fun flush() {
+        super.flush()
+        frames = 0
+    }
+
+    private fun append(count: Int) {
+        append(DecodedPacket(startUs + frames * SECOND_US / sampleRate, count))
+        frames += count
+    }
+
+    companion object {
+        /** The delay of the decoder itself, in frames. The delay of the encoder is not in it ([Mp3Gapless]). */
+        const val DELAY = 529
+        private const val SECOND_US = 1_000_000L
+        private const val MIN_RATE = 8_000
+        private const val MAX_RATE = 48_000
+        private val NO_HEADER = ByteArray(0)
+
+        fun takes(sampleRate: Int, channels: Int): Boolean = sampleRate in MIN_RATE..MAX_RATE && channels in 1..2
+    }
+}
