@@ -53,16 +53,18 @@ class OwnOpusDecoderDeviceTest {
         try {
             record(source, own)
             // Cohere's conversion to 16 kHz, then Parakeet's.
-            for (included in listOf(true, false)) {
-                val direct = compare(own, included)
-                val live = Collector()
-                CommittedOggOpusDecoder(own, included).use { while (it.poll(live) > 0) Unit }
-                assertTrue("Only the last pages wait for the end", live.size > direct.size - RESUME)
-                assertArrayEquals("While recording", direct.copyOf(live.size), live.audio(), 0f)
-            }
+            for (included in listOf(true, false)) whileRecording(own, included, compare(own, included))
         } finally {
             listOf(source, own).forEach { it.delete() }
         }
+    }
+
+    /** The reader of a growing recording gives [direct], the audio of the finished file, up to its last pages. */
+    private fun whileRecording(own: File, included: Boolean, direct: FloatArray) {
+        val live = Collector()
+        CommittedOggOpusDecoder(own, included).use { while (it.poll(live) > 0) Unit }
+        assertTrue("Only the last pages wait for the end", live.size > direct.size - RESUME)
+        assertArrayEquals("While recording", direct.copyOf(live.size), live.audio(), 0f)
     }
 
     /** Voice messages: other writers lay out the same audio in other packets and pages. */
