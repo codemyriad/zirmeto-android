@@ -125,8 +125,48 @@ class TranscriptionJobTest {
     @Test fun progressOnAudioFromThePlatformDecoderContinuesAfterAnUpdate() =
         restartCohere(decodes = 2) { it.put("pcmVersion", CohereResume.CURRENT_PCM_VERSION) }
 
-    @Test fun progressOnAnImportReadByTheAppContinuesWithTheSameDecoder() =
-        restartCohere(decodes = 2) { it.put("pcmVersion", CohereResume.IMPORT_PCM_VERSION) }
+    @Test fun aPausedCohereImportReplaysAndContinuesWithTheReaderThatOpenedTheFile() = runBlocking {
+        val groups = listOf(listOf(Word("spk_1", 0, 400, "Buongiorno")), listOf(Word("spk_1", 0, 400, "iniziamo")))
+        val whole = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L)
+        whole.audioOverride = ImportAudio(whole.audioSource, libraryAvailable = true)
+        whole.recognizerFactory = cohereInTwoGroups(groups, AtomicReference(), AtomicBoolean(false)) {}
+        assertEquals(JobOutcome.Done, whole.run().first)
+
+        for (native in listOf(false, true)) {
+            val h = Harness(speechModel = SpeechModel.COHERE_NANO, totalMs = 6_000L)
+            val audio = ImportAudio(h.audioSource, libraryAvailable = native)
+            h.audioOverride = audio
+            val job = AtomicReference<TranscriptionJob?>()
+            val replays = mutableListOf<Boolean>()
+            var decoded = 0
+            h.recognizerFactory = cohereInTwoGroups(groups, job, AtomicBoolean(true), { replays += it }) { decoded++ }
+            val first = h.job().also(job::set)
+            assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+            assertEquals(1, decoded)
+            val saved = JSONObject(checkNotNull(h.storage.checkpointJson))
+            val cohere = saved.getJSONObject("recognition").getJSONObject("cohere")
+            assertEquals(1, cohere.getInt("completedGroups"))
+            val version = if (native) CohereResume.IMPORT_PCM_VERSION else CohereResume.CURRENT_PCM_VERSION
+            assertEquals(version, cohere.getInt("pcmVersion"))
+            assertEquals(native, h.storage.saved.first().recognition.nativeOpusImport)
+
+            // Even if the library becomes available, a platform prefix keeps the platform reader.
+            audio.libraryAvailable = true
+            val second = h.job().also(job::set)
+            assertEquals(JobOutcome.Done, h.run(second).first)
+            assertEquals(2, decoded)
+            assertEquals(listOf(native), replays)
+            assertImportReaders(h, audio, native)
+            assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+        }
+    }
+
+    private fun assertImportReaders(h: Harness, audio: ImportAudio, native: Boolean) {
+        assertEquals(listOf(false, native), h.importChoices)
+        assertEquals(listOf(native, native), audio.opened)
+        assertEquals(if (native) 2 else 1, audio.attempts)
+        assertTrue(h.storage.saved.all { it.recognition.nativeOpusImport == native })
+    }
 
     /** The app's own decoder already read its recordings then. */
     @Test fun progressOnARecordingOfTheAppContinuesAfterAnUpdate() =
@@ -192,6 +232,7 @@ class TranscriptionJobTest {
         groupWords: List<List<Word>>,
         jobRef: AtomicReference<TranscriptionJob?>,
         pauseAfterFirstCheckpoint: AtomicBoolean,
+        onReplay: (Boolean) -> Unit = {},
         onDecode: () -> Unit,
     ) = RecognizerFactory { restored, callbacks ->
         // Span numbering restarts with each recognizer (from its restored progress, if any).
@@ -246,6 +287,7 @@ class TranscriptionJobTest {
             restored = restored,
             replay = CohereReplay { start, end, sink, onProgress, native ->
                 assertEquals(restored?.nativeOpusImport, native)
+                onReplay(native)
                 onProgress(end * 1000L / 16_000L, 6_000L)
                 val pcm = FloatArray((end - start).toInt()) { 0.1f }
                 sink(pcm, pcm.size)
@@ -605,21 +647,27 @@ class TranscriptionJobTest {
     }
 
     @Test fun aPausedParakeetImportKeepsItsReaderAndItsWords() = runBlocking {
-        val whole = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        val whole = Harness()
+        whole.audioOverride = ImportAudio(whole.audioSource, libraryAvailable = true)
+        assertEquals(JobOutcome.Done, whole.run().first)
         for (native in listOf(false, true)) {
             val h = Harness()
+            val audio = ImportAudio(h.audioSource, libraryAvailable = native)
+            h.audioOverride = audio
             val first = h.job()
-            h.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
+            h.script.beforeDecode = { start -> if (start == 0L) first.stop() }
             assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
             val saved = JSONObject(checkNotNull(h.storage.checkpointJson))
+            assertEquals(27_000L, saved.getLong("doneMs"))
             val recognition = saved.getJSONObject("recognition")
-            assertFalse(recognition.has("parakeetOpusImport"))
-            if (native) recognition.put("parakeetOpusImport", true)
-            h.storage.checkpointJson = saved.toString()
+            assertEquals(native, recognition.has("parakeetOpusImport"))
+            assertEquals(native, recognition.optBoolean("parakeetOpusImport", false))
+            assertEquals(native, h.storage.saved.first().recognition.nativeOpusImport)
+
+            audio.libraryAvailable = true
             h.script.beforeDecode = {}
             assertEquals(JobOutcome.Done, h.run().first)
-            assertEquals(native, h.importChoices.last())
-            assertEquals(native, h.storage.saved.last().recognition.nativeOpusImport)
+            assertImportReaders(h, audio, native)
             assertEquals(listOf(0L, 25_000L, 50_000L), h.script.windows)
             assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
         }
@@ -1791,7 +1839,7 @@ class TranscriptionJobTest {
             audio = object : AudioSource {
                 override fun withOpusImport(choice: OpusImport): AudioSource {
                     importChoices += choice.native
-                    return this
+                    return (audioOverride ?: audioSource).withOpusImport(choice)
                 }
 
                 override fun stream(
