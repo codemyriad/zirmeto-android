@@ -36,7 +36,7 @@ class TrackSpeakersTest {
 
     private fun track(seconds: Long, vararg spans: Pair<Long, Long>, done: Long = 0) = SpeechTrack(
         spans.map { (a, b) -> CohereSpan(a * rate, b * rate, "silence") },
-        seconds * rate,
+        { seconds * rate },
         done * rate,
     ) { start, end -> FloatArray((end - start).toInt()) { (start + it).toFloat() } }
 

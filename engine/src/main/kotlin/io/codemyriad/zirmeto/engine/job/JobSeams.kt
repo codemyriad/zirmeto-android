@@ -66,7 +66,7 @@ interface Recognizer : AutoCloseable {
         val checkReplayActive: () -> Unit = {},
         val onReading: (Long, Long?) -> Unit = { _, _ -> },
         val onCheckpoint: () -> Unit = {},
-        // A finished recording offers its whole track before the first onChunk. Live audio has no look-ahead to offer.
+        // A finished recording offers its track before the first onChunk. Live audio has no look-ahead to offer.
         val onTrack: (SpeechTrack) -> Unit = {},
         val recordingJob: Job? = null,
         // Both modes can abort a native call. Only recordingJob selects live audio and cache writes.
@@ -124,15 +124,21 @@ interface StreamingDiarizer : AutoCloseable {
 }
 
 /**
- * A finished 16 kHz track of [samples] samples: its speech [spans] in order, and [read] for `[start, end)`. The words
- * up to [doneSample] came from a checkpoint.
+ * The 16 kHz track of a finished recording: its speech [spans] in order, and [read] for `[start, end)`. The words up
+ * to [doneSample] came from a checkpoint.
+ *
+ * The track can still grow while the recording is being read. Then each window comes only when more than
+ * `SpeakerBudget.TRACK_CALL_SAMPLES` of audio follow it, so no speaker call for it can reach the end of the track, and
+ * the calls are the same as on the whole track.
  */
 class SpeechTrack(
     val spans: List<CohereSpan>,
-    val samples: Long,
+    private val readSoFar: () -> Long,
     val doneSample: Long,
     val read: (start: Long, end: Long) -> FloatArray,
-)
+) {
+    val samples: Long get() = readSoFar()
+}
 
 /** Opens a [StreamingDiarizer] over the installed diarizer model. */
 fun interface DiarizerFactory {

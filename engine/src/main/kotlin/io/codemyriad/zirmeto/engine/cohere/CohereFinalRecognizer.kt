@@ -21,6 +21,7 @@ import io.codemyriad.zirmeto.core.models.ModelCatalog
 import io.codemyriad.zirmeto.core.models.SpeechModel
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
+import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
 import io.codemyriad.zirmeto.engine.asr.NativeWordDecoder
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
@@ -30,6 +31,7 @@ import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import java.io.File
+import java.util.Collections
 
 /** Replays canonical 16 kHz PCM in `[startSample, endSample)` into `sink`, reporting source progress to `onProgress`. */
 fun interface CohereReplay {
@@ -50,6 +52,10 @@ fun interface CohereReplay {
  * the single canonical profile since D-1394), reusing verified raw PCM-keyed cache entries if present,
  * passing each emitted segment to [callbacks.onChunk] for speaker attribution, and labeling the emitted text offline
  * with `lid.176.ftz`.
+ *
+ * With [recognizeWhileReading], [accept] already publishes closed spans through the same steps. The decoder works
+ * beside the reader only while [mayDecodeAhead] allows it; otherwise the two take turns. Set it only when
+ * `openDecoder` ignores the remaining speech, which is known no earlier than [finish].
  */
 @Suppress("LongParameterList", "TooManyFunctions") // The recognizer seam, and one helper per resume and span step.
 class CohereFinalRecognizer(
@@ -64,6 +70,7 @@ class CohereFinalRecognizer(
     replay: CohereReplay? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     mayDecodeAhead: (() -> Boolean)? = null,
+    private val recognizeWhileReading: Boolean = false,
 ) : Recognizer {
     private val pcmFile = if (callbacks.recordingJob != null) {
         null
@@ -79,13 +86,15 @@ class CohereFinalRecognizer(
     private val baseGroups = gateState?.groups ?: 0
     private val live = if (callbacks.recordingJob != null) LiveFrames(baseSample) else null
     private val filter = SileroInputFilter().apply { gateState?.let { restore(it.filter) } }
-    private val spans = ArrayList<CohereSpan>()
+
+    /** Grows on the inference thread while the decoder thread reads it. */
+    private val spans: MutableList<CohereSpan> = Collections.synchronizedList(ArrayList<CohereSpan>())
     private var vad: FrameProbabilityVad? = null
     private val session = CohereDecodeSession(
         // Loaded once, on the first uncached span. Finalization has already validated
         // the checkpoint. Live recognition has no plan for the rest of the recording.
         {
-            val remaining = if (live == null) {
+            val remaining = if (live == null && !recognizeWhileReading) {
                 spans.subList(completedGroups - baseGroups, spans.size).sumOf { it.sampleCount }
             } else {
                 0L
@@ -116,6 +125,12 @@ class CohereFinalRecognizer(
     private var detectedLanguage: String = Transcript.UNDETERMINED
     private var completedGroups = 0
     private var closedLiveSpans = baseGroups
+
+    /** The words of a finished recording. Opened with the first span to publish, or at [finish]. */
+    private var track: CohereFinalTrack? = null
+
+    /** The length of the audio, once all of it has been read. */
+    private var durationMs = 0L
 
     /**
      * Set when a live span kept only part of its words (truncated or repeating output). The preview goes on, but this
@@ -234,6 +249,14 @@ class CohereFinalRecognizer(
         hear(samples, count)
         position += count
         if (!partialLiveSpan) checkpointMs = settledMs
+        if (recognizeWhileReading && live == null) publishWhileReading()
+    }
+
+    /** After [position] has moved: a checkpoint saved here covers the audio and the encoder up to the same sample. */
+    private fun publishWhileReading() {
+        if (finished || completedGroups - baseGroups >= spans.size) return
+        // The speaker calls for a span may look this far past it. See [SpeechTrack].
+        openTrack().readOn { span -> position > span.endSample + SpeakerBudget.TRACK_CALL_SAMPLES }
     }
 
     private fun publishClosedSpan(span: CohereSpan, frames: LiveFrames) {
@@ -269,35 +292,8 @@ class CohereFinalRecognizer(
             gate.finish()
             vad?.close()
             vad = null
-            val emittedSoFar = finalizedWords.toPersistentList().builder()
-            // [spans] begins after [baseGroups], so it is not indexed by the whole recording's count.
-            val doneSample = spans.getOrNull(completedGroups - baseGroups - 1)?.endSample ?: baseSample
-            callbacks.onTrack(SpeechTrack(spans, position, doneSample, ::readPcmSlice))
-            val result = CohereFinalPipeline.finalizeTrack(
-                originalSpans = spans,
-                readSlice = ::readPcmSlice,
-                decodeRaw = session::decode,
-                decodeAhead = session.worker,
-                onDecoded = ::recordDecode,
-                modelIdentity = modelIdentity,
-                cache = cache,
-                speaker = DEFAULT_SPEAKER,
-                audioEndMs = durationMs.takeIf { it > 0L },
-                languageProvider = languageProvider,
-                onSegment = { span, pcm, placedWords -> emitSegment(span, pcm, placedWords, durationMs, emittedSoFar) },
-                skipGroups = completedGroups - baseGroups,
-                initialWords = finalizedWords,
-                checkActive = {
-                    requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-                    callbacks.checkReplayActive()
-                },
-                onGroupComplete = { groupsDone, wordsSoFar, langSoFar ->
-                    completedGroups = baseGroups + groupsDone
-                    finalizedWords = wordsSoFar
-                    detectedLanguage = langSoFar
-                    callbacks.onCheckpoint()
-                },
-            )
+            this.durationMs = durationMs
+            val result = openTrack().finish(durationMs.takeIf { it > 0L })
             finalizedWords = result.transcript.words
             detectedLanguage = result.transcript.language
             finished = true
@@ -313,6 +309,39 @@ class CohereFinalRecognizer(
             ),
         )
         return transcript
+    }
+
+    /** Only once the spans of the checkpoint have closed again: the speakers go on after the last of them. */
+    private fun openTrack(): CohereFinalTrack {
+        track?.let { return it }
+        val emittedSoFar = finalizedWords.toPersistentList().builder()
+        // [spans] begins after [baseGroups], so it is not indexed by the whole recording's count.
+        val doneSample = spans.getOrNull(completedGroups - baseGroups - 1)?.endSample ?: baseSample
+        callbacks.onTrack(SpeechTrack(spans, { position }, doneSample, ::readPcmSlice))
+        return CohereFinalTrack(
+            spans = spans,
+            readSlice = ::readPcmSlice,
+            decodeRaw = session::decode,
+            decodeAhead = session.worker,
+            onDecoded = ::recordDecode,
+            modelIdentity = modelIdentity,
+            cache = cache,
+            speaker = DEFAULT_SPEAKER,
+            languageProvider = languageProvider,
+            onSegment = { span, pcm, placedWords -> emitSegment(span, pcm, placedWords, durationMs, emittedSoFar) },
+            skipGroups = completedGroups - baseGroups,
+            initialWords = finalizedWords,
+            checkActive = {
+                requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
+                callbacks.checkReplayActive()
+            },
+            onGroupComplete = { groupsDone, wordsSoFar, langSoFar ->
+                completedGroups = baseGroups + groupsDone
+                finalizedWords = wordsSoFar
+                detectedLanguage = langSoFar
+                callbacks.onCheckpoint()
+            },
+        ).also { track = it }
     }
 
     private fun recordDecode(elapsedMs: Long) {
@@ -371,13 +400,22 @@ class CohereFinalRecognizer(
         if (closed) return
         closed = true
         try {
-            vad?.close()
+            // First what is decoded ahead: a stop while reading must not wait for all of it.
+            track?.close()
         } finally {
             try {
-                session.close()
+                vad?.close()
             } finally {
-                pcmFile?.close()
+                closeDecoder()
             }
+        }
+    }
+
+    private fun closeDecoder() {
+        try {
+            session.close()
+        } finally {
+            pcmFile?.close()
         }
     }
 

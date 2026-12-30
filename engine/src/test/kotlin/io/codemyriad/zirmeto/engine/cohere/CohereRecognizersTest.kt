@@ -3,6 +3,7 @@ package io.codemyriad.zirmeto.engine.cohere
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
 import io.codemyriad.zirmeto.core.asr.CohereFinalProfile
+import io.codemyriad.zirmeto.core.asr.CohereSegmentKey
 import io.codemyriad.zirmeto.core.asr.CohereWords
 import io.codemyriad.zirmeto.core.asr.FileCohereRawCache
 import io.codemyriad.zirmeto.core.asr.IncrementalState
@@ -33,6 +34,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -41,6 +44,7 @@ import kotlin.math.sin
  * Cohere Transcribe 2 Nano through the job's recognizer seam (D-1341): the same incremental windows as Parakeet, with
  * [FakeTranscribe] standing in for transcribe.cpp, so the words land on the recording clock without a native library.
  */
+@Suppress("LargeClass") // One test per rule of the seam, sharing the fakes.
 class CohereRecognizersTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -239,6 +243,131 @@ class CohereRecognizersTest {
         assertEquals(1, cpu.closes)
         assertEquals(1, gpu.closes)
         assertEquals(listOf(cpu, gpu).map { run -> run.runs.sumOf { it.size.toLong() } }, choices)
+    }
+
+    @Test fun aPhoneThatChoosesItsEncoderByTheRemainingSpeechReadsEverythingFirst() {
+        val cpu = FakeTranscribe()
+        val gpu = FakeTranscribe()
+        val choices = mutableListOf<Long>()
+        val path = folder.newFile().absolutePath
+        val factory = CohereRecognizers(
+            model = { path },
+            detector = { "fake-vad" },
+            runtime = cpu,
+            finalRuntime = { samples ->
+                choices.add(samples)
+                gpu
+            },
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+            mayDecodeAhead = { true },
+        )
+        val audio = voiced(100)
+        factory.open(null, callbacks).use {
+            feed(it, audio)
+            assertEquals(emptyList<Long>(), chunks)
+            assertNull(gpu.opened)
+            it.finish(100_000)
+        }
+        assertNull(cpu.opened)
+        assertEquals(listOf(gpu.runs.sumOf { it.size.toLong() }), choices)
+    }
+
+    @Test fun takingTurnsWithTheReaderGivesTheSameWordsFromTheSamePhrases() {
+        val audio = FloatArray(100 * RATE) { (it % 397) / 512f }
+        val results = listOf<(() -> Boolean)?>(null, { false }).map { mayDecodeAhead ->
+            val runtime = FakeTranscribe()
+            chunks.clear()
+            val transcript = whileReading(runtime, audio, mayDecodeAhead).open(null, callbacks).use {
+                feed(it, audio)
+                it.finish(100_000)
+            }
+            Triple(transcript, chunks.toList(), runtime.runs.map { CohereSegmentKey.pcmSha256(it) })
+        }
+        assertEquals(results.first(), results.last())
+    }
+
+    @Suppress("LongMethod") // One overlapped run, then a resume from each of its checkpoints.
+    @Test
+    fun everyCheckpointOfAnOverlappedReadResumesWithoutRepeatingAPhrase() {
+        val audio = FloatArray(100 * RATE) { (it % 397) / 512f }
+        val before = FakeTranscribe()
+        val expected = whileReading(before, audio, null).open(null, callbacks).use {
+            feed(it, audio)
+            it.finish(100_000)
+        }
+        val starts = chunks.toList()
+        chunks.clear()
+
+        val second = CountDownLatch(2)
+        val saved = mutableListOf<RecognitionState>()
+        var open: Recognizer? = null
+        val saving = Recognizer.Callbacks(
+            callbacks.onChunk,
+            callbacks.onStage,
+            callbacks.onProgress,
+            // Through the codec, as a new process reads it.
+            onCheckpoint = {
+                val json = CheckpointState.json(checkNotNull(open).checkpoint()).toString()
+                saved += CheckpointState.recognition(JSONObject(json))
+            },
+        )
+        val runtime = FakeTranscribe(onRun = second::countDown)
+        val overlapped = whileReading(runtime, audio) { true }.open(null, saving).use {
+            open = it
+            feed(it, audio, until = GATE)
+            // The decoder takes the second phrase only when it is done with the first.
+            assertTrue(second.await(10, TimeUnit.SECONDS))
+            feed(it, audio, GATE, GATE + BLOCK)
+            assertEquals(listOf(0L), chunks)
+            assertEquals(1, saved.size)
+            feed(it, audio, GATE + BLOCK)
+            it.finish(100_000)
+        }
+        assertEquals(expected, overlapped)
+        assertEquals(starts, chunks)
+        val hashes = before.runs.map { CohereSegmentKey.pcmSha256(it) }
+        assertEquals(hashes, runtime.runs.map { CohereSegmentKey.pcmSha256(it) })
+        assertEquals((1..starts.size).toList(), saved.map { it.cohere!!.completedGroups })
+        assertTrue(saved.first().chunks.end <= GATE + BLOCK)
+
+        for (state in saved) {
+            val rest = FakeTranscribe()
+            val resumed = whileReading(rest, audio) { true }.open(state, callbacks).use {
+                feed(it, audio, it.positionSamples.toInt())
+                it.finish(100_000)
+            }
+            assertEquals(expected, resumed)
+            assertEquals(starts.size - state.cohere!!.completedGroups, rest.runs.size)
+        }
+    }
+
+    /** Recognizers for [audio] that may start before it has been read, unless [mayDecodeAhead] is null. */
+    private fun whileReading(
+        runtime: FakeTranscribe,
+        audio: FloatArray,
+        mayDecodeAhead: (() -> Boolean)?,
+    ): CohereRecognizers {
+        val path = folder.newFile().absolutePath
+        return CohereRecognizers(
+            model = { path },
+            detector = { "fake-vad" },
+            runtime = runtime,
+            expectedModelSha256 = null,
+            openVad = { alwaysSpeechVad() },
+            replay = CohereReplay { start, end, sink, _ ->
+                val slice = audio.copyOfRange(start.toInt(), end.toInt())
+                sink(slice, slice.size)
+            },
+            mayDecodeAhead = mayDecodeAhead,
+        )
+    }
+
+    private fun feed(recognizer: Recognizer, audio: FloatArray, from: Int = 0, until: Int = audio.size) {
+        for (at in from until until step BLOCK) {
+            val block = audio.copyOfRange(at, minOf(at + BLOCK, until))
+            recognizer.accept(block, block.size)
+        }
     }
 
     @Test fun aCpuRecordingCacheAvoidsAcceleratorStartupAndSkipsVerifiedAudio() {
@@ -559,5 +688,9 @@ class CohereRecognizersTest {
 
     private companion object {
         const val RATE = 16_000
+        const val BLOCK = 4_000
+
+        /** Two phrases of 15 s have closed, and only the first has the audio after it that its speakers may need. */
+        const val GATE = 45 * RATE
     }
 }

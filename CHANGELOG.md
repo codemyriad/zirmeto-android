@@ -11,6 +11,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 ### Changed
 
 - Transcripts with speakers are ready sooner on most phones. The app now recognizes words and finds speakers at the same time, instead of in turns.
+- On most phones, the first words of an imported file or a saved recording appear sooner with Cohere Transcribe 2 Nano. The app no longer reads the whole recording before it starts to transcribe.
 
 ## [1.0.1] - 2026-12-28
 
