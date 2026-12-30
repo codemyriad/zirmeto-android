@@ -288,7 +288,8 @@ class CohereRecognizersTest {
     }
 
     @Suppress("LongMethod") // One overlapped run, then a resume from each of its checkpoints.
-    @Test fun everyCheckpointOfAnOverlappedReadResumesWithoutRepeatingAPhrase() {
+    @Test
+    fun everyCheckpointOfAnOverlappedReadResumesWithoutRepeatingAPhrase() {
         val audio = FloatArray(100 * RATE) { (it % 397) / 512f }
         val before = FakeTranscribe()
         val expected = whileReading(before, audio, null).open(null, callbacks).use {
@@ -325,7 +326,8 @@ class CohereRecognizersTest {
         }
         assertEquals(expected, overlapped)
         assertEquals(starts, chunks)
-        assertEquals(before.runs.map { CohereSegmentKey.pcmSha256(it) }, runtime.runs.map { CohereSegmentKey.pcmSha256(it) })
+        val hashes = before.runs.map { CohereSegmentKey.pcmSha256(it) }
+        assertEquals(hashes, runtime.runs.map { CohereSegmentKey.pcmSha256(it) })
         assertEquals((1..starts.size).toList(), saved.map { it.cohere!!.completedGroups })
         assertTrue(saved.first().chunks.end <= GATE + BLOCK)
 
@@ -341,7 +343,11 @@ class CohereRecognizersTest {
     }
 
     /** Recognizers for [audio] that may start before it has been read, unless [mayDecodeAhead] is null. */
-    private fun whileReading(runtime: FakeTranscribe, audio: FloatArray, mayDecodeAhead: (() -> Boolean)?): CohereRecognizers {
+    private fun whileReading(
+        runtime: FakeTranscribe,
+        audio: FloatArray,
+        mayDecodeAhead: (() -> Boolean)?,
+    ): CohereRecognizers {
         val path = folder.newFile().absolutePath
         return CohereRecognizers(
             model = { path },
