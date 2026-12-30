@@ -46,13 +46,18 @@ object OggOpus {
         val durationMs get() = sampleCount * 1000 / 48000
         fun digest(): String = audioDigest ?: throw IllegalArgumentException("Opus audio cannot be verified")
     }
+
+    private const val PRE_SKIP_ALIGNMENT = 3
+    private const val PACKET_CODE_MASK = 0x03
+    private const val EXPLICIT_FRAME_COUNT = 3
     private const val MAX_PLATFORM_PACKET_SAMPLES = 3840L // 80 ms at 48 kHz.
 
     private class Hasher(head: ByteArray) {
         private val hash = MessageDigest.getInstance("SHA-256")
         private val preSkip = u16(head, 10)
+
         // Android rounds the initial skip down unless the number of 48 kHz samples is divisible by three.
-        var platformPacketTimes = preSkip % 3 == 0
+        var platformPacketTimes = preSkip % PRE_SKIP_ALIGNMENT == 0
             private set
         private var count = 0L
         var samples = 0L
@@ -76,13 +81,15 @@ object OggOpus {
         } catch (_: IllegalArgumentException) {
             false
         }
+
         /** After [add] validates the packet, check Android's timing limits. It can apply an initial skip twice
          * if it spans a packet, misread a code 3 frame count or overflow above 80 ms. See docs/native-runtime.md.
          */
         private fun platformPacketTime(bytes: ByteArray, start: Long): Boolean {
             val length = samples - start
             if (start == 0L && preSkip >= length) return false
-            return (bytes[0].toInt() and 3) != 3 && length <= MAX_PLATFORM_PACKET_SAMPLES
+            val code = bytes[0].toInt() and PACKET_CODE_MASK
+            return code != EXPLICIT_FRAME_COUNT && length <= MAX_PLATFORM_PACKET_SAMPLES
         }
 
         fun sampleCount(finalGranule: Long) = minOf(samples, finalGranule) - preSkip
