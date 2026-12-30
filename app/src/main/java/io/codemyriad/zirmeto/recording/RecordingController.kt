@@ -74,6 +74,7 @@ class RecordingController(private val parts: Parts) {
         val onPreemptPrecompute: () -> Unit = {},
         val freezeStyle: suspend (String) -> Unit = {},
         val onStopping: suspend () -> Unit = {},
+        val onUserStop: (noteId: String) -> Unit = {},
     )
 
     /** The intervals of architecture 5.8; tests shorten [tickMs]. */
@@ -532,6 +533,7 @@ class RecordingController(private val parts: Parts) {
         var savedNotes: RecordingNotes? = null
         var outcome = initialOutcome(stop)
         try {
+            if (stop == Stop.USER) parts.onUserStop(current.noteId)
             cancelActiveMonitors()
             parts.onPreemptPrecompute()
             val notes = parts.notes()

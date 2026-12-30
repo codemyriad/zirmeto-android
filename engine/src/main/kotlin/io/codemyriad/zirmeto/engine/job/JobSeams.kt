@@ -79,6 +79,8 @@ interface Recognizer : AutoCloseable {
         val onAudio: (PcmAudio, Long) -> Unit = { _, _ -> },
         // Whether the job can label this closed span of a growing SpeechTrack without reading more audio.
         val speakersReady: (index: Int) -> Boolean = { false },
+        // Only a phone recording and its saved job can share the result of a Parakeet call at Stop.
+        val noteId: String? = null,
     )
 }
 

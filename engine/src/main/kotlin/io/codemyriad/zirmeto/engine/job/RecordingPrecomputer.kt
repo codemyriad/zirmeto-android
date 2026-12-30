@@ -233,7 +233,8 @@ class RecordingPrecomputer(
                 checkActive = ::checkPrecomputeActive,
             )
             val state = Session(decoder, clips, files, pipeline, resumed?.doneMs ?: -1L)
-            state.recognizer = engines.recognizers.open(resumed?.recognition, pipeline.callbacks(onWords, worker))
+            val callbacks = pipeline.callbacks(onWords, worker, noteId)
+            state.recognizer = engines.recognizers.open(resumed?.recognition, callbacks)
             owned.set(state)
             session = state
             return state

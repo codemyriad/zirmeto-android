@@ -99,6 +99,7 @@ class RecordingStopTimingTest {
             h.dispatcher.releaseAll()
             runCurrent()
             assertEquals(next, h.controller.state.value)
+            assertTrue(h.userStops.isEmpty())
             assertEquals(0, h.mic.stopCalls)
             assertEquals(1, oldMic.stopCalls)
         }
@@ -270,6 +271,7 @@ class RecordingStopTimingTest {
         val source = StopSource(format)
         val dispatcher = StopDispatcher(StandardTestDispatcher(scope.testScheduler))
         var handoffs = 0
+        val userStops = mutableListOf<String>()
         val controller = RecordingController(
             RecordingController.Parts(
                 scope = scope.backgroundScope,
@@ -283,6 +285,7 @@ class RecordingStopTimingTest {
                     true
                 },
                 consent = FakeConsent(),
+                onUserStop = { userStops += it },
                 defaultTitle = { "Voice note" },
                 timing = RecordingController.Timing(
                     tickMs = TICK_MS,
@@ -303,6 +306,7 @@ class RecordingStopTimingTest {
         fun assertEnded(outcome: RecordingOutcome, handoffs: Int) {
             assertEquals(RecordingState.Ended("note-1", outcome), controller.state.value)
             assertEquals(handoffs, this.handoffs)
+            assertEquals(if (outcome is RecordingOutcome.Saved) listOf("note-1") else emptyList(), userStops)
             assertEquals("Final title", notes.written.last())
             assertEquals(1, notes.finishes)
         }

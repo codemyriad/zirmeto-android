@@ -65,11 +65,13 @@ class ParakeetDecoder(models: ParakeetFiles) : NativeWordDecoder {
         )
     }
 
+    internal val threadCount: Int
     private val recognizer: OfflineRecognizer
     private var closed = false
     init {
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
-        recognizer = OfflineRecognizer(config = config(models))
+        threadCount = threads()
+        recognizer = OfflineRecognizer(config = config(models, threadCount))
     }
     override fun decode(audio: PcmAudio, start: Int, length: Int, headPad: Int, tailPad: Int): List<TimedWord> {
         requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)

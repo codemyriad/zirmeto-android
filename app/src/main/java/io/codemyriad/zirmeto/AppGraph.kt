@@ -59,6 +59,7 @@ import io.codemyriad.zirmeto.data.search.PassageSearch
 import io.codemyriad.zirmeto.data.settings.ExperimentalChoices
 import io.codemyriad.zirmeto.data.settings.SettingsRepository
 import io.codemyriad.zirmeto.data.voices.VoiceRepository
+import io.codemyriad.zirmeto.engine.asr.ParakeetStop
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.job.BatterySource
 import io.codemyriad.zirmeto.engine.job.DecoderAudioSource
@@ -299,8 +300,12 @@ class AppGraph(context: Context, val config: Config) {
     )
     val modelAccess: ModelAccess = RepositoryModelAccess(models, paths.modelRoot, installOwner, network)
 
+    private val parakeetStop = ParakeetStop(appScope)
+
     /** The native seams of every job, over the models installed in [AppPaths.modelRoot], each checked first. */
-    val engines: JobEngines by lazy { InstalledEngines.of(app, paths.modelRoot, paths.cache, ::checkModel) }
+    val engines: JobEngines by lazy {
+        InstalledEngines.of(app, paths.modelRoot, paths.cache, ::checkModel, parakeetStop)
+    }
 
     private fun checkModel(model: ModelDescriptor) {
         try {
@@ -852,6 +857,7 @@ class AppGraph(context: Context, val config: Config) {
             transcribeRightAway = { settings.transcriptionMode.first().autoEnqueueOnStop },
             onPreemptPrecompute = ::preemptRecordingPrecompute,
             freezeStyle = settings::freezeRecordingStyle,
+            onUserStop = parakeetStop::stopping,
             onStopping = { recordingPrecompute.get()?.stopAndJoin() },
         )
         val controller = RecordingController(parts)
