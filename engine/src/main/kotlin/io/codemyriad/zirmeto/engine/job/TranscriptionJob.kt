@@ -454,6 +454,7 @@ class TranscriptionJob(
         val checkProgress = env.progressLimit(speechModel)
         return Recognizer.Callbacks(
             cancellationJob = worker,
+            noteId = noteId,
             checkReplayActive = {
                 checkActive()
                 if (stopReason.get() != null) throw ProcessingPaused()

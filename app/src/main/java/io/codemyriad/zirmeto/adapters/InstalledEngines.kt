@@ -18,6 +18,7 @@ import io.codemyriad.zirmeto.core.models.ModelDescriptor
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
+import io.codemyriad.zirmeto.engine.asr.ParakeetStop
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.job.AudioSource
@@ -42,8 +43,15 @@ import io.codemyriad.zirmeto.ui.R as UiR
  * at each open and hashes the other models once per process.
  */
 object InstalledEngines {
-    fun of(context: Context, modelRoot: File, cache: File, check: (ModelDescriptor) -> Unit): JobEngines = JobEngines(
+    fun of(
+        context: Context,
+        modelRoot: File,
+        cache: File,
+        check: (ModelDescriptor) -> Unit,
+        stopped: ParakeetStop? = null,
+    ): JobEngines = JobEngines(
         recognizers = ParakeetRecognizers(
+            stopped = stopped,
             parakeet = {
                 check(ModelCatalog.PARAKEET)
                 parakeet(modelRoot)

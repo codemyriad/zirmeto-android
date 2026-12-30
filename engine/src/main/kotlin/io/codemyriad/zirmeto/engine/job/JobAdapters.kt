@@ -19,6 +19,7 @@ import io.codemyriad.zirmeto.engine.asr.IncrementalRecognizer
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.asr.ParakeetDecoder
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
+import io.codemyriad.zirmeto.engine.asr.ParakeetStop
 import io.codemyriad.zirmeto.engine.cohere.CohereDecoder
 import io.codemyriad.zirmeto.engine.cohere.CohereFinalRecognizer
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
@@ -43,20 +44,35 @@ import java.io.File
 class ParakeetRecognizers(
     private val parakeet: () -> ParakeetFiles,
     private val detector: () -> String?,
+    private val stopped: ParakeetStop? = null,
 ) : RecognizerFactory {
     override fun open(restored: RecognitionState?, callbacks: Recognizer.Callbacks): Recognizer {
         require(restored?.whistle == null) { "Whistle progress cannot resume through Parakeet" }
         val detectorModel = detector()
         // Fail early on a missing install. Recheck when the first audio window reaches sherpa-onnx.
         parakeet()
+        val noteId = callbacks.noteId
+        var windowMs = 0L
         val recognizer = IncrementalRecognizer(
-            { ParakeetDecoder(parakeet()) },
+            {
+                val model = parakeet()
+                val decoder = ParakeetDecoder(model)
+                if (stopped != null && noteId != null) {
+                    val source = ParakeetStop.Source(noteId, model, decoder.threadCount)
+                    stopped.wrap(decoder, source, callbacks.recordingJob) { windowMs }
+                } else {
+                    decoder
+                }
+            },
             detectorModel,
             restored,
             callbacks.onChunk,
             callbacks.onStage,
             callbacks.onProgress,
-            callbacks.onAudio,
+            { audio, startMs ->
+                windowMs = startMs
+                callbacks.onAudio(audio, startMs)
+            },
         )
         return IncrementalRecognizerSeam(recognizer, Parakeet.incrementalProvenance(detectorModel))
     }

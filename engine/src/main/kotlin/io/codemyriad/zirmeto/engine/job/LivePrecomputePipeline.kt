@@ -58,10 +58,12 @@ class LivePrecomputePipeline(
     fun callbacks(
         onWords: (Long, List<Word>, Map<String, String>) -> Unit,
         recordingJob: Job? = null,
+        noteId: String? = null,
     ): Recognizer.Callbacks {
         val checkProgress = env.progressLimit(speechModel)
         return Recognizer.Callbacks(
             recordingJob = recordingJob,
+            noteId = noteId,
             checkReplayActive = checkActive,
             onChunk = ::onWindow,
             onStage = { _, _, _ -> checkActive() },

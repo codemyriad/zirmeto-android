@@ -911,6 +911,10 @@ The controller writes a title edit to the row 500 ms after the last keystroke. `
 
 `finish(title)` is asynchronous. It calls `capture.stop()` on the capture dispatcher (up to 10 s). Then the row becomes `PLAIN` with the duration. If a transcription follows, the hand-off occurs. Then the state becomes `Ended(Saved)`.
 
+When the user finishes a phone recording, the controller signals the active Parakeet decoder for that note. A native call can still return words after cancellation. `ParakeetStop` can offer this one result in memory for 60 seconds. It holds up to 256 timed words and 8,192 text characters. It keeps no audio and adds no checkpoint or wait at Stop.
+
+The saved job opens the installed model and detects speech as usual. The detector can choose different cuts after a restart. Reuse requires the same note, model files, decoder thread count, window start, sample rate, cut, padding and SHA-256 of the float samples. The saved job takes the result at most once and still applies its timing rules and speaker labels.
+
 A recording has no time limit. `RecordingPolicy.decide(usableBytes, bytesPerSecond, fileBytes, maxFileBytes)` is a pure function in `:core`. The nominal rates are 6000 B/s for Opus 48 kb/s and 4000 B/s for AAC 32 kb/s. After 10 s, the controller uses the measured growth of the file. `RecordingSpace` gives the remaining time until the storage floor, or until the size limit of an AAC file when that comes first. The hint shows it, with no upper limit ("Space for about 31 h more."). The policy gives these results:
 
 - 15 min of space or less: StorageLow.

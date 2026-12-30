@@ -660,7 +660,10 @@ class RecordingPrecomputerEquivalenceTest {
         val (audioFile, out, muxer) = openLiveOpus("capture.opus", precomputePackets)
 
         val pre = newLane("pre-p", "note-pair", audioFile, SpeechModel.PARAKEET, "diar_pair_")
-        val preEngines = parakeetEngines(pre.script, track, totalSeconds)
+        val requests = mutableListOf<Pair<String?, Boolean>>()
+        val preEngines = parakeetEngines(pre.script, track, totalSeconds) { callbacks ->
+            requests += callbacks.noteId to (callbacks.recordingJob != null)
+        }
         pre.level = {
             if (shedSpeakers && pre.storage.saved.isNotEmpty()) RecordingInference.ASR else RecordingInference.NAMING
         }
@@ -678,6 +681,7 @@ class RecordingPrecomputerEquivalenceTest {
         val remaining = if (shedSpeakers) listOf(25_000L, 50_000L) else listOf(50_000L)
         assertEquals("Stop resumes the last complete speaker checkpoint", remaining, pre.script.windows)
         assertEquals(0, pre.storage.discardedCount)
+        assertEquals(listOf(pre.noteId to true, pre.noteId to false), requests)
 
         val batch = newLane("batch-p", "note-pair", audioFile, SpeechModel.PARAKEET, "diar_pair_")
         val batchEngines = parakeetEngines(batch.script, track, totalSeconds)
@@ -1169,8 +1173,16 @@ private fun trackAudioSource(track: FloatArray, totalSeconds: Int): AudioSource 
     }
 }
 
-private fun parakeetEngines(script: Script, track: FloatArray, totalSeconds: Int): JobEngines = JobEngines(
-    recognizers = RecognizerFactory { restored, cb -> FakeRecognizer(restored, cb, script) },
+private fun parakeetEngines(
+    script: Script,
+    track: FloatArray,
+    totalSeconds: Int,
+    opened: (Recognizer.Callbacks) -> Unit = {},
+): JobEngines = JobEngines(
+    recognizers = RecognizerFactory { restored, cb ->
+        opened(cb)
+        FakeRecognizer(restored, cb, script)
+    },
     diarizers = DiarizerFactory { restored ->
         FakeDiarizer(restored, script).also { script.diarizers += it }
     },
