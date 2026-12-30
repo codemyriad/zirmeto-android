@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.core.format
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -125,6 +126,27 @@ class AppOpusTest {
             Page(1920, listOf(45), packet.copyOfRange(255, 300), continued = true),
         )
         assertTrue("a packet on two pages", reads(file(*split)))
+    }
+
+    /** 13 h 20 min at 48 kHz crosses the largest Int. Each packet holds two silent 60 ms frames. */
+    @Test fun aLongImportChecksTheTimesInTheSamePass() {
+        val laces = List(200) { 1 }
+        val body = ByteArray(laces.size) { 0x59 }
+        val samples = 5_760L * laces.size
+        val pages = Array(2_000) { Page((it + 1) * samples, laces, body) }
+        val input = object : ByteArrayInputStream(file(*pages)) {
+            var reads = 0
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                reads++
+                return super.read(bytes, offset, length)
+            }
+        }
+        val info = OggOpus.scan(input)
+        assertTrue(AppOpus.readsFile(info))
+        assertEquals(samples * pages.size - 312, info.sampleCount)
+        // Each page needs only a header, its laces and its body, regardless of the packet count.
+        assertTrue(input.reads <= 3 * (pages.size + 2) + 1)
     }
 
     @Test fun leavesOtherTimesToThePlatform() {

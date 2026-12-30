@@ -10,6 +10,7 @@ import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.speakers.PrintWindow
 import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.engine.asr.Parakeet
+import io.codemyriad.zirmeto.engine.decode.OpusImport
 import kotlinx.coroutines.Job
 import java.io.File
 
@@ -180,6 +181,9 @@ typealias ExtractedPrint = Pair<FloatArray, Double>
 
 /** Decodes a note's audio file to 16 kHz mono, as `AudioDecoder.stream`. */
 interface AudioSource {
+    /** Bind the decoder choice to this read only. Sources without a choice of decoders need no adapter. */
+    fun withOpusImport(choice: OpusImport): AudioSource = this
+
     /**
      * Streams [file] from [startSample] on: [onSamples] receives borrowed blocks (consume or copy them before
      * returning) and [onProgress] the source milliseconds read and the duration when the container tells it. An empty

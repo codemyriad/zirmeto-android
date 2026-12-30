@@ -412,7 +412,7 @@ class RecordingPrecomputerEquivalenceTest {
                         override fun close() = Unit
                     }
                 },
-                replay = CohereReplay { start, end, sink, _ ->
+                replay = CohereReplay { start, end, sink, _, _ ->
                     val slice = track.copyOfRange(start.toInt(), end.toInt())
                     sink(slice, slice.size)
                 },

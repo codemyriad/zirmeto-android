@@ -9,6 +9,8 @@ import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CommittedOggOpusDecoder
 import io.codemyriad.zirmeto.engine.decode.OpusDecoderLibrary
+import io.codemyriad.zirmeto.engine.decode.OpusImport
+import io.codemyriad.zirmeto.engine.job.DecoderAudioSource
 import io.codemyriad.zirmeto.engine.opus.StreamingOpusEncoder
 import io.codemyriad.zirmeto.test.CiSmoke
 import org.junit.Assert.assertArrayEquals
@@ -88,8 +90,25 @@ class OwnOpusDecoderDeviceTest {
             write(other, stream, joined(stream.audio, padding = 0), PER_PAGE)
             assertTrue("The app's decoder reads 60 ms packets", AppOpus.readsFile(OggOpus.scan(other)))
             assertArrayEquals("60 ms packets", expected, decode(other, included = true), 0f)
+            for (included in listOf(true, false)) keepReader(other, included)
         } finally {
             listOf(source, own, other).forEach { it.delete() }
+        }
+    }
+
+    /** Compare each resumed job against its original decoder on packets the two readers can place differently. */
+    private fun keepReader(file: File, included: Boolean) {
+        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included)
+        val source = DecoderAudioSource(decoder)
+        val start = RESUME.toLong()
+        for (native in listOf(false, true)) {
+            val choice = OpusImport(native)
+            val samples = Collector()
+            source.withOpusImport(choice).stream(file, start, samples) { _, _ -> }
+            assertEquals(native, choice.native)
+            val expected = decode(file, included, start, platform = !native)
+            assertTrue("A resume must have samples", expected.isNotEmpty())
+            assertArrayEquals("Native import $native", expected, samples.audio(), 0f)
         }
     }
 

@@ -45,8 +45,13 @@ class AudioDecoder(
     private val included: Boolean = false,
     private val batchAac: Boolean = BATCH_AAC,
     private val platformOnly: Boolean = false,
+    private val opusImport: OpusImport? = null,
     private val onCodecUse: (CodecUse) -> Unit = {},
 ) {
+    /** The app shares a decoder between jobs. Only this copy remembers how one import is read. */
+    internal fun withOpusImport(choice: OpusImport) =
+        AudioDecoder(resolver, cacheDir, included, batchAac, platformOnly, choice, onCodecUse)
+
     /**
      * [onSamples] receives borrowed 16 kHz mono buffers on the calling thread; consume or copy
      * them before returning. An empty one only lets the receiver stop, while a file is read again.
@@ -113,10 +118,19 @@ class AudioDecoder(
         val opus = try { OggOpus.scan(file).also { it.digest() } } catch (_: Exception) { null }
         if (!retainPcm && opus != null && !platformOnly) {
             Limits.requireDuration(opus.durationMs, false)
-            if (AppOpusStream.decode(file, opus, NativeOpusDecoder, startSample, included, onSamples, onProgress)) {
-                return PcmAudio(FloatArray(0), Limits.ASR_RATE)
-            }
+            val direct = AppOpusStream.decode(
+                file,
+                opus,
+                NativeOpusDecoder,
+                startSample,
+                included,
+                onSamples,
+                opusImport ?: OpusImport(),
+                onProgress,
+            )
+            if (direct) return PcmAudio(FloatArray(0), Limits.ASR_RATE)
         }
+        requireUser(opusImport?.native != true, Failure.AUDIO)
         var extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var started = false

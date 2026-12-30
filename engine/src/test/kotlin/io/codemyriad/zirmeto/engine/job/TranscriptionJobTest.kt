@@ -35,6 +35,7 @@ import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FakeTranscribe
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
+import io.codemyriad.zirmeto.engine.decode.OpusImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -120,14 +121,17 @@ class TranscriptionJobTest {
 
     @Test fun unspecifiedStyleRestartsBatch() = restartCohere { it.remove("transcriptStyle") }
 
-    /** The fixture is another writer's file. MediaCodec read it before pcmVersion 3; the app's own decoder does now. */
-    @Test fun progressOnAudioFromThePlatformDecoderRestartsBatch() =
-        restartCohere { it.put("pcmVersion", CohereResume.PLATFORM_OPUS_PCM_VERSION) }
+    /** Both the existing progress and its reader must survive an update. */
+    @Test fun progressOnAudioFromThePlatformDecoderContinuesAfterAnUpdate() =
+        restartCohere(decodes = 2) { it.put("pcmVersion", CohereResume.CURRENT_PCM_VERSION) }
+
+    @Test fun progressOnAnImportReadByTheAppContinuesWithTheSameDecoder() =
+        restartCohere(decodes = 2) { it.put("pcmVersion", CohereResume.IMPORT_PCM_VERSION) }
 
     /** The app's own decoder already read its recordings then. */
     @Test fun progressOnARecordingOfTheAppContinuesAfterAnUpdate() =
         restartCohere(ownRecording = true, decodes = 2) {
-            it.put("pcmVersion", CohereResume.PLATFORM_OPUS_PCM_VERSION)
+            it.put("pcmVersion", CohereResume.CURRENT_PCM_VERSION)
         }
 
     /** [decodes] is 3 when both groups are decoded again after the one before the pause, and 2 when the job goes on. */
@@ -159,7 +163,7 @@ class TranscriptionJobTest {
         assertEquals(JobOutcome.Paused(PauseReason.USER), firstOutcome)
         assertEquals(1, decodedGroups)
 
-        // The checkpoint as a build before D-1394 wrote it with "Cohere selective context" on.
+        // Simulate the checkpoint of a different version or transcription style.
         val saved = JSONObject(checkNotNull(h.storage.checkpointJson))
         val cohere = saved.getJSONObject("recognition").getJSONObject("cohere")
         assertEquals(CohereFinalProfile.VAD_FINAL.id, cohere.getString("profile"))
@@ -173,6 +177,9 @@ class TranscriptionJobTest {
         val (secondOutcome, _) = h.run(resumedJob)
         assertEquals(JobOutcome.Done, secondOutcome)
         assertEquals(decodes, decodedGroups)
+        val native = cohere.getInt("pcmVersion") == CohereResume.IMPORT_PCM_VERSION
+        assertEquals(native, h.importChoices.last())
+        assertEquals(native, h.storage.saved.last().recognition.nativeOpusImport)
 
         val sealed = h.sealed()
         assertEquals(groupWords.flatten().map { it.text }, sealed.selected(null)!!.transcript!!.words.map { it.text })
@@ -237,7 +244,8 @@ class TranscriptionJobTest {
             callbacks = wrapped,
             pcmScratch = File.createTempFile("cohere-job-resume-", ".f32", temp.root),
             restored = restored,
-            replay = CohereReplay { start, end, sink, onProgress ->
+            replay = CohereReplay { start, end, sink, onProgress, native ->
+                assertEquals(restored?.nativeOpusImport, native)
                 onProgress(end * 1000L / 16_000L, 6_000L)
                 val pcm = FloatArray((end - start).toInt()) { 0.1f }
                 sink(pcm, pcm.size)
@@ -353,7 +361,7 @@ class TranscriptionJobTest {
                 }
             },
             // The samples of FakeAudio.
-            replay = CohereReplay { start, end, sink, _ ->
+            replay = CohereReplay { start, end, sink, _, _ ->
                 val pcm = FloatArray((end - start).toInt()) { ((start + it) % 100).toFloat() / 1000f }
                 sink(pcm, pcm.size)
             },
@@ -594,6 +602,27 @@ class TranscriptionJobTest {
         stopped.script.beforeDecode = {}
         assertEquals(JobOutcome.Done, stopped.run().first)
         assertEquals(backend, stopped.provenance().getJSONObject("x-speakerDiarization").getString("backend"))
+    }
+
+    @Test fun aPausedParakeetImportKeepsItsReaderAndItsWords() = runBlocking {
+        val whole = Harness().also { assertEquals(JobOutcome.Done, it.run().first) }
+        for (native in listOf(false, true)) {
+            val h = Harness()
+            val first = h.job()
+            h.script.beforeDecode = { start -> if (start == 25_000L) first.stop() }
+            assertEquals(JobOutcome.Paused(PauseReason.USER), h.run(first).first)
+            val saved = JSONObject(checkNotNull(h.storage.checkpointJson))
+            val recognition = saved.getJSONObject("recognition")
+            assertFalse(recognition.has("parakeetOpusImport"))
+            if (native) recognition.put("parakeetOpusImport", true)
+            h.storage.checkpointJson = saved.toString()
+            h.script.beforeDecode = {}
+            assertEquals(JobOutcome.Done, h.run().first)
+            assertEquals(native, h.importChoices.last())
+            assertEquals(native, h.storage.saved.last().recognition.nativeOpusImport)
+            assertEquals(listOf(0L, 25_000L, 50_000L), h.script.windows)
+            assertEquals(whole.sealed().selected(null)!!.transcript, h.sealed().selected(null)!!.transcript)
+        }
     }
 
     @Test fun stopAtAWindowThenResumeEqualsAnUninterruptedRun() = runBlocking {
@@ -1735,6 +1764,7 @@ class TranscriptionJobTest {
         val script = Script()
         var recognizerFactory: RecognizerFactory? = null
         var audioOverride: AudioSource? = null
+        val importChoices = mutableListOf<Boolean>()
         val storage = FakeStorage(noteDir, audio, log)
         val voices = FakeVoices(log)
         val models = FakeModels()
@@ -1759,6 +1789,11 @@ class TranscriptionJobTest {
             },
             prints = FakePrints(script),
             audio = object : AudioSource {
+                override fun withOpusImport(choice: OpusImport): AudioSource {
+                    importChoices += choice.native
+                    return this
+                }
+
                 override fun stream(
                     file: File,
                     startSample: Long,

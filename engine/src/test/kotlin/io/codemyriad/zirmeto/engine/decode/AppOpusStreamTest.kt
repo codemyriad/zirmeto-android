@@ -244,6 +244,33 @@ class AppOpusStreamTest {
         assertNull(AppOpusStream.open(info.head, info.tags, never, 0, true) { _, _ -> })
     }
 
+    @Test fun anImportKeepsTheDecoderThatReadItsPrefix() {
+        val other = OggOpus.scan(fromAnotherWriter())
+        val fresh = OpusImport()
+        val decoder = FakeDecoder()
+        assertEquals(decoder, fresh.open(other) { decoder })
+        assertTrue(fresh.native)
+        assertEquals(decoder, OpusImport(fresh.native).open(other) { decoder })
+        assertNull(OpusImport(false).open(other) { error("Old imports must stay on MediaCodec") })
+
+        val own = OggOpus.scan(recording(SAMPLES))
+        val oldRecording = OpusImport(false)
+        assertEquals(decoder, oldRecording.open(own) { decoder })
+        assertFalse("A recording is not an import", oldRecording.native)
+    }
+
+    @Test fun aMissingLibraryCannotChangeTheDecoderOnResume() {
+        val other = OggOpus.scan(fromAnotherWriter())
+        val fallback = OpusImport()
+        assertNull(fallback.open(other) { null })
+        assertFalse(fallback.native)
+        assertNull(OpusImport(fallback.native).open(other) { error("Already using MediaCodec") })
+        val error = assertThrows(UserFacingException::class.java) {
+            OpusImport(true).open(other) { null }
+        }
+        assertEquals(Failure.AUDIO, error.failure)
+    }
+
     /** The packets of [recording] under another vendor's name. */
     private fun fromAnotherWriter(): File = temp.newFile().also {
         OggOpus.rewrite(recording(SAMPLES), "OpusTags".toByteArray() + ByteArray(8), it)

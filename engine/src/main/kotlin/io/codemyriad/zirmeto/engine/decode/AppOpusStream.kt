@@ -71,18 +71,11 @@ internal class AppOpusStream(
             startSample: Long,
             included: Boolean,
             sink: (FloatArray, Int) -> Unit,
-        ): AppOpusStream? =
-            if (AppOpus.writtenByApp(head, tags)) start(head, decoders, startSample, included, sink) else null
-
-        private fun start(
-            head: ByteArray,
-            decoders: OpusDecoderFactory,
-            startSample: Long,
-            included: Boolean,
-            sink: (FloatArray, Int) -> Unit,
-        ): AppOpusStream? {
+        ): AppOpusStream? = if (AppOpus.writtenByApp(head, tags)) {
             val preSkip = OggOpus.u16(head, PRE_SKIP)
-            return decoders.open()?.let { AppOpusStream(it, preSkip, startSample, included, sink) }
+            decoders.open()?.let { AppOpusStream(it, preSkip, startSample, included, sink) }
+        } else {
+            null
         }
 
         /**
@@ -97,11 +90,11 @@ internal class AppOpusStream(
             startSample: Long,
             included: Boolean,
             onSamples: (FloatArray, Int) -> Unit,
+            choice: OpusImport = OpusImport(),
             onProgress: (Long, Long?) -> Unit,
         ): Boolean {
-            val stream = info.takeIf(AppOpus::readsFile)
-                ?.let { start(it.head, decoders, startSample, included, onSamples) }
-                ?: return false
+            val decoder = choice.open(info, decoders) ?: return false
+            val stream = AppOpusStream(decoder, OggOpus.u16(info.head, PRE_SKIP), startSample, included, onSamples)
             stream.use {
                 requireUser(info.sampleCount > 0, Failure.EMPTY)
                 onProgress(startSample * MILLIS / Limits.ASR_RATE, info.durationMs)

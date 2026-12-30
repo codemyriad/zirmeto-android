@@ -355,7 +355,7 @@ class CohereRecognizersTest {
             runtime = runtime,
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
-            replay = CohereReplay { start, end, sink, _ ->
+            replay = CohereReplay { start, end, sink, _, _ ->
                 val slice = audio.copyOfRange(start.toInt(), end.toInt())
                 sink(slice, slice.size)
             },
@@ -482,7 +482,7 @@ class CohereRecognizersTest {
             runtime = FakeTranscribe(),
             expectedModelSha256 = null,
             openVad = { RememberingVad { heard += it } },
-            replay = CohereReplay { start, end, sink, onProgress ->
+            replay = CohereReplay { start, end, sink, onProgress, _ ->
                 replayRanges += start to end
                 onProgress(end * 1000L / RATE, audio.size * 1000L / RATE)
                 val slice = audio.copyOfRange(start.toInt(), end.toInt())

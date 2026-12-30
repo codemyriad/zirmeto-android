@@ -435,7 +435,7 @@ class CohereFinalPipelineTest {
             ),
             pcmScratch = folder.newFile("cohere-stop-2.f32"),
             restored = checkpoint,
-            replay = CohereReplay { start, end, sink, _ ->
+            replay = CohereReplay { start, end, sink, _, _ ->
                 val slice = audio.copyOfRange(start.toInt(), end.toInt())
                 sink(slice, slice.size)
             },
@@ -543,7 +543,7 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = checkpoint,
-                replay = CohereReplay { start, end, sink, _ ->
+                replay = CohereReplay { start, end, sink, _, _ ->
                     val startIdx = start.toInt()
                     val length = (end - start).toInt()
                     val half = length / 2
@@ -604,7 +604,7 @@ class CohereFinalPipelineTest {
                 callbacks = callbacks,
                 pcmScratch = scratchFile,
                 restored = legacyCheckpoint,
-                replay = CohereReplay { start, end, sink, _ ->
+                replay = CohereReplay { start, end, sink, _, _ ->
                     replayed.set(true)
                     val slice = audio.copyOfRange(start.toInt(), end.toInt())
                     sink(slice, slice.size)
@@ -634,7 +634,7 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = scratchFile,
                 restored = retired,
-                replay = CohereReplay { _, _, _, _ -> error("A retired profile must fail before replay") },
+                replay = CohereReplay { _, _, _, _, _ -> error("A retired profile must fail before replay") },
             )
         }
         assertFalse("Scratch PCM file must be deleted when the profile check fails", scratchFile.exists())
@@ -644,7 +644,7 @@ class CohereFinalPipelineTest {
     fun mismatchedCoherePcmVersionIsRejectedBeforeReplay() {
         val base = legacyCohereCheckpoint(16_000L, listOf(Word("spk_1", 100L, 400L, "first")))
         val mismatched = base.copy(
-            cohere = base.cohere?.copy(pcmVersion = CohereResume.CURRENT_PCM_VERSION + 1),
+            cohere = base.cohere?.copy(pcmVersion = CohereResume.IMPORT_PCM_VERSION + 1),
         )
         assertThrows(RecognitionCheckpointMismatch::class.java) {
             CohereFinalRecognizer(
@@ -657,7 +657,7 @@ class CohereFinalPipelineTest {
                 ),
                 pcmScratch = folder.newFile("cohere-mismatch-resume.f32"),
                 restored = mismatched,
-                replay = CohereReplay { _, _, _, _ -> error("Mismatched version must fail before replay") },
+                replay = CohereReplay { _, _, _, _, _ -> error("Mismatched version must fail before replay") },
             )
         }
     }

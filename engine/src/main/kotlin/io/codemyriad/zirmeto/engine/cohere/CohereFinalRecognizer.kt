@@ -33,13 +33,17 @@ import kotlinx.collections.immutable.toPersistentList
 import java.io.File
 import java.util.Collections
 
-/** Replays canonical 16 kHz PCM in `[startSample, endSample)` into `sink`, reporting source progress to `onProgress`. */
+/**
+ * Replays canonical 16 kHz PCM in `[startSample, endSample)` into `sink`, reporting source progress to `onProgress`.
+ * For a voice message, `nativeOpusImport` selects the same decoder that supplied the saved samples.
+ */
 fun interface CohereReplay {
     fun replay(
         startSample: Long,
         endSample: Long,
         sink: (FloatArray, Int) -> Unit,
         onProgress: (Long, Long?) -> Unit,
+        nativeOpusImport: Boolean,
     )
 }
 
@@ -218,6 +222,7 @@ class CohereFinalRecognizer(
         if (!finished && position > baseSample) {
             requireMatch(replay != null, "Cohere resume requires audio replay")
             checkNotNull(replay).replay(
+                nativeOpusImport = checked.nativeOpusImport,
                 startSample = baseSample,
                 endSample = position,
                 sink = { samples, count ->

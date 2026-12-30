@@ -106,7 +106,7 @@ Each variant, debug included, compiles with the CMake Release flags (`-O3 -DNDEB
 
 ### The decoder of recordings and voice messages
 
-`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it for Ogg Opus with one channel, mapping family 0 and no output gain, when `OggOpus.scan` can verify the packets. A recording of the app (vendor string `zirmeto-android/`) always goes there. A finished file from another writer, for example a voice message, goes there only when its page times are counted (see below). All other audio goes to MediaCodec. If the library does not load, everything goes to MediaCodec.
+`libzirmeto_opus_decoder.so` holds a second build of the same source, with `OPUS_FIXED_POINT=ON`, `OPUS_DISABLE_INTRINSICS=ON` and `OPUS_HARDENING=ON` (`engine/src/main/cpp/opus-decoder`). `AppOpusStream` uses it for Ogg Opus with one channel, mapping family 0 and no output gain, when `OggOpus.scan` can verify the packets. A recording of the app (vendor string `zirmeto-android/`) always goes there. A finished file from another writer, for example a voice message, goes there only when its page times are counted (see below). All other audio goes to MediaCodec. If the library does not load, new jobs use MediaCodec.
 
 - **Why it exists.** MediaCodec needs at least one exchange with another process for each 20 ms packet. On a Galaxy A56 it took 11 to 13 s to read five minutes of audio. libopus takes less than 1 s.
 - **Why fixed point.** Android's decoder is libopus in fixed point. The samples of the app's recordings were equal on the Android 14 and 15 phones that we measured. They were different on a phone with Android 16. A floating-point build changed a word in a test transcript.
@@ -135,7 +135,7 @@ There are four differences from MediaCodec. We know them from the source of Andr
 - `OggExtractor` gives the pre-skip to the decoder in whole nanoseconds, and the decoder rounds down. If the pre-skip is not a multiple of 3, MediaCodec drops one sample less, and its audio is one 48 kHz sample (0.02 ms) later. Nobody can hear this, but an exact comparison of such a file fails.
 - The decoder drops the pre-skip again for each packet with the time 0. If the pre-skip is one packet or longer, the first milliseconds are silent.
 
-**Saved progress.** A checkpoint does not name the decoder, except for Cohere (`pcmVersion`). [architecture.md](architecture.md) section 3.5 tells what a resume does after an update.
+**Saved progress.** A paused import keeps its decoder across app updates. A Cohere replay and the rest of the job use the same choice. See [architecture.md](architecture.md) section 3.5 for the checkpoint fields.
 
 `OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder(platformOnly = true)` sends everything to MediaCodec for this test.
 
