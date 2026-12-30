@@ -73,6 +73,60 @@ class WavDecoderTest {
         }
     }
 
+    @Test fun canonicalWavResumeSeeksAndKeepsTheExactTail() {
+        val random = kotlin.random.Random(83)
+        val formats = listOf(
+            8000 to 1,
+            16000 to 2,
+            22050 to 1,
+            44100 to 2,
+            44101 to 1,
+            48000 to 1,
+            48000 to 2,
+            96000 to 1,
+        )
+        for ((rate, channels) in formats) {
+            val pcm = ShortArray((rate * 10 + 7) * channels) { random.nextInt().toShort() }
+            val file = wav(rate, channels, pcm)
+            try {
+                checkWavTail(file, "$rate Hz x$channels")
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun checkWavTail(file: java.io.File, format: String) {
+        java.io.RandomAccessFile(file, "r").use { source ->
+            val full = WavDecoder.decodeWav(source, included = true).samples
+            for (resume in listOf(1, 9 * 16000 + 123, full.lastIndex, full.size, full.size + 1)) {
+                val tail = PcmBuilder(full.size)
+                var start = -1L
+                var firstPosition = -1L
+                WavDecoder.decodeWav(source, tail::append, false, resume.toLong(), true) { position, _ ->
+                    if (start < 0) {
+                        start = source.filePointer
+                        firstPosition = position
+                    }
+                }
+                val message = "$format from $resume"
+                val expected = full.copyOfRange(minOf(resume, full.size), full.size)
+                assertArrayEquals(message, expected, tail.build(), 0f)
+                assertEquals(message, resume * 1000L / 16000, firstPosition)
+                if (resume > 16000) assertTrue(message, start >= 64 * 1024)
+            }
+        }
+    }
+
+    @Test fun aLongWavResumeKeepsTheFilePositionInLongs() {
+        val frames = 36L * 3600 * 16000
+        val blockFrames = 32768
+        val from = DecoderResampler.wavStart(16000, frames - 123, true, blockFrames, frames)
+        assertTrue(from * 2 > Int.MAX_VALUE)
+        assertEquals(0L, from % blockFrames)
+        assertTrue(frames - 123 - from in 16000L until 16000L + blockFrames)
+    }
+
     @Test fun wavProgressTracksDecodedFramesWithoutChangingAudio() {
         val file = wav(48000, 2, ShortArray(48000 * 2 * 3))
         val updates = mutableListOf<Pair<Long, Long?>>()
