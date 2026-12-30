@@ -68,15 +68,35 @@ class ResamplerTest {
 
     @Test fun streamingInRandomBlocksEqualsWholeArray() {
         val random = kotlin.random.Random(7)
-        for (rate in rates + 16000) for (n in listOf(0, 1, 37, 44100, 123_457)) {
+        for (rate in rates + listOf(16000, 24000, 44101)) for (n in listOf(0, 1, 37, 44100, 123_457)) {
             val input = FloatArray(n) { random.nextFloat() * 2 - 1 }
             val expected = resampleTo16k(input, rate)
             val actual = streamed(input, rate, random)
-            assertEquals("$rate Hz, $n samples", expected.size, actual.size)
-            for (j in expected.indices) assertEquals("$rate Hz sample $j", expected[j], actual[j], 1e-5f)
-            // The fixed-tap path for whole-multiple rates must match the general kernel exactly.
-            if (rate % 16000 == 0) assertArrayEquals("$rate Hz", expected, actual, 0f)
+            assertArrayEquals("$rate Hz, $n samples", expected, actual, 0f)
         }
+    }
+
+    @Test fun theSamePhaseCanHaveDifferentWeightsLaterInALongRecording() {
+        // At 44.1 kHz the phase repeats every 160 outputs. The two positions here straddle
+        // input frame 2^32, where multiplying by the step rounds to a different fraction.
+        val rate = 44100
+        val first = 1_558_264_619L
+        val next = first + 160
+        val base = firstNeededFrame(rate, first)
+        val impulse = FloatArray(520)
+        impulse[(firstNeededFrame(rate, next) - base).toInt() + 37] = 1f
+        fun from(output: Long): FloatArray {
+            val result = mutableListOf<Float>()
+            val stream = StreamingResampler(rate, base, output) { samples, size -> result += samples.take(size) }
+            stream.push(impulse)
+            stream.finish()
+            return result.toFloatArray()
+        }
+        // Starting at the second window computes its own weights without any cached phase.
+        val together = from(first)
+        val alone = from(next)
+        assertTrue(alone.first() > 0f)
+        assertArrayEquals(alone, together.copyOfRange(160, together.size), 0f)
     }
 
     @Test fun streamingSilenceMatchesZeros() {
