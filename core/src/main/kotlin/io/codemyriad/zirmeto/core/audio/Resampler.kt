@@ -143,7 +143,39 @@ class StreamingResampler(private val rate: Int, initialFrame: Long = 0, firstOut
             val time = produced * step
             val last = floor(time + halfWidth).toLong()
             if (target == null && last >= end) break
-            out[pending++] = interpolate(time, last, end)
+            val start = produced * (rate / VAD_SAMPLE_RATE) + first
+            // A resumed decoder can land after the history an output needs. Missing input counts as absent, never as an index.
+            if (fixed && start >= base && last < end) {
+                var sum = 0.0
+                val at = (start - base).toInt()
+                for (i in taps.indices) sum += taps[i] * history[at + i]
+                out[pending++] = (sum / tapWeight).toFloat()
+                if (pending == out.size) flush()
+                produced++
+                continue
+            }
+            val left = ceil(time - halfWidth).toLong()
+            if (phases != null && left >= base && last < end) {
+                val phase = phases[(produced % phases.size).toInt()]
+                val at = (left - base).toInt()
+                val count = (last - left + 1).toInt()
+                out[pending++] = phase.sample(history, at, time - left, count, crossingsPerSample)
+                if (pending == out.size) flush()
+                produced++
+                continue
+            }
+            // Keep the direct loop inline for incomplete windows and uncommon rates on older Android runtimes.
+            var sum = 0.0
+            var weight = 0.0
+            for (k in max(base, left)..min(end - 1, last)) {
+                val position = abs(time - k) * crossingsPerSample * TABLE_STEPS
+                val cell = position.toInt()
+                val fraction = (position - cell).toFloat()
+                val tap = kernel[cell] + (kernel[cell + 1] - kernel[cell]) * fraction
+                sum += tap * history[(k - base).toInt()]
+                weight += tap
+            }
+            out[pending++] = if (weight > 0) (sum / weight).toFloat() else 0f
             if (pending == out.size) flush()
             produced++
         }
@@ -151,44 +183,6 @@ class StreamingResampler(private val rate: Int, initialFrame: Long = 0, firstOut
         val drop = (keep - base).toInt()
         if (drop > 0) { history.copyInto(history, 0, drop, size); size -= drop; base = keep }
     }
-
-    private fun interpolate(time: Double, last: Long, end: Long): Float {
-        val start = if (fixed) produced * (rate / VAD_SAMPLE_RATE) + first else ceil(time - halfWidth).toLong()
-        val complete = start >= base && last < end
-        return when {
-            complete && fixed -> {
-                var sum = 0.0
-                val at = (start - base).toInt()
-                for (i in taps.indices) sum += taps[i] * history[at + i]
-                (sum / tapWeight).toFloat()
-            }
-            complete && phases != null -> {
-                val phase = phases[(produced % phases.size).toInt()]
-                val at = (start - base).toInt()
-                phase.sample(history, at, time - start, (last - start + 1).toInt(), crossingsPerSample)
-            }
-            else -> direct(time, max(base, start), min(end - 1, last))
-        }
-    }
-
-    private fun direct(time: Double, firstSample: Long, lastSample: Long): Float {
-        // At an edge, including a late seek, absent input contributes neither samples nor weight.
-        var sum = 0.0
-        var weight = 0.0
-        for (k in firstSample..lastSample) {
-            val tap = sincTap(abs(time - k), crossingsPerSample)
-            sum += tap * history[(k - base).toInt()]
-            weight += tap
-        }
-        return if (weight > 0) (sum / weight).toFloat() else 0f
-    }
-}
-
-private fun sincTap(distance: Double, crossingsPerSample: Double): Float {
-    val position = distance * crossingsPerSample * TABLE_STEPS
-    val cell = position.toInt()
-    val fraction = (position - cell).toFloat()
-    return kernel[cell] + (kernel[cell + 1] - kernel[cell]) * fraction
 }
 
 /** The taps for one fractional position of a complete window. The location in the recording is irrelevant. */
@@ -206,7 +200,10 @@ private class SincPhase(capacity: Int) {
             count = size
             weight = 0.0
             for (i in 0 until size) {
-                taps[i] = sincTap(abs(center - i), crossingsPerSample)
+                val position = abs(center - i) * crossingsPerSample * TABLE_STEPS
+                val cell = position.toInt()
+                val fraction = (position - cell).toFloat()
+                taps[i] = kernel[cell] + (kernel[cell + 1] - kernel[cell]) * fraction
                 weight += taps[i]
             }
         }
@@ -227,7 +224,7 @@ private class SincPhase(capacity: Int) {
                 a = b
                 b = remainder
             }
-            // Reducing rate / 16000 gives the number of outputs until the next whole input step.
+            // The denominator of rate / 16000 in lowest terms is the period in output samples.
             val period = VAD_SAMPLE_RATE / a
             val capacity = ceil(2 * halfWidth).toInt() + 1
             return if (period <= MAX_PHASES) Array(period) { SincPhase(capacity) } else null
