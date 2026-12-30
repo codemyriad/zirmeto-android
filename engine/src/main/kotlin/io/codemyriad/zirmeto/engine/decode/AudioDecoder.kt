@@ -1,20 +1,26 @@
 package io.codemyriad.zirmeto.engine.decode
 
+import android.annotation.TargetApi
 import android.content.ContentResolver
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import io.codemyriad.zirmeto.core.Failure
 import io.codemyriad.zirmeto.core.UserFacingException
+import io.codemyriad.zirmeto.core.audio.AacLc
+import io.codemyriad.zirmeto.core.audio.AdtsBatches
+import io.codemyriad.zirmeto.core.audio.DecodedPacket
 import io.codemyriad.zirmeto.core.audio.DecoderResampler
 import io.codemyriad.zirmeto.core.audio.FlacStructure
 import io.codemyriad.zirmeto.core.audio.Limits
 import io.codemyriad.zirmeto.core.audio.Mp3Gapless
 import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmBuilder
+import io.codemyriad.zirmeto.core.audio.ReadPosition
 import io.codemyriad.zirmeto.core.audio.WavDecoder
 import io.codemyriad.zirmeto.core.audio.firstNeededFrame
 import io.codemyriad.zirmeto.core.format.OggOpus
@@ -29,11 +35,16 @@ import java.nio.ByteOrder
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
  * [cacheDir] through [resolver]; a file uri is read in place. A stream of the app's own recordings goes
  * to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ *
+ * Google's AAC decoder gets several packets in one buffer if [batchAac] is set ([AdtsBatches]). The samples are the
+ * same, and the exchange with the decoder's process is much shorter. [onCodecUse] tells how a file was read.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
     private val cacheDir: File,
     private val included: Boolean = false,
+    private val batchAac: Boolean = BATCH_AAC,
+    private val onCodecUse: (CodecUse) -> Unit = {},
 ) {
     /**
      * [onSamples] receives borrowed 16 kHz mono buffers on the calling thread; consume or copy
@@ -104,7 +115,7 @@ class AudioDecoder(
                 return PcmAudio(FloatArray(0), Limits.ASR_RATE)
             }
         }
-        val extractor = MediaExtractor()
+        var extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var started = false
         try {
@@ -139,7 +150,7 @@ class AudioDecoder(
                 format.setInteger("encoder-delay", 0)
                 format.setInteger("encoder-padding", 0)
             }
-            val codec = MediaCodec.createDecoderByType(mime)
+            var codec = MediaCodec.createDecoderByType(mime)
             decoder = codec
             format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             if (startSample > 0 && !included && mime == MediaFormat.MIMETYPE_AUDIO_OPUS) {
@@ -147,144 +158,184 @@ class AudioDecoder(
                 // at a seek must not trim that delay a second time from the middle of the recording.
                 format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             }
-            codec.configure(format, null, null, 0)
-            codec.start()
-            started = true
+            var batches = if (batchAac) aacBatches(codec.name, format) else null
+            if (batches != null) {
+                format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
+                // Android uses a size above the decoder's own, and ignores a smaller one.
+                val packetBytes = number(format, MediaFormat.KEY_MAX_INPUT_SIZE)
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(batches.bufferBytes, packetBytes))
+            }
+            val codecUse = CodecUse(codec.name, batched = batches != null)
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
             var resampler: DecoderResampler? = null
-            var mono = FloatArray(0)
-            var count = 0L
+            val mono = CodecMono()
+            val position = ReadPosition(if (included) 0L else startSample)
             var flacFirstFrame: Long? = null
             var flacDecodedFrames = 0L
-            var next: Long? = null
             var inputEnded = false
             var outputEnded = false
             var reseek = false
+            var passingOn = false
             val info = MediaCodec.BufferInfo()
             var lastProgress = System.nanoTime()
-            while (!outputEnded) {
+            exchange@ while (!outputEnded) {
                 requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
                 requireUser(System.nanoTime() - lastProgress < 30_000_000_000L, Failure.STALLED)
-                if (reseek) {
-                    reseek = false
-                    codec.flush()
-                    backOffUs *= 2
-                    extractor.seekTo(seekUs(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                    next = null; count = 0L; inputEnded = false
-                    flacFirstFrame = null; flacDecodedFrames = 0L
-                    lastProgress = System.nanoTime()
-                }
-                // Block only when neither side moved: a fixed wait per packet made an hour of Opus take minutes.
-                var fed = false
-                if (!inputEnded) {
-                    val index = codec.dequeueInputBuffer(0)
-                    if (index >= 0) {
-                        fed = true
-                        val buffer = requireNotNull(codec.getInputBuffer(index))
-                        val size = extractor.readSampleData(buffer, 0)
-                        if (size < 0) {
-                            codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputEnded = true
-                        } else {
-                            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
+                try {
+                    if (!started) {
+                        codec.configure(format, null, null, 0)
+                        codec.start()
+                        started = true
+                    }
+                    if (reseek) {
+                        reseek = false
+                        codec.flush()
+                        batches?.flush()
+                        backOffUs *= 2
+                        extractor.seekTo(seekUs(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        position.restart()
+                        inputEnded = false
+                        flacFirstFrame = null; flacDecodedFrames = 0L
                         lastProgress = System.nanoTime()
                     }
-                }
-                when (val index = codec.dequeueOutputBuffer(info, if (fed) 0 else 10_000)) {
-                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val output = codec.outputFormat
-                        val nextRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        requireUser(count == 0L || nextRate == sampleRate, Failure.AUDIO)
-                        sampleRate = nextRate
-                        channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
-                            output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                    }
-                    else -> if (index >= 0) {
-                        try {
-                            requireUser(sampleRate in 8000..96000 && channels in 1..2, Failure.AUDIO)
-                            requireUser(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT, Failure.AUDIO)
-                            if (info.size > 0) {
-                                val buffer = requireNotNull(codec.getOutputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN)
-                                buffer.position(info.offset)
-                                buffer.limit(info.offset + info.size)
-                                val sampleBytes = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
-                                requireUser(info.size % (sampleBytes * channels) == 0, Failure.AUDIO)
-                                val frames = info.size / (sampleBytes * channels)
-                                requireUser(info.presentationTimeUs <= Limits.MAX_TRANSCRIBE_MS * 1000 + (if (opusSamples != null) 120_000 else 0), Failure.LONG)
-                                // MP3 output is contiguous after the first buffer, whatever the timestamps say.
-                                val firstFrame = gapless?.let { g ->
-                                    next ?: (WavDecoder.framePosition(info.presentationTimeUs, sampleRate, null) - g.delay)
-                                } ?: WavDecoder.framePosition(info.presentationTimeUs, sampleRate, next)
-                                if (startSample > 0 && !included && next == null) {
-                                    if (firstFrame > firstNeededFrame(sampleRate, startSample) && seekUs() > 0) {
-                                        Log.w("Zirmeto", "Resume seek landed at frame $firstFrame, after ${firstNeededFrame(sampleRate, startSample)}; seeking earlier")
-                                        reseek = true
-                                        continue
-                                    }
-                                    // From the very start, a late first frame is a real leading gap, as in a full decode.
-                                    count = if (firstFrame > firstNeededFrame(sampleRate, startSample)) 0L else firstFrame
-                                }
-                                if (flac != null) {
-                                    requireUser(
-                                        sampleRate == flac.sampleRate && channels == flac.channels,
-                                        Failure.AUDIO,
-                                    )
-                                    requireUser(
-                                        flacFirstFrame == null || firstFrame == flacFirstFrame + flacDecodedFrames,
-                                        Failure.AUDIO,
-                                    )
-                                    if (flacFirstFrame == null) {
-                                        requireUser(startSample > 0 || firstFrame == 0L, Failure.AUDIO)
-                                        flacFirstFrame = firstFrame
-                                    }
-                                    flacDecodedFrames += frames
-                                }
-                                next = firstFrame + frames
-                                // The verified end of the audio: the Ogg EOS sample count, or the length in the LAME tag.
-                                val endFrame = opusSamples?.let { it * sampleRate / 48000 } ?: gapless?.samples
-                                val playableFrames = endFrame?.let { minOf(frames.toLong(), (it - firstFrame).coerceAtLeast(0)).toInt() }
-                                    ?: frames
-                                // Keep real container gaps as silence. The player and words share a zero origin.
-                                // An overlap keeps the audio already passed on: the resampler only moves forward.
-                                val skip = (count - firstFrame).coerceIn(0L, playableFrames.toLong()).toInt()
-                                if (playableFrames > skip) {
-                                    val stream = resampler ?: DecoderResampler(sampleRate, count, startSample, included) { samples, size ->
-                                        out?.append(samples, size)
-                                        onSamples(samples, size)
-                                    }.also { resampler = it }
-                                    if (firstFrame > count) stream.silence(firstFrame - count)
-                                    buffer.position(info.offset + skip * sampleBytes * channels)
-                                    if (mono.size < frames) mono = FloatArray(frames)
-                                    for (frame in 0 until playableFrames - skip) {
-                                        var sum = 0f
-                                        repeat(channels) {
-                                            val sample = if (sampleBytes == 4) buffer.float else buffer.short / 32768f
-                                            requireUser(sample.isFinite(), Failure.AUDIO)
-                                            sum += sample
-                                        }
-                                        mono[frame] = sum / channels
-                                    }
-                                    stream.push(mono, 0, playableFrames - skip)
-                                    count = firstFrame + playableFrames
-                                    onProgress(count * 1000L / sampleRate, durationUs?.div(1000))
-                                }
+                    // Block only when neither side moved: a fixed wait per packet made an hour of Opus take minutes.
+                    var fed = false
+                    if (!inputEnded) {
+                        val index = codec.dequeueInputBuffer(0)
+                        if (index >= 0) {
+                            fed = true
+                            val buffer = requireNotNull(codec.getInputBuffer(index))
+                            val timeUs = extractor.sampleTime
+                            val size = batches?.let { fill(buffer, it, extractor) } ?: extractor.readSampleData(buffer, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputEnded = true
+                            } else {
+                                codec.queueInputBuffer(index, 0, size, timeUs, 0)
+                                codecUse.inputBuffers++
+                                if (batches == null) extractor.advance()
                             }
-                            outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                             lastProgress = System.nanoTime()
-                        } finally {
-                            codec.releaseOutputBuffer(index, false)
                         }
                     }
+                    when (val index = codec.dequeueOutputBuffer(info, if (fed) 0 else 10_000)) {
+                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val output = codec.outputFormat
+                            val nextRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            requireUser(position.count == 0L || nextRate == sampleRate, Failure.AUDIO)
+                            sampleRate = nextRate
+                            channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                                output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                        }
+                        else -> if (index >= 0) {
+                            try {
+                                requireUser(sampleRate in 8000..96000 && channels in 1..2, Failure.AUDIO)
+                                requireUser(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT, Failure.AUDIO)
+                                if (info.size > 0) {
+                                    codecUse.outputBuffers++
+                                    val buffer = requireNotNull(codec.getOutputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN)
+                                    val sampleBytes = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                                    requireUser(info.size % (sampleBytes * channels) == 0, Failure.AUDIO)
+                                    val bufferFrames = info.size / (sampleBytes * channels)
+                                    val packets = batches?.take(info.presentationTimeUs, bufferFrames, sampleRate, channels)
+                                        ?: listOf(DecodedPacket(info.presentationTimeUs, bufferFrames))
+                                    var offset = info.offset
+                                    for ((timeUs, frames) in packets) {
+                                        val latestUs = Limits.MAX_TRANSCRIBE_MS * 1000 + (if (opusSamples != null) 120_000 else 0)
+                                        requireUser(timeUs <= latestUs, Failure.LONG)
+                                        // MP3 output is contiguous after the first buffer, whatever the timestamps say.
+                                        val firstFrame = gapless?.let { g ->
+                                            position.next ?: (WavDecoder.framePosition(timeUs, sampleRate, null) - g.delay)
+                                        } ?: WavDecoder.framePosition(timeUs, sampleRate, position.next)
+                                        if (!position.begin(firstFrame, sampleRate, seekUs() > 0)) {
+                                            Log.w("Zirmeto", "Resume seek landed at frame $firstFrame, after ${firstNeededFrame(sampleRate, startSample)}; seeking earlier")
+                                            reseek = true
+                                            continue@exchange
+                                        }
+                                        if (flac != null) {
+                                            requireUser(
+                                                sampleRate == flac.sampleRate && channels == flac.channels,
+                                                Failure.AUDIO,
+                                            )
+                                            requireUser(
+                                                flacFirstFrame == null || firstFrame == flacFirstFrame + flacDecodedFrames,
+                                                Failure.AUDIO,
+                                            )
+                                            if (flacFirstFrame == null) {
+                                                requireUser(startSample > 0 || firstFrame == 0L, Failure.AUDIO)
+                                                flacFirstFrame = firstFrame
+                                            }
+                                            flacDecodedFrames += frames
+                                        }
+                                        position.read(firstFrame, frames)
+                                        // The verified end of the audio: the Ogg EOS sample count, or the length in the LAME tag.
+                                        val endFrame = opusSamples?.let { it * sampleRate / 48000 } ?: gapless?.samples
+                                        val playableFrames = endFrame
+                                            ?.let { minOf(frames.toLong(), (it - firstFrame).coerceAtLeast(0)).toInt() } ?: frames
+                                        val skip = position.skip(firstFrame, playableFrames)
+                                        if (playableFrames > skip) {
+                                            buffer.limit(info.offset + info.size)
+                                            buffer.position(offset + skip * sampleBytes * channels)
+                                            mono.read(buffer, playableFrames - skip, channels, sampleBytes == 4)
+                                            passingOn = true
+                                            val count = position.count
+                                            val stream = resampler
+                                                ?: DecoderResampler(sampleRate, count, startSample, included) { samples, size ->
+                                                    out?.append(samples, size)
+                                                    onSamples(samples, size)
+                                                }.also { resampler = it }
+                                            // Keep real container gaps as silence. The player and words share a zero origin.
+                                            if (firstFrame > count) stream.silence(firstFrame - count)
+                                            stream.push(mono.samples, 0, playableFrames - skip)
+                                            position.passed(firstFrame + playableFrames)
+                                            onProgress(position.count * 1000L / sampleRate, durationUs?.div(1000))
+                                            passingOn = false
+                                        }
+                                        offset += frames * sampleBytes * channels
+                                    }
+                                }
+                                outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                                if (outputEnded) batches?.end()
+                                lastProgress = System.nanoTime()
+                            } finally {
+                                codec.releaseOutputBuffer(index, false)
+                            }
+                        }
+                    }
+                } catch (error: IllegalStateException) {
+                    // An error of the receiver is not an error of the codec, and one packet at a time is the last try.
+                    giveUpBatches(error, possible = batches != null && !passingOn)
+                    // Read again from the same place. A new extractor, because a seek to 0 can miss the first packet.
+                    batches = null
+                    codecUse.replays++
+                    started = false
+                    decoder = null
+                    codec.release()
+                    extractor.release()
+                    extractor = MediaExtractor()
+                    extractor.setDataSource(file.absolutePath)
+                    extractor.selectTrack(track)
+                    if (startSample > 0 && !included) extractor.seekTo(seekUs(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    codec = MediaCodec.createDecoderByType(mime)
+                    decoder = codec
+                    format.setInteger(MediaFormat.KEY_IS_ADTS, 0)
+                    sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    encoding = AudioFormat.ENCODING_PCM_16BIT
+                    position.restart()
+                    inputEnded = false
+                    outputEnded = false
+                    reseek = false
+                    lastProgress = System.nanoTime()
                 }
             }
-            requireUser(count > 0, Failure.EMPTY)
+            requireUser(position.count > 0, Failure.EMPTY)
             if (flac != null) requireUser(flac.decodedCompletely(flacFirstFrame ?: 0, flacDecodedFrames), Failure.AUDIO)
             requireNotNull(resampler).finish()
+            onCodecUse(codecUse)
             return PcmAudio(out?.build() ?: FloatArray(0), Limits.ASR_RATE)
         } finally {
             try { if (started) decoder?.stop() } finally {
@@ -292,4 +343,60 @@ class AudioDecoder(
             }
         }
     }
+
+    /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
+    private fun aacBatches(codec: String, format: MediaFormat): AdtsBatches? {
+        val takesBatches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && codec == BATCH_DECODER
+        // Packets that have ADTS headers in the file keep the way they have.
+        if (!takesBatches || format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
+        val track = format.getByteBuffer("csd-0")?.duplicate()
+            ?.let { config -> AacLc.parse(ByteArray(config.remaining()).also { config.get(it) }) }
+            ?.takeIf { it.sampleRate == number(format, MediaFormat.KEY_SAMPLE_RATE) }
+            ?.takeIf { it.channels == number(format, MediaFormat.KEY_CHANNEL_COUNT) }
+        val delay = number(format, "encoder-delay")
+        val padding = number(format, "encoder-padding")
+        return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
+    }
+
+    private fun number(format: MediaFormat, key: String) = if (format.containsKey(key)) format.getInteger(key) else 0
+
+    private fun giveUpBatches(error: IllegalStateException, possible: Boolean) {
+        if (!possible) throw error
+        Log.w("Zirmeto", "The AAC decoder did not take the batches (${error.message}); reading one packet at a time")
+    }
+
+    /** Moves the next packets of [extractor] into [buffer]. Returns their bytes, or -1 at the end of the file. */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun fill(buffer: ByteBuffer, batches: AdtsBatches, extractor: MediaExtractor): Int {
+        var used = 0
+        while (!batches.full && extractor.sampleSize >= 0) {
+            val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used)
+            buffer.clear()
+            buffer.position(used)
+            buffer.put(header)
+            used += header.size
+            used += extractor.readSampleData(buffer, used)
+            extractor.advance()
+        }
+        batches.close()
+        return if (used > 0) used else -1
+    }
+
+    private companion object {
+        /** False sends every AAC packet to the decoder in its own buffer again. */
+        const val BATCH_AAC = true
+
+        /** Google's decoder from Android 10 on. It decodes every ADTS frame in a buffer; others may stop after one. */
+        const val BATCH_DECODER = "c2.android.aac.decoder"
+    }
+}
+
+/** How MediaCodec read a file: buffers with audio, and [replays] of the file after batches that did not work. */
+class CodecUse(val decoder: String, val batched: Boolean) {
+    var inputBuffers = 0
+        internal set
+    var outputBuffers = 0
+        internal set
+    var replays = 0
+        internal set
 }
