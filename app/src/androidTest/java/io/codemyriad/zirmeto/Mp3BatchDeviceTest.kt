@@ -51,6 +51,19 @@ class Mp3BatchDeviceTest {
     @Test fun aDamagedPacketIsReadAgainOneByOne() {
         if (!google) return
         val speech = Mp3(SPEECH)
+        val frames = damaged(speech)
+        batched("damaged packet", speech.tag + frames, replays = 1)
+        batched("damaged packet without a tag", frames, replays = 1)
+        batched("damaged packet after a resume", speech.tag + frames, start = 16_000L * 2, replays = 1)
+    }
+
+    @Test fun aStopWhileADamagedFileIsReadAgain() {
+        if (!google) return
+        val speech = Mp3(SPEECH)
+        assertStopsOnReplay("mp3-stop.mp3", speech.tag + damaged(speech))
+    }
+
+    private fun damaged(speech: Mp3): ByteArray {
         val frames = speech.frames.toMutableList()
         // The switch of the window is the last bit of the tenth byte. The block type is in the next two bits.
         val damaged = frames[IN_A_BATCH].clone()
@@ -58,9 +71,7 @@ class Mp3BatchDeviceTest {
         damaged[10] = (damaged[10].toInt() and 0x3f).toByte()
         assertTrue(Mp3Frame.parse(damaged)!!.hasForbiddenBlock(damaged))
         frames[IN_A_BATCH] = damaged
-        batched("damaged packet", speech.tag + frames.join(), replays = 1)
-        batched("damaged packet without a tag", frames.join(), replays = 1)
-        batched("damaged packet after a resume", speech.tag + frames.join(), start = 16_000L * 2, replays = 1)
+        return frames.join()
     }
 
     @Test fun aChangeFromMonoToStereo() {
@@ -153,6 +164,14 @@ class Mp3BatchDeviceTest {
         /** The seventh packet of its batch. */
         const val IN_A_BATCH = 20 * 16 + 6
 
-        fun List<ByteArray>.join() = fold(ByteArray(0)) { all, frame -> all + frame }
+        fun List<ByteArray>.join(): ByteArray {
+            val all = ByteArray(sumOf { it.size })
+            var at = 0
+            for (frame in this) {
+                frame.copyInto(all, at)
+                at += frame.size
+            }
+            return all
+        }
     }
 }

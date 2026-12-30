@@ -24,6 +24,12 @@ class Mp3BatchesTest {
         for ((name, header) in others) assertNull(name, Mp3Frame.parse(header))
     }
 
+    @Test fun aHeaderMustFitInTheInput() {
+        val header = bytes(0xff, 0xfb, 0x90, 0x40)
+        for (size in 0 until header.size) assertNull(Mp3Frame.parse(header.copyOf(size)))
+        for (at in listOf(-1, 1, Int.MAX_VALUE)) assertNull(Mp3Frame.parse(header, at))
+    }
+
     @Test fun aForbiddenBlockIsFoundInEachGranule() {
         for (rate in RATES) {
             for (channels in 1..2) {

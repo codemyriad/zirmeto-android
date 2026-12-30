@@ -4,8 +4,12 @@ import android.media.MediaCodec
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import io.codemyriad.zirmeto.background.Background
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CodecUse
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -53,3 +57,27 @@ internal fun takesBatches(mime: String, decoder: String): Boolean {
 }
 
 internal val onEmulator get() = Build.HARDWARE in setOf("ranchu", "goldfish")
+
+/** A damaged file starts a replay. Stop at its first empty block, before any audio can be repeated. */
+internal fun assertStopsOnReplay(name: String, audio: ByteArray) {
+    val context = Background.context
+    val file = File(context.cacheDir, name)
+    try {
+        file.writeBytes(audio)
+        val single = AudioDecoder(context.contentResolver, context.cacheDir, batchAac = false, batchMp3 = false)
+        val whole = single.decode(Uri.fromFile(file)).samples
+        var heard = 0
+        assertThrows(Stopped::class.java) {
+            AudioDecoder(context.contentResolver, context.cacheDir).stream(Uri.fromFile(file), { block, count ->
+                if (count == 0) throw Stopped()
+                assertArrayEquals(whole.copyOfRange(heard, heard + count), block.copyOf(count), 0f)
+                heard += count
+            })
+        }
+        assertTrue("Stopped after $heard of ${whole.size} samples", heard in 1 until whole.size)
+    } finally {
+        file.delete()
+    }
+}
+
+private class Stopped : RuntimeException()

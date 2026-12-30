@@ -53,6 +53,7 @@ data class Mp3Frame(val sampleRate: Int, val channels: Int, val crc: Boolean, va
 
         /** The Layer III frame header at [at], or null when there is none. Free-format frames give null too. */
         fun parse(bytes: ByteArray, at: Int = 0): Mp3Frame? {
+            if (at !in 0..bytes.size - HEADER_BYTES) return null
             val b1 = bytes[at + 1].toInt() and 0xff
             val b2 = bytes[at + 2].toInt() and 0xff
             val version = (b1 shr 3) and 3 // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5, 1: reserved
