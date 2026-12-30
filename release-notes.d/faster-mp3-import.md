@@ -1,3 +1,3 @@
 kind: better
 ---
-On many phones with Android 11 or later, imported MP3 files are read faster, so their transcripts are ready sooner.
+On some phones with Android 11 or later, transcripts of imported MP3 files may be ready sooner.
