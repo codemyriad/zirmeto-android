@@ -187,7 +187,7 @@ class AudioDecoder(
             if (batches != null) {
                 if (batches is AdtsBatches) format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
                 // Android uses a size above the decoder's own, and ignores a smaller one.
-                val packetBytes = number(format, MediaFormat.KEY_MAX_INPUT_SIZE)
+                val packetBytes = format.number(MediaFormat.KEY_MAX_INPUT_SIZE)
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(batches.bufferBytes, packetBytes))
             }
             val codecUse = CodecUse(codec.name, batched = batches != null)
@@ -382,30 +382,6 @@ class AudioDecoder(
         else -> null
     }
 
-    private fun aacBatches(format: MediaFormat): AdtsBatches? {
-        // Packets that have ADTS headers in the file keep the way they have.
-        if (format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
-        val track = format.getByteBuffer("csd-0")?.duplicate()
-            ?.let { config -> AacLc.parse(ByteArray(config.remaining()).also { config.get(it) }) }
-            ?.takeIf { it.sampleRate == number(format, MediaFormat.KEY_SAMPLE_RATE) }
-            ?.takeIf { it.channels == number(format, MediaFormat.KEY_CHANNEL_COUNT) }
-        val delay = number(format, "encoder-delay")
-        val padding = number(format, "encoder-padding")
-        return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
-    }
-
-    private fun mp3Batches(format: MediaFormat): Mp3Batches? {
-        // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
-        val trimmed = number(format, "encoder-delay") != 0 || number(format, "encoder-padding") != 0
-        val rate = number(format, MediaFormat.KEY_SAMPLE_RATE)
-        val channels = number(format, MediaFormat.KEY_CHANNEL_COUNT)
-        return if (!trimmed && Mp3Batches.takes(rate, channels)) Mp3Batches(rate, channels) else null
-    }
-
-    private fun number(format: MediaFormat, key: String) = if (format.containsKey(key)) format.getInteger(key) else 0
-
     private fun giveUpBatches(error: IllegalStateException, possible: Boolean) {
         if (!possible) throw error
         Log.w("Zirmeto", "The decoder did not take the batches (${error.message}); reading one packet at a time")
@@ -446,6 +422,30 @@ class AudioDecoder(
         const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
     }
 }
+
+private fun aacBatches(format: MediaFormat): AdtsBatches? {
+    // Packets that have ADTS headers in the file keep the way they have.
+    if (format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
+    val track = format.getByteBuffer("csd-0")?.duplicate()
+        ?.let { config -> AacLc.parse(ByteArray(config.remaining()).also { config.get(it) }) }
+        ?.takeIf { it.sampleRate == format.number(MediaFormat.KEY_SAMPLE_RATE) }
+        ?.takeIf { it.channels == format.number(MediaFormat.KEY_CHANNEL_COUNT) }
+    val delay = format.number("encoder-delay")
+    val padding = format.number("encoder-padding")
+    return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
+}
+
+private fun mp3Batches(format: MediaFormat): Mp3Batches? {
+    // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
+    val trimmed = format.number("encoder-delay") != 0 || format.number("encoder-padding") != 0
+    val rate = format.number(MediaFormat.KEY_SAMPLE_RATE)
+    val channels = format.number(MediaFormat.KEY_CHANNEL_COUNT)
+    return if (!trimmed && Mp3Batches.takes(rate, channels)) Mp3Batches(rate, channels) else null
+}
+
+private fun MediaFormat.number(key: String) = if (containsKey(key)) getInteger(key) else 0
 
 /** How MediaCodec read a file: buffers with audio, and [replays] of the file after batches that did not work. */
 class CodecUse(val decoder: String, val batched: Boolean) {
