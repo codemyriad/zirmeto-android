@@ -87,30 +87,43 @@ class OwnOpusDecoderDeviceTest {
                     assertArrayEquals("$perPage packets on a page", expected, compare(other, included = true), 0f)
                 }
             }
-            // Android's reader miscounts 60 ms packets without padding, so here only the app's decoder counts.
+            // The padded 60 ms packets work with both readers, even on Android 8.
+            write(other, stream, long, PER_PAGE)
+            for (included in listOf(true, false)) {
+                keepReader(other, included, native = false)
+                keepReader(other, included, native = true)
+            }
+            // Android 8 can return no audio for the same packets without padding. A new import
+            // and its resume must both give the original speech without relying on Android here.
             write(other, stream, joined(stream.audio, padding = 0), PER_PAGE)
             assertTrue("The app's decoder reads 60 ms packets", AppOpus.readsFile(OggOpus.scan(other)))
             assertArrayEquals("60 ms packets", expected, decode(other, included = true), 0f)
-            for (included in listOf(true, false)) keepReader(other, included)
+            for (included in listOf(true, false)) {
+                val resumed = keepReader(other, included, native = true)
+                val original = decode(own, included)
+                assertArrayEquals("Unpadded resume", original.copyOfRange(RESUME, original.size), resumed, 0f)
+            }
         } finally {
             listOf(source, own, other).forEach { it.delete() }
         }
     }
 
-    /** Compare each resumed job against its original decoder on packets the two readers can place differently. */
-    private fun keepReader(file: File, included: Boolean) {
-        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included)
+    /** Check the actual choice as well as the samples. The two readers can give identical audio. */
+    private fun keepReader(file: File, included: Boolean, native: Boolean): FloatArray {
+        var usedPlatform = false
+        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included) { usedPlatform = true }
         val source = DecoderAudioSource(decoder)
         val start = RESUME.toLong()
-        for (native in listOf(false, true)) {
-            val choice = OpusImport(native)
-            val samples = Collector()
-            source.withOpusImport(choice).stream(file, start, samples) { _, _ -> }
-            assertEquals(native, choice.native)
-            val expected = decode(file, included, start, platform = !native)
-            assertTrue("A resume must have samples", expected.isNotEmpty())
-            assertArrayEquals("Native import $native", expected, samples.audio(), 0f)
-        }
+        val choice = OpusImport(native)
+        val samples = Collector()
+        source.withOpusImport(choice).stream(file, start, samples) { _, _ -> }
+        assertEquals(native, choice.native)
+        assertEquals("Android's decoder", !native, usedPlatform)
+        val expected = decode(file, included, start, platform = !native)
+        assertTrue("A resume must have samples", expected.isNotEmpty())
+        val actual = samples.audio()
+        assertArrayEquals("Native import $native", expected, actual, 0f)
+        return actual
     }
 
     @Test fun aFileThatStartsLateKeepsItsSilence() {

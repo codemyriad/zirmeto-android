@@ -135,6 +135,8 @@ There are four differences from MediaCodec. We know them from the source of Andr
 - `OggExtractor` gives the pre-skip to the decoder in whole nanoseconds, and the decoder rounds down. If the pre-skip is not a multiple of 3, MediaCodec drops one sample less, and its audio is one 48 kHz sample (0.02 ms) later. Nobody can hear this, but an exact comparison of such a file fails.
 - The decoder drops the pre-skip again for each packet with the time 0. If the pre-skip is one packet or longer, the first milliseconds are silent.
 
+On the Android 8 emulator the platform reader returned no audio for a test file with 60 ms packets without padding. The app decoder reads that same file and resumes from the requested sample. The test of both readers uses the same frames with three bytes of padding per packet, so Android can read them too.
+
 **Saved progress.** A paused import keeps its decoder across app updates. A Cohere replay and the rest of the job use the same choice. See [architecture.md](architecture.md) section 3.5 for the checkpoint fields.
 
 `OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder.Options(platformOnly = true)` sends everything to MediaCodec for this test.
