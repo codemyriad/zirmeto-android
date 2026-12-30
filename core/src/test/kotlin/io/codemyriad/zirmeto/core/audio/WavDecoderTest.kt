@@ -73,6 +73,23 @@ class WavDecoderTest {
         }
     }
 
+    @Test fun pcm16EndsWithOnlyTheFramesFromThePartialBlock() {
+        for (channels in 1..2) {
+            val count = 32768 / channels + 3
+            val data = ShortArray(count * channels) { (it * 16339).toShort() }
+            val expected = FloatArray(count) { i ->
+                if (channels == 1) data[i] / 32768f else (data[2 * i] / 32768f + data[2 * i + 1] / 32768f) / 2
+            }
+            val file = wav(16000, channels, data, extraChunk = true)
+            try {
+                val output = java.io.RandomAccessFile(file, "r").use { WavDecoder.decodeWav(it, included = true) }
+                assertArrayEquals(expected, output.samples, 0f)
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
     @Test fun canonicalWavResumeSeeksAndKeepsTheExactTail() {
         val random = kotlin.random.Random(83)
         val formats = listOf(
