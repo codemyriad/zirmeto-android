@@ -235,7 +235,8 @@ class AudioDecoder(
                                 requireUser(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT, Failure.AUDIO)
                                 if (info.size > 0) {
                                     codecUse.outputBuffers++
-                                    val buffer = requireNotNull(codec.getOutputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN)
+                                    val decoded = requireNotNull(codec.getOutputBuffer(index))
+                                    val buffer = decoded.order(ByteOrder.LITTLE_ENDIAN)
                                     val sampleBytes = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
                                     requireUser(info.size % (sampleBytes * channels) == 0, Failure.AUDIO)
                                     val bufferFrames = info.size / (sampleBytes * channels)

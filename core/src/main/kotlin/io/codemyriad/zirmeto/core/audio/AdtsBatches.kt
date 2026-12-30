@@ -32,7 +32,8 @@ data class AacLc(val sampleRate: Int, val channels: Int) {
         /** The most bytes that a packet has for each channel: 6144 bits. */
         const val MAX_CHANNEL_BYTES = 768
         private const val OBJECT_TYPE = 2
-        private val RATES = listOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+        private val RATES =
+            listOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
 
         /** The end that FFmpeg writes: a sync extension that says "no SBR". */
         private val NO_SBR = listOf(0x56, 0xe5, 0x00)
@@ -80,7 +81,8 @@ class AdtsBatches(private val track: AacLc, private val trim: Long) {
 
     /** Adds a packet of [size] bytes to a batch with [room] bytes left. Returns the header to write before it. */
     fun add(timeUs: Long, size: Long, room: Int): ByteArray {
-        check(!full && AacLc.HEADER_BYTES + size <= minOf(room, AacLc.MAX_LENGTH)) { "A packet of $size bytes, $room bytes left" }
+        val fits = AacLc.HEADER_BYTES + size <= minOf(room, AacLc.MAX_LENGTH)
+        check(!full && fits) { "A packet of $size bytes, $room bytes left" }
         val frames = kept(packets + 1) - kept(packets)
         packets++
         filling.add(DecodedPacket(timeUs, frames.toInt()))

@@ -73,7 +73,8 @@ internal data class M4a(
 
     private fun decoder(): ByteArray {
         val settings = byteArrayOf(0x40, 0x15) + ByteArray(11) + descriptor(5, config)
-        return box("esds", int32(0), descriptor(3, byteArrayOf(0, 1, 0) + descriptor(4, settings) + descriptor(6, byteArrayOf(2))))
+        val stream = byteArrayOf(0, 1, 0) + descriptor(4, settings) + descriptor(6, byteArrayOf(2))
+        return box("esds", int32(0), descriptor(3, stream))
     }
 
     private fun descriptor(tag: Int, content: ByteArray) = byteArrayOf(tag.toByte(), content.size.toByte()) + content
@@ -94,8 +95,11 @@ internal data class M4a(
         fun int32(vararg values: Int): ByteArray =
             ByteBuffer.allocate(4 * values.size).also { buffer -> values.forEach { buffer.putInt(it) } }.array()
 
-        fun int16(vararg values: Int): ByteArray =
-            ByteBuffer.allocate(2 * values.size).also { buffer -> values.forEach { buffer.putShort(it.toShort()) } }.array()
+        fun int16(vararg values: Int): ByteArray {
+            val buffer = ByteBuffer.allocate(2 * values.size)
+            values.forEach { buffer.putShort(it.toShort()) }
+            return buffer.array()
+        }
     }
 }
 
@@ -116,12 +120,8 @@ internal fun encodeAac(pcm: ShortArray, rate: Int, channels: Int, bitRate: Int, 
         while (!ended) {
             val input = if (fed) -1 else codec.dequeueInputBuffer(0)
             if (input >= 0) {
-                val buffer = requireNotNull(codec.getInputBuffer(input)).order(ByteOrder.LITTLE_ENDIAN)
-                val count = minOf(buffer.remaining() / 2, pcm.size - at)
-                buffer.asShortBuffer().put(pcm, at, count)
+                val count = codec.feed(input, pcm, at, at / channels * 1_000_000L / rate)
                 fed = count == 0
-                val flags = if (fed) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
-                codec.queueInputBuffer(input, 0, count * 2, at / channels * 1_000_000L / rate, flags)
                 at += count
             }
             val output = codec.dequeueOutputBuffer(info, 10_000)
@@ -140,4 +140,16 @@ internal fun encodeAac(pcm: ShortArray, rate: Int, channels: Int, bitRate: Int, 
     }
 }
 
-private fun bytes(buffer: ByteBuffer) = buffer.duplicate().let { copy -> ByteArray(copy.remaining()).also { copy.get(it) } }
+/** Gives the samples from [at] on to the encoder, as many as fit. Returns how many: 0 ends the stream. */
+private fun MediaCodec.feed(input: Int, pcm: ShortArray, at: Int, timeUs: Long): Int {
+    val buffer = requireNotNull(getInputBuffer(input)).order(ByteOrder.LITTLE_ENDIAN)
+    val count = minOf(buffer.remaining() / 2, pcm.size - at)
+    buffer.asShortBuffer().put(pcm, at, count)
+    queueInputBuffer(input, 0, count * 2, timeUs, if (count == 0) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+    return count
+}
+
+private fun bytes(buffer: ByteBuffer): ByteArray {
+    val copy = buffer.duplicate()
+    return ByteArray(copy.remaining()).also { copy.get(it) }
+}

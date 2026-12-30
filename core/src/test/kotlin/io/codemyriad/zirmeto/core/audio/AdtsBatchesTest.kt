@@ -7,7 +7,8 @@ class AdtsBatchesTest {
     @Test fun onlyPlainAacLcIsRead() {
         assertEquals(AacLc(48000, 1), AacLc.parse(bytes(0x11, 0x88)))
         assertEquals(AacLc(44100, 2), AacLc.parse(bytes(0x12, 0x10)))
-        assertEquals("FFmpeg says that there is no SBR", AacLc(16000, 1), AacLc.parse(bytes(0x14, 0x08, 0x56, 0xe5, 0x00)))
+        val ffmpeg = bytes(0x14, 0x08, 0x56, 0xe5, 0x00)
+        assertEquals("FFmpeg says that there is no SBR", AacLc(16000, 1), AacLc.parse(ffmpeg))
         val others = mapOf(
             "empty" to bytes(),
             "one byte" to bytes(0x11),
@@ -54,7 +55,9 @@ class AdtsBatchesTest {
         assertFalse(batches.full)
         assertThrows(IllegalStateException::class.java) { batches.add(16, 94, 100) }
         assertEquals(7, batches.add(16, 93, 100).size)
-        assertThrows("The header has 13 bits for the length", IllegalStateException::class.java) { batches.add(17, 8185, 100_000) }
+        assertThrows("The header has 13 bits for the length", IllegalStateException::class.java) {
+            batches.add(17, 8185, 100_000)
+        }
     }
 
     @Test fun theTrimShortensTheFirstPacketsAfterAStartAndAFlush() {

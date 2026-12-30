@@ -44,12 +44,16 @@ class AacBatchDeviceTest {
     /** Sixteen of these packets need more than the 8192 bytes that the decoder asks for itself. */
     @Test fun stereoAtAHighRate() {
         val speech = encodeAac(speech(44_100, 2), 44_100, 2, 256_000, CodecProfileLevel.AACObjectLC)
-        assertTrue("The packets are too small for this test", speech.packets.sumOf { it.size } / speech.packets.size > 512)
+        val packetBytes = speech.packets.sumOf { it.size } / speech.packets.size
+        assertTrue("The packets are too small for this test", packetBytes > 512)
         batched("stereo", speech.copy(delay = 2112, padding = 960))
     }
 
     /** Without a limit on the packets, 8192 bytes of these would be more than the decoder can hold. */
-    @Test fun aLowRate() = batched("low rate", encodeAac(speech(48_000), 48_000, 1, 32_000, CodecProfileLevel.AACObjectLC))
+    @Test fun aLowRate() {
+        val speech = encodeAac(speech(48_000), 48_000, 1, 32_000, CodecProfileLevel.AACObjectLC)
+        batched("low rate", speech)
+    }
 
     @Test fun aGapInTheTimes() {
         val speech = encodeAac(speech(48_000), 48_000, 1, 96_000, CodecProfileLevel.AACObjectLC)
@@ -67,7 +71,8 @@ class AacBatchDeviceTest {
     }
 
     @Test fun heAacKeepsItsWay() {
-        val speech = encodeAac(speech(48_000), 48_000, 1, 40_000, CodecProfileLevel.AACObjectHE).copy(packetFrames = 2048)
+        val encoded = encodeAac(speech(48_000), 48_000, 1, 40_000, CodecProfileLevel.AACObjectHE)
+        val speech = encoded.copy(packetFrames = 2048)
         compare("HE-AAC", speech, batches = false)
         // The same packets in a track that says plain AAC-LC at the core rate. Only the first packets show the SBR.
         val hidden = speech.copy(config = byteArrayOf(0x13, 0x08), rate = 24_000, packetFrames = 1024)
@@ -77,7 +82,9 @@ class AacBatchDeviceTest {
     @Test fun aResumeFromTwoPlaces() {
         val speech = encodeAac(speech(48_000), 48_000, 1, 126_000, CodecProfileLevel.AACObjectLC)
         for (file in listOf(speech.copy(delay = 1024), speech.copy(delay = 2112, padding = 700))) {
-            for (start in listOf(16_000L * 5, 16_000L * 11 + 4321)) batched("delay ${file.delay}, resume at $start", file, start)
+            for (start in listOf(16_000L * 5, 16_000L * 11 + 4321)) {
+                batched("delay ${file.delay}, resume at $start", file, start)
+            }
         }
     }
 
@@ -102,7 +109,8 @@ class AacBatchDeviceTest {
         val file = File(context.cacheDir, "aac-batches.m4a")
         try {
             file.writeBytes(audio.bytes())
-            if (google) assertEquals("$name: the delay and the padding that Android reads", audio.delay to audio.padding, trim(file))
+            val trim = audio.delay to audio.padding
+            if (google) assertEquals("$name: the delay and the padding that Android reads", trim, trim(file))
             return compare(name, file, start, false, batches)
         } finally {
             file.delete()
@@ -122,7 +130,13 @@ class AacBatchDeviceTest {
     }
 
     /** [batches]: whether Google's decoder must get batches for this file, at least at first. */
-    private fun compare(name: String, file: File, start: Long, included: Boolean, batches: Boolean): Pair<CodecUse, CodecUse> {
+    private fun compare(
+        name: String,
+        file: File,
+        start: Long,
+        included: Boolean,
+        batches: Boolean,
+    ): Pair<CodecUse, CodecUse> {
         val single = Reading(file, start, included, batched = false)
         val batched = Reading(file, start, included, batched = true)
         val api = Build.VERSION.SDK_INT
