@@ -16,7 +16,9 @@ import io.codemyriad.zirmeto.core.audio.DecodedPacket
 import io.codemyriad.zirmeto.core.audio.DecoderResampler
 import io.codemyriad.zirmeto.core.audio.FlacStructure
 import io.codemyriad.zirmeto.core.audio.Limits
+import io.codemyriad.zirmeto.core.audio.Mp3Batches
 import io.codemyriad.zirmeto.core.audio.Mp3Gapless
+import io.codemyriad.zirmeto.core.audio.PacketBatches
 import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.audio.PcmBuilder
 import io.codemyriad.zirmeto.core.audio.ReadPosition
@@ -36,8 +38,9 @@ import java.nio.ByteOrder
  * with regular page times, go to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
  * With [Options.platformOnly] MediaCodec reads those too: device tests compare the two.
  *
- * Google's AAC decoder gets several packets in one buffer if [Options.batchAac] is set ([AdtsBatches]). The samples are the
- * same, and the exchange with the decoder's process is much shorter. [onCodecUse] tells how a file was read.
+ * Google's AAC and MP3 decoders can get several packets per buffer ([PacketBatches]). The options
+ * [Options.batchAac] and [Options.batchMp3] enable each format separately. [onCodecUse] reports the
+ * decoder and the number of buffers it used.
  */
 class AudioDecoder(
     private val resolver: ContentResolver,
@@ -50,6 +53,7 @@ class AudioDecoder(
     /** Compare each faster path with the previous reader, without changing how the job resamples the audio. */
     data class Options(
         val batchAac: Boolean = BATCH_AAC,
+        val batchMp3: Boolean = BATCH_MP3,
         val platformOnly: Boolean = false,
     )
 
@@ -179,11 +183,11 @@ class AudioDecoder(
                 // at a seek must not trim that delay a second time from the middle of the recording.
                 format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             }
-            var batches = if (options.batchAac) aacBatches(codec.name, format) else null
+            var batches = batchesFor(codec.name, format)
             if (batches != null) {
-                format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
+                if (batches is AdtsBatches) format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
                 // Android uses a size above the decoder's own, and ignores a smaller one.
-                val packetBytes = number(format, MediaFormat.KEY_MAX_INPUT_SIZE)
+                val packetBytes = format.number(MediaFormat.KEY_MAX_INPUT_SIZE)
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(batches.bufferBytes, packetBytes))
             }
             val codecUse = CodecUse(codec.name, batched = batches != null)
@@ -347,7 +351,7 @@ class AudioDecoder(
                     if (startSample > 0 && !included) extractor.seekTo(seekUs(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     codec = MediaCodec.createDecoderByType(mime)
                     decoder = codec
-                    format.setInteger(MediaFormat.KEY_IS_ADTS, 0)
+                    if (format.containsKey(MediaFormat.KEY_IS_ADTS)) format.setInteger(MediaFormat.KEY_IS_ADTS, 0)
                     sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -371,37 +375,31 @@ class AudioDecoder(
     }
 
     /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
-    private fun aacBatches(codec: String, format: MediaFormat): AdtsBatches? {
-        val takesBatches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec == BATCH_DECODER
-        // Packets that have ADTS headers in the file keep the way they have.
-        if (!takesBatches || format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
-        val track = format.getByteBuffer("csd-0")?.duplicate()
-            ?.let { config -> AacLc.parse(ByteArray(config.remaining()).also { config.get(it) }) }
-            ?.takeIf { it.sampleRate == number(format, MediaFormat.KEY_SAMPLE_RATE) }
-            ?.takeIf { it.channels == number(format, MediaFormat.KEY_CHANNEL_COUNT) }
-        val delay = number(format, "encoder-delay")
-        val padding = number(format, "encoder-padding")
-        return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
+    private fun batchesFor(codec: String, format: MediaFormat): PacketBatches? = when {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> null
+        options.batchAac && codec == AAC_BATCH_DECODER -> aacBatches(format)
+        options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
+        else -> null
     }
-
-    private fun number(format: MediaFormat, key: String) = if (format.containsKey(key)) format.getInteger(key) else 0
 
     private fun giveUpBatches(error: IllegalStateException, possible: Boolean) {
         if (!possible) throw error
-        Log.w("Zirmeto", "The AAC decoder did not take the batches (${error.message}); reading one packet at a time")
+        Log.w("Zirmeto", "The decoder did not take the batches (${error.message}); reading one packet at a time")
     }
 
     /** Moves the next packets of [extractor] into [buffer]. Returns their bytes, or -1 at the end of the file. */
-    private fun fill(buffer: ByteBuffer, batches: AdtsBatches, extractor: MediaExtractor): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1 // aacBatches() gives no batches there.
+    private fun fill(buffer: ByteBuffer, batches: PacketBatches, extractor: MediaExtractor): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1 // batchesFor() gives no batches there.
         var used = 0
         while (!batches.full && extractor.sampleSize >= 0) {
-            val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used)
+            val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used) ?: break
             buffer.clear()
             buffer.position(used)
             buffer.put(header)
             used += header.size
-            used += extractor.readSampleData(buffer, used)
+            val size = extractor.readSampleData(buffer, used)
+            batches.inspect(buffer, used, size)
+            used += size
             extractor.advance()
         }
         batches.close()
@@ -415,9 +413,39 @@ class AudioDecoder(
         const val BATCH_AAC = true
 
         /** Google's decoder from Android 11 on. It decodes every ADTS frame in a buffer; others may stop after one. */
-        const val BATCH_DECODER = "c2.android.aac.decoder"
+        const val AAC_BATCH_DECODER = "c2.android.aac.decoder"
+
+        /** False sends every MP3 packet to the decoder in its own buffer again. */
+        const val BATCH_MP3 = true
+
+        /** On Android 12 and up this decoder reads every MP3 frame in a buffer. Others may stop after one. */
+        const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
     }
 }
+
+private fun aacBatches(format: MediaFormat): AdtsBatches? {
+    // Packets that have ADTS headers in the file keep the way they have.
+    if (format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
+    val track = format.getByteBuffer("csd-0")?.duplicate()
+        ?.let { config -> AacLc.parse(ByteArray(config.remaining()).also { config.get(it) }) }
+        ?.takeIf { it.sampleRate == format.number(MediaFormat.KEY_SAMPLE_RATE) }
+        ?.takeIf { it.channels == format.number(MediaFormat.KEY_CHANNEL_COUNT) }
+    val delay = format.number("encoder-delay")
+    val padding = format.number("encoder-padding")
+    return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
+}
+
+private fun mp3Batches(format: MediaFormat): Mp3Batches? {
+    // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
+    val trimmed = format.number("encoder-delay") != 0 || format.number("encoder-padding") != 0
+    val rate = format.number(MediaFormat.KEY_SAMPLE_RATE)
+    val channels = format.number(MediaFormat.KEY_CHANNEL_COUNT)
+    return if (!trimmed && Mp3Batches.takes(rate, channels)) Mp3Batches(rate, channels) else null
+}
+
+private fun MediaFormat.number(key: String) = if (containsKey(key)) getInteger(key) else 0
 
 /** How MediaCodec read a file: buffers with audio, and [replays] of the file after batches that did not work. */
 class CodecUse(val decoder: String, val batched: Boolean) {

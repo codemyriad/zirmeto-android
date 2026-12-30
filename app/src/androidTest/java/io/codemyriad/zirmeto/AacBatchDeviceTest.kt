@@ -1,28 +1,21 @@
 package io.codemyriad.zirmeto
 
-import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
-import android.os.Process
 import android.util.Log
 import io.codemyriad.zirmeto.background.Background
 import io.codemyriad.zirmeto.core.audio.AacLc
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
 import io.codemyriad.zirmeto.engine.decode.CodecUse
 import io.codemyriad.zirmeto.test.CiSmoke
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.security.MessageDigest
 
 /** AAC packets in batches give the same 16 kHz samples as one packet in each buffer, bit for bit. */
 @CiSmoke
@@ -73,27 +66,8 @@ class AacBatchDeviceTest {
     /** The new decoder first gives audio that was passed on already. A stop must not wait for the end of that. */
     @Test fun aStopWhileADamagedFileIsReadAgain() {
         if (!google) return
-        val file = File(context.cacheDir, "aac-stop.m4a")
-        try {
-            file.writeBytes(damaged().bytes())
-            val options = AudioDecoder.Options(batchAac = false)
-            val single = AudioDecoder(context.contentResolver, context.cacheDir, options = options)
-            val whole = single.decode(Uri.fromFile(file)).samples
-            var heard = 0
-            assertThrows(Stopped::class.java) {
-                AudioDecoder(context.contentResolver, context.cacheDir).stream(Uri.fromFile(file), { block, count ->
-                    if (count == 0) throw Stopped()
-                    assertArrayEquals(whole.copyOfRange(heard, heard + count), block.copyOf(count), 0f)
-                    heard += count
-                })
-            }
-            assertTrue("Stopped after $heard of ${whole.size} samples", heard in 1 until whole.size)
-        } finally {
-            file.delete()
-        }
+        assertStopsOnReplay("aac-stop.m4a", damaged().bytes())
     }
-
-    private class Stopped : RuntimeException()
 
     private fun damaged(): M4a {
         val speech = encodeAac(speech(48_000), 48_000, 1, 96_000, CodecProfileLevel.AACObjectLC).copy(delay = 1024)
@@ -171,12 +145,12 @@ class AacBatchDeviceTest {
         included: Boolean,
         batches: Boolean,
     ): Pair<CodecUse, CodecUse> {
-        val single = Reading(file, start, included, batched = false)
-        val batched = Reading(file, start, included, batched = true)
+        val single = reading(file, start, included, batched = false)
+        val batched = reading(file, start, included, batched = true)
         val api = Build.VERSION.SDK_INT
         Log.i("ZirmetoCompatibility", "API $api, AAC, $name, one packet in a buffer: $single")
         Log.i("ZirmetoCompatibility", "API $api, AAC, $name, batches allowed: $batched")
-        if (Build.HARDWARE in EMULATORS && api >= Build.VERSION_CODES.R) {
+        if (onEmulator && api >= Build.VERSION_CODES.R) {
             assertTrue("The emulator has ${single.codec.decoder}, so nothing would be tested", google)
         }
         assertFalse(single.codec.batched)
@@ -187,43 +161,13 @@ class AacBatchDeviceTest {
         return single.codec to batched.codec
     }
 
+    private fun reading(file: File, start: Long, included: Boolean, batched: Boolean) = CodecReading(file, start) {
+        val options = AudioDecoder.Options(batchAac = batched)
+        AudioDecoder(context.contentResolver, context.cacheDir, included, options, onCodecUse = it)
+    }
+
     /** Whether this device has the decoder that gets batches. */
-    private val google by lazy {
-        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        try {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec.name == "c2.android.aac.decoder"
-        } finally {
-            codec.release()
-        }
-    }
-
-    private inner class Reading(file: File, start: Long, included: Boolean, batched: Boolean) {
-        lateinit var codec: CodecUse
-        var samples = 0L
-        val cpuMs: Long
-        val sha: String
-
-        init {
-            val sum = MessageDigest.getInstance("SHA-256")
-            val before = Process.getElapsedCpuTime()
-            val options = AudioDecoder.Options(batchAac = batched)
-            AudioDecoder(context.contentResolver, context.cacheDir, included, options) { codec = it }.stream(
-                Uri.fromFile(file),
-                { block, count ->
-                    val bytes = ByteBuffer.allocate(count * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-                    bytes.asFloatBuffer().put(block, 0, count)
-                    sum.update(bytes.array())
-                    samples += count
-                },
-                start,
-            )
-            cpuMs = Process.getElapsedCpuTime() - before
-            sha = sum.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
-        }
-
-        override fun toString() = "${codec.decoder}, batches ${codec.batched}, replays ${codec.replays}, " +
-            "buffers in ${codec.inputBuffers} and out ${codec.outputBuffers}, app CPU $cpuMs ms, $samples samples, SHA-256 $sha"
-    }
+    private val google by lazy { takesBatches(MediaFormat.MIMETYPE_AUDIO_AAC, "c2.android.aac.decoder") }
 
     /** The FLEURS clip (16 s) at [rate]. The second of two channels is quieter and 10 ms later. */
     private fun speech(rate: Int, channels: Int = 1): ShortArray {
@@ -246,6 +190,5 @@ class AacBatchDeviceTest {
     private companion object {
         /** The seventh packet of its batch. */
         const val IN_A_BATCH = 20 * 16 + 6
-        val EMULATORS = setOf("ranchu", "goldfish")
     }
 }

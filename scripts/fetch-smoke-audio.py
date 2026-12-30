@@ -36,7 +36,9 @@ metadata = {
     "reference": row[2], "license": "CC-BY-4.0", "attribution": "Google FLEURS contributors (https://huggingface.co/datasets/google/fleurs)",
     "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
     "modifications": "Extracted from dev.tar.gz and converted with ffmpeg to 16 kHz mono PCM16 WAV, "
-    "AAC (M4A), MP3, native FLAC and Opus for decoder checks. Nothing was cut or edited.",
+    "AAC (M4A), MP3, native FLAC and Opus for decoder checks. Nothing was cut or edited, except in two short MP3 "
+    "files: the first 2 s in 44.1 kHz stereo at 320 kbit/s, with a second channel that is quieter and 10 ms later, "
+    "and the first 4 s in 44.1 kHz mono at a variable bit rate.",
 }
 for suffix, options in {
     "flac": ["-c:a", "flac"],
@@ -54,6 +56,17 @@ for suffix, options in {
         subprocess.run(command, check=True)
     elif completed.returncode:
         raise subprocess.CalledProcessError(completed.returncode, command)
+# Two short MP3 files with other kinds of frames, for Mp3BatchDeviceTest.
+second_channel = "aresample=44100,pan=stereo|c0=c0|c1=0.6*c0,adelay=0|10"
+for suffix, seconds, options in [
+    ("320k.mp3", "2", ["-af", second_channel, "-b:a", "320k"]),
+    ("vbr.mp3", "4", ["-ar", "44100", "-q:a", "4"]),
+]:
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-t", seconds, "-i", str(ASSETS / f"{NAME}.wav"), *options]
+        + ["-c:a", "libmp3lame", "-threads", "1", "-map_metadata", "-1", str(ASSETS / f"{NAME}.{suffix}")],
+        check=True,
+    )
 metadata["files"] = {
     path.name: hashlib.sha256(path.read_bytes()).hexdigest()
     for path in sorted(ASSETS.glob(f"{NAME}.*"))

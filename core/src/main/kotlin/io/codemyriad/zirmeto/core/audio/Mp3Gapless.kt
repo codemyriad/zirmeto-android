@@ -1,4 +1,4 @@
-// The numbers are the byte layout of the MPEG audio frame header, the Xing/Info tag and the LAME extension.
+// The numbers are the byte layout of the ID3 tag, the Xing/Info tag and the LAME extension.
 @file:Suppress("MagicNumber")
 
 package io.codemyriad.zirmeto.core.audio
@@ -61,35 +61,16 @@ data class Mp3Gapless(
          * count, or has no LAME extension.
          */
         fun parse(bytes: ByteArray): Mp3Gapless? {
-            val frame = (0..bytes.size - 4).firstNotNullOfOrNull { header(bytes, it) }
-            val xing = frame?.let { xing(bytes, it.tag) }
-            val lame = xing?.let { lame(bytes, it.second) }
-            if (frame == null || xing == null || lame == null) return null
-            return Mp3Gapless(frame.sampleRate, frame.samplesPerFrame, xing.first, lame.first, lame.second)
-                .takeIf { it.samples > 0 }
-        }
-
-        /** A Layer III frame header: [tag] is where a Xing or Info tag starts, after the side information. */
-        private class Header(val sampleRate: Int, val samplesPerFrame: Int, val tag: Int)
-
-        /** The Layer III frame header at [at], or null when there is none. */
-        private fun header(bytes: ByteArray, at: Int): Header? {
-            val b1 = bytes[at + 1].toInt() and 0xff
-            val b2 = bytes[at + 2].toInt() and 0xff
-            val version = (b1 shr 3) and 3 // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5, 1: reserved
-            val rateIndex = (b2 shr 2) and 3
-            val sync = bytes[at].toInt() and 0xff == 0xff && b1 and 0xe0 == 0xe0
-            val layer3 = (b1 shr 1) and 3 == 1 && version != 1
-            val rates = b2 shr 4 in 1..14 && rateIndex != 3
-            if (!(sync && layer3 && rates)) return null
-            val mpeg1 = version == 3
-            val mono = (bytes[at + 3].toInt() and 0xff) shr 6 == 3
-            val sideInfo = when {
-                mpeg1 -> if (mono) 17 else 32
-                else -> if (mono) 9 else 17
+            val found = (0..bytes.size - Mp3Frame.HEADER_BYTES).firstNotNullOfOrNull { at ->
+                Mp3Frame.parse(bytes, at)?.let { at to it }
             }
-            val sampleRate = intArrayOf(44100, 48000, 32000)[rateIndex] shr (3 - version).coerceAtMost(2)
-            return Header(sampleRate, if (mpeg1) 1152 else 576, at + 4 + sideInfo)
+            // A Xing or Info tag starts after the side information.
+            val xing = found?.let { (at, frame) -> xing(bytes, at + Mp3Frame.HEADER_BYTES + frame.sideInfoBytes) }
+            val lame = xing?.let { lame(bytes, it.second) }
+            if (found == null || xing == null || lame == null) return null
+            val sampleRate = found.second.sampleRate
+            return Mp3Gapless(sampleRate, Mp3Frame.samplesPerFrame(sampleRate), xing.first, lame.first, lame.second)
+                .takeIf { it.samples > 0 }
         }
 
         /** The frame count of the Xing or Info tag at [at] and the offset after its fields, or null. */
