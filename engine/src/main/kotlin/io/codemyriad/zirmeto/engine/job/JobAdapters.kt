@@ -21,7 +21,6 @@ import io.codemyriad.zirmeto.engine.asr.ParakeetDecoder
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
 import io.codemyriad.zirmeto.engine.cohere.CohereDecoder
 import io.codemyriad.zirmeto.engine.cohere.CohereFinalRecognizer
-import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.FrameProbabilityVad
 import io.codemyriad.zirmeto.engine.cohere.SileroFrameVad
 import io.codemyriad.zirmeto.engine.cohere.TranscribeNative
@@ -82,7 +81,6 @@ class CohereRecognizers(
         val resolved = vadPath ?: throw UserFacingException(Failure.MODEL, "Silero VAD is required for Cohere")
         SileroFrameVad(resolved)
     },
-    private val replay: CohereReplay? = null,
     private val scratchDir: File? = null,
     private val style: TranscriptStyle = TranscriptStyle.CLEAN,
     private val mayDecodeAhead: (() -> Boolean)? = null,
@@ -121,7 +119,6 @@ class CohereRecognizers(
             cache = segments,
             pcmScratch = scratch,
             restored = restored,
-            replay = replay,
         )
     }
 }

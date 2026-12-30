@@ -62,9 +62,8 @@ class TranscriptionJobFactory(private val graph: AppGraph) : ProcessingJobFactor
         } catch (error: IllegalArgumentException) {
             throw UserFacingException(Failure.INCLUDED_UNAVAILABLE).apply { initCause(error) }
         }
-        val source = catalogue.jobStorage.audioFile(noteId)
         val style = styleFor(identity)
-        val engines = graph.jobEngines(model, source, catalogue.jobStorage.whistleSegmentCache(noteId), style = style)
+        val engines = graph.jobEngines(model, catalogue.jobStorage.whistleSegmentCache(noteId), style = style)
         val choices = graph.settings.speakerChoices.first()
         val job = TranscriptionJob(
             noteId,

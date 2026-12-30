@@ -18,10 +18,8 @@ import io.codemyriad.zirmeto.core.models.ModelDescriptor
 import io.codemyriad.zirmeto.core.models.TranscriptStyle
 import io.codemyriad.zirmeto.core.requireUser
 import io.codemyriad.zirmeto.engine.asr.ParakeetFiles
-import io.codemyriad.zirmeto.engine.cohere.CohereReplay
 import io.codemyriad.zirmeto.engine.cohere.TranscribeRuntime
 import io.codemyriad.zirmeto.engine.decode.AudioDecoder
-import io.codemyriad.zirmeto.engine.decode.OpusImport
 import io.codemyriad.zirmeto.engine.job.AudioSource
 import io.codemyriad.zirmeto.engine.job.CohereRecognizers
 import io.codemyriad.zirmeto.engine.job.DecoderAudioSource
@@ -29,7 +27,6 @@ import io.codemyriad.zirmeto.engine.job.JobEngines
 import io.codemyriad.zirmeto.engine.job.JobEnvironment
 import io.codemyriad.zirmeto.engine.job.OpusEncoders
 import io.codemyriad.zirmeto.engine.job.ParakeetRecognizers
-import io.codemyriad.zirmeto.engine.job.RecognitionCheckpointMismatch
 import io.codemyriad.zirmeto.engine.job.RecordingPrintCache
 import io.codemyriad.zirmeto.engine.job.SortformerDiarizers
 import io.codemyriad.zirmeto.engine.job.VoiceprintPrints
@@ -80,7 +77,6 @@ object InstalledEngines {
     fun cohere(
         modelRoot: File,
         check: (ModelDescriptor) -> Unit,
-        replay: CohereReplay? = null,
         scratchDir: File? = null,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
         context: Context? = null,
@@ -105,7 +101,6 @@ object InstalledEngines {
             detector = { detector(modelRoot, check) },
             warn = { message -> Log.w(TAG, message) },
             cache = { recording -> cohereSegmentCache(scratchDir, style, recording) },
-            replay = replay,
             scratchDir = scratchDir,
         )
     }
@@ -121,7 +116,6 @@ object InstalledEngines {
         engines: JobEngines,
         modelRoot: File,
         check: (ModelDescriptor) -> Unit,
-        audioFile: File? = null,
         scratchDir: File? = null,
         audio: AudioSource = engines.audio,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
@@ -131,12 +125,6 @@ object InstalledEngines {
             style = style,
             modelRoot = modelRoot,
             check = check,
-            replay = audioFile?.let { file ->
-                CohereReplay { startSample, endSample, sink, onProgress, nativeOpusImport ->
-                    val source = audio.withOpusImport(OpusImport(nativeOpusImport))
-                    replayPrefix(source, file, startSample, endSample, sink, onProgress)
-                }
-            },
             scratchDir = scratchDir,
         ),
         diarizers = engines.diarizers,
@@ -260,39 +248,3 @@ internal fun cohereSegmentCache(
     ?.takeIf { recording || it.isDirectory }
     ?.let { FileCohereRawCache(it, recording, style) }
     ?: CohereRawCache.Empty
-
-@Suppress("LongParameterList")
-internal fun replayPrefix(
-    source: AudioSource,
-    file: File,
-    startSample: Long,
-    endSample: Long,
-    sink: (FloatArray, Int) -> Unit,
-    onProgress: (Long, Long?) -> Unit = { _, _ -> },
-) {
-    require(startSample >= 0L && endSample >= startSample) {
-        "Invalid Cohere replay range [$startSample, $endSample)"
-    }
-    var remaining = endSample - startSample
-    if (remaining == 0L) return
-    try {
-        source.stream(
-            file,
-            startSample,
-            { block, count ->
-                val size = minOf(remaining, count.toLong()).toInt()
-                if (size > 0) {
-                    sink(block, size)
-                    remaining -= size
-                }
-                if (remaining == 0L) throw PrefixComplete()
-            },
-            onProgress,
-        )
-    } catch (_: PrefixComplete) {
-        // Reached the saved sample boundary.
-    }
-    if (remaining != 0L) throw RecognitionCheckpointMismatch("Source ended before saved Cohere progress")
-}
-
-private class PrefixComplete : RuntimeException()

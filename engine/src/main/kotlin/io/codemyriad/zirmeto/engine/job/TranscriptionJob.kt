@@ -458,7 +458,6 @@ class TranscriptionJob(
                 checkActive()
                 if (stopReason.get() != null) throw ProcessingPaused()
             },
-            onReading = { readMs, totalMs -> reportReading(run, readMs, totalMs) },
             onChunk = { chunk, startMs, words -> onWindow(run, chunk, startMs, words) },
             onStage = { startMs, endMs, loading ->
                 checkActive()
@@ -489,25 +488,36 @@ class TranscriptionJob(
         val startSample = run.resumed?.positionSamples ?: 0L
         var skippingPrefix = startSample > 0L
         checkPrefixSkipActive(skippingPrefix)
-        return engines.audio.withOpusImport(run.opusImport).stream(
+        val replay = recognizer.replay
+        val accept: (FloatArray, Int) -> Unit = { samples, count ->
+            if (count > 0) skippingPrefix = false
+            acceptAudio(run, recognizer, samples, count)
+        }
+        val duration = engines.audio.withOpusImport(run.opusImport).stream(
             run.prepared.audioFile,
-            startSample,
+            replay?.startFor(startSample) ?: startSample,
             { samples, count ->
-                if (count > 0) skippingPrefix = false
                 checkActive()
-                run.encoder?.let { writing { it.accept(samples, count) } }
-                // It uses work files, and can recognize and find speakers here: only the read itself gives OPEN.
-                writing { recognizer.accept(samples, count) }
-                val stopping = stopReason.get() != null
-                // No checkpoint before the first window is done: a stop then leaves none ("Paused before any words").
-                val progressed = recognizer.doneMs > maxOf(run.previousSaved, 0L)
-                if (progressed || (stopping && recognizer.doneMs > 0L)) saveCheckpoint(run, recognizer)
-                if (stopping) throw ProcessingPaused()
+                writing {
+                    if (replay == null) accept(samples, count) else replay.accept(samples, count, accept)
+                }
             },
         ) { readMs, totalMs ->
             checkPrefixSkipActive(skippingPrefix)
             reportReading(run, readMs, totalMs, recognizer)
         }
+        replay?.requireComplete()
+        return duration
+    }
+
+    private fun acceptAudio(run: Run, recognizer: Recognizer, samples: FloatArray, count: Int) {
+        run.encoder?.accept(samples, count)
+        recognizer.accept(samples, count)
+        val stopping = stopReason.get() != null
+        // No checkpoint before the first window is done: a stop then leaves none ("Paused before any words").
+        val progressed = recognizer.doneMs > maxOf(run.previousSaved, 0L)
+        if (progressed || (stopping && recognizer.doneMs > 0L)) saveCheckpoint(run, recognizer)
+        if (stopping) throw ProcessingPaused()
     }
 
     private fun checkPrefixSkipActive(skippingPrefix: Boolean) {
@@ -515,17 +525,17 @@ class TranscriptionJob(
         if (skippingPrefix && stopReason.get() != null) throw ProcessingPaused()
     }
 
-    private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer? = null) {
+    private fun reportReading(run: Run, readMs: Long, totalMs: Long?, recognizer: Recognizer) {
         checkActive()
         totalMs?.let {
             requireUser(it <= env.maxDurationMs, Failure.LONG)
-            recognizer?.totalMs = it
+            recognizer.totalMs = it
         }
         val now = env.nanoTime()
         if (now - run.lastReading >= READING_INTERVAL_NS) {
             run.lastReading = now
             val knownTotal = totalMs
-                ?: recognizer?.totalMs?.takeIf { it > 0 }
+                ?: recognizer.totalMs.takeIf { it > 0 }
                 ?: run.initialTotalMs.takeIf { it > 0 }
             emit(JobEvent.Reading(readMs, knownTotal))
         }

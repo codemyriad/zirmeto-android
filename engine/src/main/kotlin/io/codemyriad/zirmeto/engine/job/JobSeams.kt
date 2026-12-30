@@ -30,8 +30,11 @@ interface Recognizer : AutoCloseable {
     /** Milliseconds spent in recognition, the restored amount included (`x-inferenceMs`). */
     val inferenceMs: Long
 
-    /** Samples accepted so far, the restored ones included: where a resumed decoder starts. */
+    /** Samples accepted so far, including restored ones. After [replay], new audio starts here. */
     val positionSamples: Long
+
+    /** The part of an unfinished recognition job to reconstruct before accepting new audio. */
+    val replay: AudioReplay? get() = null
 
     /** Recording time covered by decoded windows. */
     val doneMs: Long
@@ -65,7 +68,6 @@ interface Recognizer : AutoCloseable {
         val onStage: (Long, Long, Boolean) -> Unit,
         val onProgress: (Parakeet.Progress) -> Unit,
         val checkReplayActive: () -> Unit = {},
-        val onReading: (Long, Long?) -> Unit = { _, _ -> },
         val onCheckpoint: () -> Unit = {},
         // A finished recording offers its track before the first onChunk. Live audio has no look-ahead to offer.
         val onTrack: (SpeechTrack) -> Unit = {},

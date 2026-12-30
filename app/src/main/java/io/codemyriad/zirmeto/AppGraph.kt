@@ -318,7 +318,6 @@ class AppGraph(context: Context, val config: Config) {
 
     suspend fun jobEngines(
         model: SpeechModel,
-        file: java.io.File,
         segmentCacheFile: java.io.File? = null,
         precompute: Boolean = false,
         style: TranscriptStyle = TranscriptStyle.CLEAN,
@@ -332,7 +331,6 @@ class AppGraph(context: Context, val config: Config) {
                 engines = engines,
                 modelRoot = paths.modelRoot,
                 check = ::checkModel,
-                audioFile = file,
                 scratchDir = segmentCacheFile?.parentFile?.takeIf { it.isDirectory || it.mkdirs() },
                 // Stage 1 canonical PCM: decode from the origin through the desktop 48 kHz FIR, as Whistle does.
                 audio = DecoderAudioSource(AudioDecoder(app.contentResolver, paths.cache, included = true)),
@@ -996,7 +994,6 @@ class AppGraph(context: Context, val config: Config) {
         val stagingDir = RecorderLivePrecomputeStore.stagingDirFor(partFile)
         val workerEngines = jobEngines(
             model,
-            partFile,
             File(stagingDir, RecorderLivePrecomputeStore.WORK_WHISTLE_SEGMENTS),
             precompute = true,
         )
@@ -1143,7 +1140,6 @@ class AppGraph(context: Context, val config: Config) {
         val model = settings.speechModel.first()?.takeIf { it == SpeechModel.COHERE_NANO } ?: speech.selected()
         val engines = jobEngines(
             model,
-            audioFile,
             catalogue.jobStorage.whistleSegmentCache(noteId),
             precompute = true,
             style = settings.jobStyle(noteId),

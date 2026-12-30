@@ -278,7 +278,7 @@ class CohereRecognizersTest {
         val results = listOf<(() -> Boolean)?>(null, { false }).map { mayDecodeAhead ->
             val runtime = FakeTranscribe()
             chunks.clear()
-            val transcript = whileReading(runtime, audio, mayDecodeAhead).open(null, callbacks).use {
+            val transcript = whileReading(runtime, mayDecodeAhead).open(null, callbacks).use {
                 feed(it, audio)
                 it.finish(100_000)
             }
@@ -292,7 +292,7 @@ class CohereRecognizersTest {
     fun everyCheckpointOfAnOverlappedReadResumesWithoutRepeatingAPhrase() {
         val audio = FloatArray(100 * RATE) { (it % 397) / 512f }
         val before = FakeTranscribe()
-        val expected = whileReading(before, audio, null).open(null, callbacks).use {
+        val expected = whileReading(before, null).open(null, callbacks).use {
             feed(it, audio)
             it.finish(100_000)
         }
@@ -313,7 +313,7 @@ class CohereRecognizersTest {
             },
         )
         val runtime = FakeTranscribe(onRun = second::countDown)
-        val overlapped = whileReading(runtime, audio) { true }.open(null, saving).use {
+        val overlapped = whileReading(runtime) { true }.open(null, saving).use {
             open = it
             feed(it, audio, until = GATE)
             // The decoder takes the second phrase only when it is done with the first.
@@ -333,7 +333,8 @@ class CohereRecognizersTest {
 
         for (state in saved) {
             val rest = FakeTranscribe()
-            val resumed = whileReading(rest, audio) { true }.open(state, callbacks).use {
+            val resumed = whileReading(rest) { true }.open(state, callbacks).use {
+                replay(it, audio)
                 feed(it, audio, it.positionSamples.toInt())
                 it.finish(100_000)
             }
@@ -342,10 +343,16 @@ class CohereRecognizersTest {
         }
     }
 
-    /** Recognizers for [audio] that may start before it has been read, unless [mayDecodeAhead] is null. */
+    private fun replay(recognizer: Recognizer, audio: FloatArray, ranges: MutableList<Pair<Long, Long>>? = null) {
+        val replay = recognizer.replay ?: return
+        ranges?.add(replay.startSample to replay.endSample)
+        val slice = audio.copyOfRange(replay.startSample.toInt(), replay.endSample.toInt())
+        replay.accept(slice, slice.size, recognizer::accept)
+    }
+
+    /** Recognizers that may start before the whole file has been read, unless [mayDecodeAhead] is null. */
     private fun whileReading(
         runtime: FakeTranscribe,
-        audio: FloatArray,
         mayDecodeAhead: (() -> Boolean)?,
     ): CohereRecognizers {
         val path = folder.newFile().absolutePath
@@ -355,10 +362,6 @@ class CohereRecognizersTest {
             runtime = runtime,
             expectedModelSha256 = null,
             openVad = { alwaysSpeechVad() },
-            replay = CohereReplay { start, end, sink, _, _ ->
-                val slice = audio.copyOfRange(start.toInt(), end.toInt())
-                sink(slice, slice.size)
-            },
             mayDecodeAhead = mayDecodeAhead,
         )
     }
@@ -474,7 +477,6 @@ class CohereRecognizersTest {
     @Test fun aResumeHearsOnlyTheAudioAfterTheLastClosedSpan() {
         var heard = 0
         val replayRanges = mutableListOf<Pair<Long, Long>>()
-        val readingEvents = mutableListOf<Pair<Long, Long?>>()
         val audio = FloatArray(70 * RATE) { (0.3 * sin(it / 50.0) * sin(it / 40_000.0)).toFloat() }
         val factory = CohereRecognizers(
             model = { folder.newFile().absolutePath },
@@ -482,22 +484,16 @@ class CohereRecognizersTest {
             runtime = FakeTranscribe(),
             expectedModelSha256 = null,
             openVad = { RememberingVad { heard += it } },
-            replay = CohereReplay { start, end, sink, onProgress, _ ->
-                replayRanges += start to end
-                onProgress(end * 1000L / RATE, audio.size * 1000L / RATE)
-                val slice = audio.copyOfRange(start.toInt(), end.toInt())
-                sink(slice, slice.size)
-            },
         )
         val tracks = mutableListOf<SpeechTrack>()
         val following = Recognizer.Callbacks(
             onChunk = callbacks.onChunk,
             onStage = callbacks.onStage,
             onProgress = callbacks.onProgress,
-            onReading = { readMs, totalMs -> readingEvents += readMs to totalMs },
             onTrack = tracks::add,
         )
         fun finished(from: RecognitionState?): Transcript = factory.open(from, following).use {
+            replay(it, audio, replayRanges)
             val start = it.positionSamples.toInt()
             it.accept(audio.copyOfRange(start, audio.size), audio.size - start)
             it.finish(audio.size * 1000L / RATE)
@@ -529,11 +525,9 @@ class CohereRecognizersTest {
         )
         heard = 0
         replayRanges.clear()
-        readingEvents.clear()
         assertEquals(whole, finished(later))
         assertEquals((audio.size - gate.samples).toInt() / 512, heard)
         assertEquals(listOf(gate.samples to gate.samples + 9000), replayRanges)
-        assertEquals(listOf((gate.samples + 9000) * 1000L / RATE to 70_000L), readingEvents)
 
         // Another detector cannot continue from this state: everything is heard again, with the same result.
         val other = SpeechGateState(gate.samples, gate.groups, gate.filter, gate.detector, "other")
@@ -558,12 +552,6 @@ class CohereRecognizersTest {
             expectedModelSha256 = null,
             openVad = { RememberingVad { heard += it } },
             mayDecodeAhead = if (overlap) ({ true }) else null,
-            replay = CohereReplay { start, end, sink, _, nativeOpus ->
-                assertEquals(native, nativeOpus)
-                ranges += start to end
-                val slice = audio.copyOfRange(start.toInt(), end.toInt())
-                sink(slice, slice.size)
-            },
         )
         val states = mutableListOf<RecognitionState>()
         val tracks = mutableListOf<SpeechTrack>()
@@ -581,6 +569,8 @@ class CohereRecognizersTest {
             onTrack = tracks::add,
         )
         fun complete(from: RecognitionState?) = factory.open(from, saving).use {
+            if (from != null) assertEquals(native, from.nativeOpusImport)
+            replay(it, audio, ranges)
             job = it
             feed(it, audio, it.positionSamples.toInt())
             it.finish(audio.size * 1000L / RATE)
