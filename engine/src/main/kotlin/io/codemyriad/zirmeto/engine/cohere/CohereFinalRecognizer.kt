@@ -82,13 +82,14 @@ class CohereFinalRecognizer(
         PcmFile(pcmScratch ?: File.createTempFile("zirmeto-cohere-pcm-", ".f32"), deleteOnClose = true)
     }
 
-    /** Speech detection at the last closed span of a live worker: a resume begins there. Null reads from the start. */
+    /** Speech detection after a completed span. A resume with no usable state replays from the start. */
     private var gateState: SpeechGateState? = restored?.cohere?.usableGate()
 
     /** The first sample in [pcmFile] and the spans before it. The checkpoint holds everything earlier. */
     private val baseSample = gateState?.samples ?: 0L
     private val baseGroups = gateState?.groups ?: 0
     private val live = if (callbacks.recordingJob != null) LiveFrames(baseSample) else null
+    private val savedGates = SavedSpeechGates(baseSample, ::speechGateState)
     private val filter = SileroInputFilter().apply { gateState?.let { restore(it.filter) } }
 
     /** Grows on the inference thread while the decoder thread reads it. */
@@ -118,7 +119,12 @@ class CohereFinalRecognizer(
         startSample = baseSample,
         onSegment = { seg ->
             val span = CohereSpan(seg.startSample, seg.endSample, seg.reason)
-            if (live == null) spans += span else publishClosedSpan(span, live)
+            if (live == null) {
+                spans += span
+                savedGates.closed(span, baseGroups + spans.size)
+            } else {
+                publishClosedSpan(span, live)
+            }
         },
     )
     private val began = System.nanoTime()
@@ -282,9 +288,11 @@ class CohereFinalRecognizer(
         // The words, speakers, span count and gate move together: a checkpoint after this call holds the whole span.
         finalizedWords = frames.words.build()
         completedGroups = closedLiveSpans
-        gateState = vad?.state()?.let {
-            SpeechGateState(span.endSample, closedLiveSpans, filter.state(), it, ModelCatalog.sileroVad.sha256)
-        }
+        gateState = speechGateState(span.endSample, closedLiveSpans)
+    }
+
+    private fun speechGateState(samples: Long, groups: Int): SpeechGateState? = vad?.state()?.let {
+        SpeechGateState(samples, groups, filter.state(), it, ModelCatalog.sileroVad.sha256)
     }
 
     override fun finish(durationMs: Long): Transcript {
@@ -344,6 +352,7 @@ class CohereFinalRecognizer(
                 completedGroups = baseGroups + groupsDone
                 finalizedWords = wordsSoFar
                 detectedLanguage = langSoFar
+                gateState = savedGates.through(completedGroups) ?: gateState
                 callbacks.onCheckpoint()
             },
         ).also { track = it }

@@ -542,6 +542,86 @@ class CohereRecognizersTest {
         assertEquals(audio.size / 512, heard)
     }
 
+    @Test fun aSavedJobResumesDetectionFromItsPublishedSpeechWithEitherOpusReader() {
+        checkSavedResume(native = false, overlap = false)
+        checkSavedResume(native = true, overlap = true)
+    }
+
+    private fun checkSavedResume(native: Boolean, overlap: Boolean) {
+        val audio = FloatArray(83 * RATE + 137) { (0.3 * sin(it / 50.0) * sin(it / 40_000.0)).toFloat() }
+        var heard = 0
+        val ranges = mutableListOf<Pair<Long, Long>>()
+        val factory = CohereRecognizers(
+            model = { folder.newFile().absolutePath },
+            detector = { "fake-vad" },
+            runtime = FakeTranscribe(),
+            expectedModelSha256 = null,
+            openVad = { RememberingVad { heard += it } },
+            mayDecodeAhead = if (overlap) ({ true }) else null,
+            replay = CohereReplay { start, end, sink, _, nativeOpus ->
+                assertEquals(native, nativeOpus)
+                ranges += start to end
+                val slice = audio.copyOfRange(start.toInt(), end.toInt())
+                sink(slice, slice.size)
+            },
+        )
+        val states = mutableListOf<RecognitionState>()
+        val tracks = mutableListOf<SpeechTrack>()
+        var job: Recognizer? = null
+        val saving = Recognizer.Callbacks(
+            onChunk = { _, start, text ->
+                text.copy(words = text.words.map { it.copy(speaker = "spk_${start % 3}") })
+            },
+            onStage = callbacks.onStage,
+            onProgress = callbacks.onProgress,
+            onCheckpoint = {
+                val state = checkNotNull(job).checkpoint().withOpusImport(native)
+                states += CheckpointState.recognition(JSONObject(CheckpointState.json(state).toString()))
+            },
+            onTrack = tracks::add,
+        )
+        fun complete(from: RecognitionState?) = factory.open(from, saving).use {
+            job = it
+            feed(it, audio, it.positionSamples.toInt())
+            it.finish(audio.size * 1000L / RATE)
+        }
+        val whole = complete(null)
+        val original = tracks.single()
+        val first = states.first { it.cohere!!.gate != null }
+        // A checkpoint with no detector history must still give the same result after a full replay.
+        heard = 0
+        assertEquals(whole, complete(first.copy(cohere = first.cohere!!.copy(gate = null))))
+        assertEquals(audio.size / 512, heard)
+
+        // Pause again after the next group of each restored job. Group counts stay on the original clock.
+        var state = first
+        for (group in first.cohere!!.completedGroups..original.spans.size) {
+            val gate = checkedGate(state, original, group)
+            heard = 0
+            ranges.clear()
+            states.clear()
+            assertEquals(whole, complete(state))
+            assertEquals((audio.size - gate.samples).toInt() / 512, heard)
+            assertEquals(original.spans.drop(gate.groups), tracks.last().spans)
+            assertEquals(original.spans[group - 1].endSample, tracks.last().doneSample)
+            val end = state.chunks.end
+            val expected = if (gate.samples < end) listOf(gate.samples to end) else emptyList()
+            assertEquals(expected, ranges)
+            if (group < original.spans.size) state = states.first() else assertTrue(states.isEmpty())
+        }
+        assertTrue(state.cohere!!.gate!!.samples > first.cohere!!.gate!!.samples)
+    }
+
+    private fun checkedGate(state: RecognitionState, original: SpeechTrack, group: Int): SpeechGateState {
+        val resume = checkNotNull(state.cohere)
+        val gate = checkNotNull(resume.gate)
+        assertEquals(group, resume.completedGroups)
+        assertTrue(gate.groups <= resume.completedGroups)
+        assertEquals(original.spans[gate.groups - 1].endSample, gate.samples)
+        assertTrue(gate.samples <= state.chunks.end)
+        return gate
+    }
+
     @Test fun truncatedSpanDoesNotBlockLaterSpans() = checkPartialSpan(CohereWords.STATUS_OUTPUT_TRUNCATED)
 
     @Test fun repeatingSpanDoesNotBlockLaterSpans() = checkPartialSpan(CohereWords.STATUS_OUTPUT_REPETITION)
