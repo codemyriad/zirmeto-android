@@ -43,9 +43,15 @@ class OwnOpusDecoderDeviceTest {
     }
 
     /** With [platform], Android's decoder reads the file, whoever wrote it. */
-    private fun decode(file: File, included: Boolean, start: Long = 0, platform: Boolean = false): FloatArray {
+    private fun decode(
+        file: File,
+        included: Boolean,
+        start: Long = 0,
+        platform: Boolean = false,
+        choice: OpusImport? = null,
+    ): FloatArray {
         val options = AudioDecoder.Options(platformOnly = platform)
-        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included, options)
+        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included, options, choice)
         return Collector().also { decoder.stream(Uri.fromFile(file), it, start) }.audio()
     }
 
@@ -84,7 +90,18 @@ class OwnOpusDecoderDeviceTest {
             for (packets in listOf(stream.audio, long)) {
                 for (perPage in listOf(1, PER_PAGE)) {
                     write(other, stream, packets, perPage)
-                    assertArrayEquals("$perPage packets on a page", expected, compare(other, included = true), 0f)
+                    val info = OggOpus.scan(other)
+                    assertEquals(packets === stream.audio, info.platformPacketTimes)
+                    val direct = compare(other, included = true, imported = true)
+                    assertArrayEquals("$perPage packets on a page", expected, direct, 0f)
+                    val fresh = OpusImport()
+                    val actual = decode(other, included = true, choice = fresh)
+                    val native = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || !info.platformPacketTimes
+                    assertEquals(native, fresh.native)
+                    val reference = if (native) expected else decode(other, included = true, platform = true)
+                    assertArrayEquals("New import", reference, actual, 0f)
+                    keepReader(other, included = true, native = native)
+                    if (!native) keepReader(other, included = true, native = true) // Paused on a previous app version.
                 }
             }
             // The padded 60 ms packets work with both readers, even on Android 8.
@@ -119,7 +136,12 @@ class OwnOpusDecoderDeviceTest {
         source.withOpusImport(choice).stream(file, start, samples) { _, _ -> }
         assertEquals(native, choice.native)
         assertEquals("Android's decoder", !native, usedPlatform)
-        val expected = decode(file, included, start, platform = !native)
+        val expected = if (native) {
+            val full = decode(file, included, choice = OpusImport(true))
+            full.copyOfRange(RESUME, full.size)
+        } else {
+            decode(file, included, start, platform = true)
+        }
         assertTrue("A resume must have samples", expected.isNotEmpty())
         val actual = samples.audio()
         assertArrayEquals("Native import $native", expected, actual, 0f)
@@ -212,11 +234,11 @@ class OwnOpusDecoderDeviceTest {
     }
 
     /** Compares both decoders on [file] and returns the audio of the app's own. */
-    private fun compare(file: File, included: Boolean): FloatArray {
+    private fun compare(file: File, included: Boolean, imported: Boolean = false): FloatArray {
         // Otherwise Android's decoder would be compared with itself.
         assertTrue("The app's decoder reads the file", AppOpus.readsFile(OggOpus.scan(file)))
         val before = System.nanoTime()
-        val direct = decode(file, included)
+        val direct = decode(file, included, choice = if (imported) OpusImport(true) else null)
         val between = System.nanoTime()
         val platform = decode(file, included, platform = true)
         val after = System.nanoTime()
@@ -234,7 +256,7 @@ class OwnOpusDecoderDeviceTest {
             assertTrue("The largest difference is $largest", largest < CLOSE)
         }
 
-        val resumed = decode(file, included, RESUME.toLong())
+        val resumed = decode(file, included, RESUME.toLong(), choice = if (imported) OpusImport(true) else null)
         assertArrayEquals("A resume", direct.copyOfRange(RESUME, direct.size), resumed, 0f)
         return direct
     }

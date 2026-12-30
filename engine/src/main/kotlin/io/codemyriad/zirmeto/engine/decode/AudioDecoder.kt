@@ -34,8 +34,8 @@ import java.nio.ByteOrder
 /**
  * Decode to 16 kHz mono, either as borrowed streaming blocks or a bounded retained recording.
  * Reject long recordings rather than silently dropping audio. A content uri is first copied into
- * [cacheDir] through [resolver]; a file uri is read in place. The app's own recordings, and voice messages
- * with regular page times, go to the app's Opus decoder ([AppOpusStream]); everything else goes to MediaCodec.
+ * [cacheDir] through [resolver]; a file uri is read in place. The app's own recordings and the voice messages
+ * selected by [OpusImport] go to the app's Opus decoder ([AppOpusStream]). Other compressed audio goes to MediaCodec.
  * With [Options.platformOnly] MediaCodec reads those too: device tests compare the two.
  *
  * Google's AAC and MP3 decoders can get several packets per buffer ([PacketBatches]). The options

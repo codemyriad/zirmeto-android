@@ -39,6 +39,8 @@ object OggOpus {
         private val audioDigest: String?,
         /** The audio can be verified, and every page ends at the time that its packets add up to ([PageTimes]). */
         val timesCounted: Boolean = false,
+        /** Packet sizes and pre-skip avoid the known Android timing errors in [platformPacketTime]. */
+        val platformPacketTimes: Boolean = false,
     ) {
         val channels get() = head[9].toInt() and 255
         val durationMs get() = sampleCount * 1000 / 48000
@@ -179,6 +181,17 @@ object OggOpus {
         }
     }
 
+    /** Android can misread the frame count in code 3 and overflow on packets longer than 80 ms.
+     * It also rounds pre-skip down unless divisible by three, and can apply it twice if it spans a packet.
+     * See docs/native-runtime.md. Called only after packetSamples has validated the packet.
+     */
+    private fun platformPacketTime(head: ByteArray, packet: ByteArray, start: Long, length: Long): Boolean {
+        if ((packet[0].toInt() and 3) == 3 || length > 80 * 48) return false
+        if (start > 0) return true
+        val skip = u16(head, 10)
+        return skip % 3 == 0 && skip < length
+    }
+
     /** One pass over a whole stream, holding the packets of a single page at a time. */
     fun scan(input: InputStream): Info {
         val reader = Reader(input)
@@ -186,11 +199,16 @@ object OggOpus {
         val hasher = try { Hasher(head) } catch (_: Exception) { null }
         var usable = hasher != null
         val times = PageTimes()
+        var platformPacketTimes = true
         // First the page that ends the tags. Its time must be 0.
         do {
             while (true) {
                 val packet = reader.pagePacket() ?: break
+                val start = hasher?.samples ?: 0L
                 usable = usable && hasher?.offer(packet) == true
+                if (usable && platformPacketTimes) {
+                    platformPacketTimes = platformPacketTime(head, packet, start, hasher!!.samples - start)
+                }
             }
             times.page(reader, hasher?.samples ?: 0L)
         } while (reader.page() != null)
@@ -203,6 +221,7 @@ object OggOpus {
             hasher?.sampleCount(reader.finalGranule) ?: 0,
             digest,
             digest != null && times.counted,
+            digest != null && platformPacketTimes,
         )
     }
     /** Lays out one packet per page group, exactly as every Zirmeto writer does, so equal packets give equal bytes. */
