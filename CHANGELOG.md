@@ -12,7 +12,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 
 - Transcripts with speakers are ready sooner on most phones. The app now recognizes words and finds speakers at the same time, instead of in turns.
 - On most phones, the first words of an imported file or a saved recording appear sooner with Cohere Transcribe 2 Nano. The app no longer reads the whole recording before it starts to transcribe.
-- Imported m4a files are read much faster on phones with Android 10 or later that use Google's AAC decoder.
+- Imported m4a files are read much faster on phones with Android 11 or later that use Google's AAC decoder.
 
 ## [1.0.1] - 2026-12-28
 

@@ -347,7 +347,7 @@ class AudioDecoder(
 
     /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
     private fun aacBatches(codec: String, format: MediaFormat): AdtsBatches? {
-        val takesBatches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && codec == BATCH_DECODER
+        val takesBatches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec == BATCH_DECODER
         // Packets that have ADTS headers in the file keep the way they have.
         if (!takesBatches || format.containsKey(MediaFormat.KEY_IS_ADTS)) return null
         val track = format.getByteBuffer("csd-0")?.duplicate()
@@ -368,7 +368,7 @@ class AudioDecoder(
 
     /** Moves the next packets of [extractor] into [buffer]. Returns their bytes, or -1 at the end of the file. */
     private fun fill(buffer: ByteBuffer, batches: AdtsBatches, extractor: MediaExtractor): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1 // aacBatches() gives no batches there.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1 // aacBatches() gives no batches there.
         var used = 0
         while (!batches.full && extractor.sampleSize >= 0) {
             val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used)
@@ -387,7 +387,7 @@ class AudioDecoder(
         /** False sends every AAC packet to the decoder in its own buffer again. */
         const val BATCH_AAC = true
 
-        /** Google's decoder from Android 10 on. It decodes every ADTS frame in a buffer; others may stop after one. */
+        /** Google's decoder from Android 11 on. It decodes every ADTS frame in a buffer; others may stop after one. */
         const val BATCH_DECODER = "c2.android.aac.decoder"
     }
 }
