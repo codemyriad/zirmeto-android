@@ -127,6 +127,18 @@ An m4a file goes to Android's AAC decoder. Each buffer costs an exchange with th
 
 `AacBatchDeviceTest` compares both ways on each CI emulator that has this decoder (Android 14 and 15). It also passed once on Android 12, 12L and 13. On Android 11 the samples were the same too, but its encoder cannot make the HE-AAC test files. The Android 10 emulator uses an older decoder, so there was nothing to compare.
 
+## MP3 packets in batches
+
+An MP3 packet holds only 1152 frames, or 576 at rates below 32 kHz. `AudioDecoder` puts up to 16 of them into one buffer, one after the other and without extra headers. `Mp3Batches` cuts the decoded buffer back into the packets. It shares `PacketBatches` with AAC, and the one replay too. The samples are the same, bit for bit: with or without a LAME tag, at a constant or variable bit rate, and after a resume.
+
+- **When.** Android 11 or later, and the decoder is `c2.android.mp3.decoder`. The file has a LAME tag, so the app trims the encoder delay and padding itself (`Mp3Gapless`), or it has no delay and padding at all. If Android trims them, each packet keeps its own buffer. An example is a file that has them only in an iTunes comment. `BATCH_MP3` in `AudioDecoder` turns the batches off.
+- **Why not Android 10.** Its decoder keeps some state after a flush. Thus nothing shows that a resume with a second seek gives the same samples.
+- **The check before the decoder.** One kind of damage is dangerous: a frame that switches its window but has the forbidden block type 0. The decoder makes this frame and all later frames of the buffer silent, and the length and the time stay right. Thus nothing in the output shows the loss. `Mp3Batches.inspect` reads the header and the side information of each packet before the decoder gets it. A packet with this damage, another length, another rate or another channel count starts the replay. Do not remove this check.
+- **The lengths and the times.** The decoder cuts its own delay of 529 frames from the first packet after a start or a flush, and adds 529 zeros at the end of the stream. It calculates the times from the first packet and ignores the times of the later packets. `Mp3Batches` uses the same rules, so the reader gets the same times and lengths as with single packets.
+- **The size of a batch.** The largest frame has 1441 bytes, and the app asks for an input buffer that holds 16 of them. If the buffer is smaller, a batch ends early. The MP3 decoder has no limit on the number of frames.
+
+These rules come from the source of the decoder in Android 11 to 16. `Mp3BatchDeviceTest` compares both ways on each CI emulator that has this decoder (Android 14 and 15). On an emulator with Android 11 or later, the test fails if the decoder is another one. Before a release, run it once on Android 11, 12, 13 and 16 too.
+
 ## Cohere Transcribe 2 Nano
 
 The JNI bridge in `engine/src/main/cpp/transcribe` links the static

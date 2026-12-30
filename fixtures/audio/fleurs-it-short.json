@@ -6,11 +6,13 @@
   "license": "CC-BY-4.0",
   "attribution": "Google FLEURS contributors (https://huggingface.co/datasets/google/fleurs)",
   "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
-  "modifications": "Extracted from dev.tar.gz and converted with ffmpeg to 16 kHz mono PCM16 WAV, AAC (M4A), MP3, native FLAC and Opus for decoder checks. Nothing was cut or edited.",
+  "modifications": "Extracted from dev.tar.gz and converted with ffmpeg to 16 kHz mono PCM16 WAV, AAC (M4A), MP3, native FLAC and Opus for decoder checks. Nothing was cut or edited, except in two short MP3 files: the first 2 s in 44.1 kHz stereo at 320 kbit/s, with a second channel that is quieter and 10 ms later, and the first 4 s in 44.1 kHz mono at a variable bit rate.",
   "files": {
+    "fleurs-it-short.320k.mp3": "ff4fea4f600257783910056088a21304df412c792959fca479c76cbda439dd61",
     "fleurs-it-short.m4a": "0e100282bfd51f048dd186d0bf87e2acda8b34f3e554aa1ed2bb2e57d79855d6",
     "fleurs-it-short.mp3": "490c3dcf33d8e654b416aaef6f68dfbd6af0d4e5e73ec3edebfb066a306d7805",
     "fleurs-it-short.opus": "2151f3e50c6cd936b9bf7d4b769492be9bcc6e56b8f27d05e805d8bf9a8b65f9",
+    "fleurs-it-short.vbr.mp3": "77ab1c341bea7ed750fd04b78c988ca7d78288eb3394d32b55f73cde53e2b4e3",
     "fleurs-it-short.wav": "645193ec85e7945fe992ca287bac0f2d233ea2f7a552f3b3344596adefe8fe40",
     "fleurs-it-short.flac": "34ec6bef007c0eb61068146778391f0c5756c3b9f1c7e44c59b9f583dee44981"
   }
