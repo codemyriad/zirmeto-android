@@ -470,6 +470,9 @@ class TranscriptionJob(
             },
             onCheckpoint = onCheckpoint,
             onTrack = { run.track = it },
+            speakersReady = { index ->
+                run.speakerFailure || checkNotNull(run.track).hasSpeakerAudio(index, run.diarizer?.trackSamples)
+            },
             onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
         )
     }

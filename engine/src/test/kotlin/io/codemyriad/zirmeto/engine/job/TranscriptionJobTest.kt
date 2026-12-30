@@ -375,6 +375,46 @@ class TranscriptionJobTest {
         assertEquals(cohereResult(before), cohereResult(h))
     }
 
+    @Test fun theFirstSpeakerStepSufficesToPauseAtTheFirstCoherePhrase() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        val h = cohereNote()
+        val second = CountDownLatch(2)
+        // The first step needs just over 27.19 s. The second phrase closes at about 30 s. The old rule
+        // kept the first words until after 42 s, even though the first speaker call ends well before that.
+        val boundary = 31L * Limits.ASR_RATE
+        val paused = runCohere(h, FakeTranscribe(onRun = second::countDown), ahead = true) { at, job ->
+            if (at == boundary) assertTrue(second.await(10, TimeUnit.SECONDS))
+            if (at == boundary + COHERE_BLOCK) job.stop()
+        }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), paused)
+        val state = h.storage.saved.last()
+        assertEquals(1, state.recognition.cohere!!.completedGroups)
+        assertEquals(24L * Limits.ASR_RATE, state.diarizer!!.trackSamples)
+        assertEquals(state.positionSamples, state.encoder!!.samples)
+        assertEquals(JobOutcome.Done, runCohere(h, FakeTranscribe(), ahead = true))
+        assertEquals(cohereResult(expected), cohereResult(h))
+    }
+
+    @Test fun withoutSpeakersEvenTheSecondPhraseDoesNotWaitForAnotherSpeakerStep() = runBlocking {
+        val h = cohereNote()
+        h.models.readyParts -= setOf(ModelPart.SPEAKERS, ModelPart.VOICES)
+        h.models.authorizedParts = h.models.readyParts
+        val third = CountDownLatch(3)
+        val boundary = 46L * Limits.ASR_RATE
+        val outcome = runCohere(h, FakeTranscribe(onRun = third::countDown), ahead = true) { at, _ ->
+            if (at == boundary) assertTrue(third.await(10, TimeUnit.SECONDS))
+            if (at == boundary + 2 * COHERE_BLOCK) {
+                val state = h.storage.saved.last()
+                assertTrue(state.speakerFailure)
+                assertTrue(state.recognition.cohere!!.completedGroups >= 2)
+            }
+        }
+        assertEquals(JobOutcome.Done, outcome)
+        assertTrue(h.script.diarizers.isEmpty())
+        assertEquals(1, h.sealed().selected(null)!!.transcript!!.words.map { it.speaker }.distinct().size)
+    }
+
     @Test fun aStopWhileCohereStillReadsKeepsThePhraseAndTheResumeGivesTheSameResult() = runBlocking {
         val before = cohereNote()
         val all = FakeTranscribe()

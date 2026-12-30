@@ -242,8 +242,11 @@ class CohereFinalRecognizer(
     /** After [position] has moved: a checkpoint saved here covers the audio and the encoder up to the same sample. */
     private fun publishWhileReading() {
         if (finished || completedGroups - baseGroups >= spans.size) return
-        // The speaker calls for a span may look this far past it. See [SpeechTrack].
-        openTrack().readOn { span -> position > span.endSample + SpeakerBudget.TRACK_CALL_SAMPLES }
+        openTrack().readOn { span ->
+            // The old whole-call margin also covers jobs without a speaker position.
+            position > span.endSample + SpeakerBudget.TRACK_CALL_SAMPLES ||
+                (position > span.endSample && callbacks.speakersReady(completedGroups - baseGroups))
+        }
     }
 
     private fun publishClosedSpan(span: CohereSpan, frames: LiveFrames) {

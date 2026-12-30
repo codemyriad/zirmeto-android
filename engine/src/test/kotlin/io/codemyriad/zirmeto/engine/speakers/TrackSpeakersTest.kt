@@ -8,7 +8,9 @@ import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
 import io.codemyriad.zirmeto.engine.job.SpeechTrack
 import io.codemyriad.zirmeto.engine.job.StreamingDiarizer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackSpeakersTest {
@@ -45,6 +47,54 @@ class TrackSpeakersTest {
 
     private val full = SpeakerBudget.TRACK_CALL_SAMPLES
     private val kept = SpeakerBudget.TRACK_KEEP_SAMPLES
+
+    @Test
+    fun aStepNeedsOneMoreSampleSoItCannotKeepItsLookAhead() {
+        var read = rate + full
+        val spans = listOf(1L to 5L, 6L to 20L, 21L to 30L, 40L to 50L, 120L to 131L)
+        val track = SpeechTrack(
+            spans.map { (a, b) -> CohereSpan(a * rate, b * rate) },
+            { read },
+            0L,
+        ) { start, end -> FloatArray((end - start).toInt()) { (start + it).toFloat() } }
+        val calls = Calls()
+        val speakers = TrackSpeakers(track, calls)
+        assertFalse(track.hasSpeakerAudio(0, calls.trackSamples))
+        read++
+        assertTrue(track.hasSpeakerAudio(0, calls.trackSamples))
+        speakers.window(1, 5)
+        assertEquals(listOf(Triple(rate, full, kept)), calls.made)
+        assertTrue(track.hasSpeakerAudio(1, calls.trackSamples))
+        speakers.window(6, 20)
+        assertEquals(1, calls.made.size)
+        // The third span straddles the boundary. The next step starts at 25 s, not 21 s.
+        read = 25 * rate + full
+        assertFalse(track.hasSpeakerAudio(2, calls.trackSamples))
+        read++
+        assertTrue(track.hasSpeakerAudio(2, calls.trackSamples))
+        speakers.window(21, 30)
+        assertEquals(Triple(25 * rate, full, kept), calls.made.last())
+        read = 49 * rate + full + 1
+        speakers.window(40, 50)
+        // Skip a long silence between the last step and the next span.
+        read = 120 * rate + full
+        assertFalse(track.hasSpeakerAudio(4, calls.trackSamples))
+        read++
+        assertTrue(track.hasSpeakerAudio(4, calls.trackSamples))
+        speakers.window(120, 131)
+        assertEquals(Triple(120 * rate, full, kept), calls.made.last())
+    }
+
+    @Test
+    fun aRestoredStepCanCoverTheNextWordsAndAnIncompleteOneMustWait() {
+        val next = track(31, 0L to 10L, 11L to 20L, 21L to 30L, done = 10)
+        assertTrue(next.hasSpeakerAudio(1, 24 * rate))
+        assertFalse(next.hasSpeakerAudio(2, 24 * rate))
+        assertFalse(next.hasSpeakerAudio(1, null))
+        assertTrue(track(39, 0L to 10L, 11L to 20L, done = 10).hasSpeakerAudio(1, null))
+        assertFalse(track(50, 0L to 10L, 11L to 20L).hasSpeakerAudio(1, 9 * rate))
+        assertFalse(track(50, 0L to 30L).hasSpeakerAudio(0, null))
+    }
 
     @Test
     fun windowsInOneStepShareACallAndAWindowAcrossTwoStepsGetsBothTurns() {
