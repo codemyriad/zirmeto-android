@@ -139,6 +139,18 @@ There are four differences from MediaCodec. We know them from the source of Andr
 
 `OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder(platformOnly = true)` sends everything to MediaCodec for this test.
 
+## AAC packets in batches
+
+An m4a file goes to Android's AAC decoder. Each buffer costs an exchange with the process of the decoder, and a packet holds only 1024 frames. Thus `AudioDecoder` puts 16 packets into one buffer, each after an ADTS header (`KEY_IS_ADTS`). `AdtsBatches` in `:core` cuts the decoded buffer back into the packets, and each packet keeps its own time. The rest of the reader works as before: gaps, overlaps, resumes, the conversion to 16 kHz and the progress. The samples are the same, bit for bit.
+
+- **When.** Android 11 or later, the decoder is `c2.android.aac.decoder`, and the track is plain AAC-LC with one or two channels and no SBR. All other files, decoders and Android versions get one packet in each buffer. `BATCH_AAC` in `AudioDecoder` turns the batches off.
+- **Why the name of the decoder.** Google's decoder reads all ADTS frames in a buffer. Other decoders can stop after the first one.
+- **Why always 16.** The decoder holds 131,072 samples and drops the input that does not fit, without an error. And Android 10 to 12 can damage the held-back end of the audio when a buffer is larger than all buffers before it (`SkipCutBuffer::write`). Thus only the last batch can be smaller. The app asks for an input buffer that holds 16 packets of the largest size (`KEY_MAX_INPUT_SIZE`).
+- **The delay and the padding.** Android removes the encoder delay and holds the padding back. Together these frames are missing from the first packets after a start or a flush. `AdtsBatches` calculates the length of each packet from this rule.
+- **One replay.** A damaged packet makes the decoder drop the rest of its buffer, and a track can hide SBR. If a decoded buffer does not have the expected frames, time, rate and channels, or if the decoder reports an error, nothing of that buffer is used. A new decoder reads the file again from the same start, one packet at a time. `ReadPosition` keeps the count of the audio passed on, so this audio is not passed on twice. Until the new decoder is past it, the receiver gets an empty block for each packet. Thus "Stop and keep progress" does not wait for the end of the replay.
+
+`AacBatchDeviceTest` compares both ways on each CI emulator that has this decoder (Android 14 and 15). It also passed once on Android 12, 12L and 13. On Android 11 the samples were the same too, but its encoder cannot make the HE-AAC test files. The Android 10 emulator uses an older decoder, so there was nothing to compare.
+
 ## Cohere Transcribe 2 Nano
 
 The JNI bridge in `engine/src/main/cpp/transcribe` links the static
