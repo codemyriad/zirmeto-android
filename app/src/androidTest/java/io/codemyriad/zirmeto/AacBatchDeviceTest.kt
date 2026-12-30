@@ -76,7 +76,8 @@ class AacBatchDeviceTest {
         val file = File(context.cacheDir, "aac-stop.m4a")
         try {
             file.writeBytes(damaged().bytes())
-            val single = AudioDecoder(context.contentResolver, context.cacheDir, batchAac = false)
+            val options = AudioDecoder.Options(batchAac = false)
+            val single = AudioDecoder(context.contentResolver, context.cacheDir, options = options)
             val whole = single.decode(Uri.fromFile(file)).samples
             var heard = 0
             assertThrows(Stopped::class.java) {
@@ -205,7 +206,8 @@ class AacBatchDeviceTest {
         init {
             val sum = MessageDigest.getInstance("SHA-256")
             val before = Process.getElapsedCpuTime()
-            AudioDecoder(context.contentResolver, context.cacheDir, included, batched) { codec = it }.stream(
+            val options = AudioDecoder.Options(batchAac = batched)
+            AudioDecoder(context.contentResolver, context.cacheDir, included, options) { codec = it }.stream(
                 Uri.fromFile(file),
                 { block, count ->
                     val bytes = ByteBuffer.allocate(count * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)

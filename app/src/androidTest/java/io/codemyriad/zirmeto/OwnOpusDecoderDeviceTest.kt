@@ -44,7 +44,8 @@ class OwnOpusDecoderDeviceTest {
 
     /** With [platform], Android's decoder reads the file, whoever wrote it. */
     private fun decode(file: File, included: Boolean, start: Long = 0, platform: Boolean = false): FloatArray {
-        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included, platformOnly = platform)
+        val options = AudioDecoder.Options(platformOnly = platform)
+        val decoder = AudioDecoder(context.contentResolver, context.cacheDir, included, options)
         return Collector().also { decoder.stream(Uri.fromFile(file), it, start) }.audio()
     }
 

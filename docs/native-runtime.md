@@ -137,7 +137,7 @@ There are four differences from MediaCodec. We know them from the source of Andr
 
 **Saved progress.** A paused import keeps its decoder across app updates. A Cohere replay and the rest of the job use the same choice. See [architecture.md](architecture.md) section 3.5 for the checkpoint fields.
 
-`OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder(platformOnly = true)` sends everything to MediaCodec for this test.
+`OwnOpusDecoderDeviceTest` compares the two decoders on each CI emulator, on the app's recordings and on files with the layouts of other writers. `AudioDecoder.Options(platformOnly = true)` sends everything to MediaCodec for this test.
 
 ## AAC packets in batches
 
