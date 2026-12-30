@@ -17,6 +17,7 @@ private const val CUTOFF_FRACTION = 0.4375
 /** Kernel half-width in zero crossings of the cutoff sinc. */
 private const val ZERO_CROSSINGS = 12
 private const val TABLE_STEPS = 1024
+internal const val RESAMPLED_BLOCK = 4096
 private val kernel = FloatArray(ZERO_CROSSINGS * TABLE_STEPS + 2) { index ->
     val z = index.toDouble() / TABLE_STEPS
     if (z >= ZERO_CROSSINGS) 0f
@@ -76,6 +77,7 @@ class StreamingResampler(private val rate: Int, initialFrame: Long = 0, firstOut
     private val halfWidth = ZERO_CROSSINGS / crossingsPerSample
     /** Whole-multiple rates put every output on an input sample, so the taps are the same each time. */
     private val fixed = rate % VAD_SAMPLE_RATE == 0
+    private val phases = if (fixed) null else SincPhase.forRate(rate, halfWidth)
     private val first = ceil(-halfWidth).toInt()
     private val taps = if (!fixed) FloatArray(0) else FloatArray(floor(halfWidth).toInt() - first + 1) { i ->
         val position = abs((first + i).toDouble()) * crossingsPerSample * TABLE_STEPS
@@ -86,7 +88,7 @@ class StreamingResampler(private val rate: Int, initialFrame: Long = 0, firstOut
     private var history = FloatArray(8192)
     private var base = initialFrame
     private var size = 0
-    private val out = FloatArray(4096)
+    private val out = FloatArray(RESAMPLED_BLOCK)
     private var pending = 0
     private var finished = false
     var produced = firstOutput
@@ -141,33 +143,94 @@ class StreamingResampler(private val rate: Int, initialFrame: Long = 0, firstOut
             val time = produced * step
             val last = floor(time + halfWidth).toLong()
             if (target == null && last >= end) break
-            val start = produced * (rate / VAD_SAMPLE_RATE) + first
-            // A resumed decoder can land after the history an output needs. Missing input counts as absent, never as an index.
-            if (fixed && start >= base && last < end) {
-                var sum = 0.0
-                val at = (start - base).toInt()
-                for (i in taps.indices) sum += taps[i] * history[at + i]
-                out[pending++] = (sum / tapWeight).toFloat()
-                if (pending == out.size) flush()
-                produced++
-                continue
-            }
-            var sum = 0.0
-            var weight = 0.0
-            for (k in max(base, ceil(time - halfWidth).toLong())..min(end - 1, last)) {
-                val position = abs(time - k) * crossingsPerSample * TABLE_STEPS
-                val cell = position.toInt()
-                val fraction = (position - cell).toFloat()
-                val tap = kernel[cell] + (kernel[cell + 1] - kernel[cell]) * fraction
-                sum += tap * history[(k - base).toInt()]
-                weight += tap
-            }
-            out[pending++] = if (weight > 0) (sum / weight).toFloat() else 0f
+            out[pending++] = interpolate(time, last, end)
             if (pending == out.size) flush()
             produced++
         }
         val keep = max(0L, ceil(produced * step - halfWidth).toLong()).coerceAtMost(end)
         val drop = (keep - base).toInt()
         if (drop > 0) { history.copyInto(history, 0, drop, size); size -= drop; base = keep }
+    }
+
+    private fun interpolate(time: Double, last: Long, end: Long): Float {
+        val start = if (fixed) produced * (rate / VAD_SAMPLE_RATE) + first else ceil(time - halfWidth).toLong()
+        val complete = start >= base && last < end
+        return when {
+            complete && fixed -> {
+                var sum = 0.0
+                val at = (start - base).toInt()
+                for (i in taps.indices) sum += taps[i] * history[at + i]
+                (sum / tapWeight).toFloat()
+            }
+            complete && phases != null -> {
+                val phase = phases[(produced % phases.size).toInt()]
+                val at = (start - base).toInt()
+                phase.sample(history, at, time - start, (last - start + 1).toInt(), crossingsPerSample)
+            }
+            else -> direct(time, max(base, start), min(end - 1, last))
+        }
+    }
+
+    private fun direct(time: Double, firstSample: Long, lastSample: Long): Float {
+        // At an edge, including a late seek, absent input contributes neither samples nor weight.
+        var sum = 0.0
+        var weight = 0.0
+        for (k in firstSample..lastSample) {
+            val tap = sincTap(abs(time - k), crossingsPerSample)
+            sum += tap * history[(k - base).toInt()]
+            weight += tap
+        }
+        return if (weight > 0) (sum / weight).toFloat() else 0f
+    }
+}
+
+private fun sincTap(distance: Double, crossingsPerSample: Double): Float {
+    val position = distance * crossingsPerSample * TABLE_STEPS
+    val cell = position.toInt()
+    val fraction = (position - cell).toFloat()
+    return kernel[cell] + (kernel[cell + 1] - kernel[cell]) * fraction
+}
+
+/** The taps for one fractional position of a complete window. The location in the recording is irrelevant. */
+private class SincPhase(capacity: Int) {
+    private val taps = FloatArray(capacity)
+    private var offset = Double.NaN
+    private var count = 0
+    private var weight = 0.0
+
+    fun sample(input: FloatArray, at: Int, center: Double, size: Int, crossingsPerSample: Double): Float {
+        // With 44.1 kHz, for example, the ideal phase repeats every 160 outputs, but the low bits of
+        // j * step can change. Test the actual distance to the first tap and both edges before reusing.
+        if (offset != center || count != size) {
+            offset = center
+            count = size
+            weight = 0.0
+            for (i in 0 until size) {
+                taps[i] = sincTap(abs(center - i), crossingsPerSample)
+                weight += taps[i]
+            }
+        }
+        var sum = 0.0
+        for (i in 0 until size) sum += taps[i] * input[at + i]
+        return if (weight > 0) (sum / weight).toFloat() else 0f
+    }
+
+    companion object {
+        // 11,025 Hz needs 640 phases. Unusual rates with longer periods keep the direct calculation.
+        private const val MAX_PHASES = 640
+
+        fun forRate(rate: Int, halfWidth: Double): Array<SincPhase>? {
+            var a = rate
+            var b = VAD_SAMPLE_RATE
+            while (b != 0) {
+                val remainder = a % b
+                a = b
+                b = remainder
+            }
+            // Reducing rate / 16000 gives the number of outputs until the next whole input step.
+            val period = VAD_SAMPLE_RATE / a
+            val capacity = ceil(2 * halfWidth).toInt() + 1
+            return if (period <= MAX_PHASES) Array(period) { SincPhase(capacity) } else null
+        }
     }
 }

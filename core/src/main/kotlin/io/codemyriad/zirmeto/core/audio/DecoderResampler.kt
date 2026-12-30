@@ -5,7 +5,8 @@ import io.codemyriad.zirmeto.core.audio.whistle.WhistleResampler
 /**
  * Explicit job decoder policy. Parakeet keeps its existing seek/kernel behavior. Included decodes from the origin:
  * 48 kHz uses the desktop FIR; 16 kHz is unchanged; other supported rates use the existing sinc conversion.
- * Resume keeps the phase and history of the skipped prefix: the FIR does not compute its output, the sinc drops it.
+ * Resume keeps the input history. The FIR skips earlier outputs. For the sinc, start at the block containing
+ * the first wanted sample so the sink still gets the same partial first block, then the same full blocks.
  */
 class DecoderResampler(
     rate: Int,
@@ -15,7 +16,7 @@ class DecoderResampler(
     sink: (FloatArray, Int) -> Unit,
 ) {
     private val desktop = included && rate == SOURCE_RATE
-    private var skip = if (included && !desktop) firstOutput else 0L
+    private var skip = if (included && !desktop) firstOutput % RESAMPLED_BLOCK else 0L
     private val output: (FloatArray, Int) -> Unit = { samples, size ->
         val drop = minOf(skip, size.toLong()).toInt()
         skip -= drop
@@ -29,8 +30,8 @@ class DecoderResampler(
     private val legacy = if (fir == null) {
         StreamingResampler(
             rate,
-            if (included) 0 else initialFrame,
-            if (included) 0 else firstOutput,
+            initialFrame,
+            firstOutput - skip,
             output,
         )
     } else {
