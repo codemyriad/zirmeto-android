@@ -1,6 +1,5 @@
 package io.codemyriad.zirmeto.engine.decode
 
-import android.annotation.TargetApi
 import android.content.ContentResolver
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -244,6 +243,7 @@ class AudioDecoder(
                                         ?: listOf(DecodedPacket(info.presentationTimeUs, bufferFrames))
                                     var offset = info.offset
                                     for ((timeUs, frames) in packets) {
+                                        requireUser(!Thread.currentThread().isInterrupted, Failure.CANCELLED)
                                         val latestUs = Limits.MAX_TRANSCRIBE_MS * 1000 + (if (opusSamples != null) 120_000 else 0)
                                         requireUser(timeUs <= latestUs, Failure.LONG)
                                         // MP3 output is contiguous after the first buffer, whatever the timestamps say.
@@ -366,8 +366,8 @@ class AudioDecoder(
     }
 
     /** Moves the next packets of [extractor] into [buffer]. Returns their bytes, or -1 at the end of the file. */
-    @TargetApi(Build.VERSION_CODES.Q)
     private fun fill(buffer: ByteBuffer, batches: AdtsBatches, extractor: MediaExtractor): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1 // aacBatches() gives no batches there.
         var used = 0
         while (!batches.full && extractor.sampleSize >= 0) {
             val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used)

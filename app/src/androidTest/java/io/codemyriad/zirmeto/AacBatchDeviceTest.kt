@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
@@ -101,9 +102,22 @@ class AacBatchDeviceTest {
         val file = File(context.cacheDir, "aac-batches.m4a")
         try {
             file.writeBytes(audio.bytes())
+            if (google) assertEquals("$name: the delay and the padding that Android reads", audio.delay to audio.padding, trim(file))
             return compare(name, file, start, false, batches)
         } finally {
             file.delete()
+        }
+    }
+
+    private fun trim(file: File): Pair<Int, Int> {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val format = extractor.getTrackFormat(0)
+            fun frames(key: String) = if (format.containsKey(key)) format.getInteger(key) else 0
+            return frames("encoder-delay") to frames("encoder-padding")
+        } finally {
+            extractor.release()
         }
     }
 
