@@ -59,15 +59,15 @@ object WavDecoder {
         requireUser(frames >= 1, Failure.LONG)
         Limits.requireDuration(frames * 1000 / sampleRate, retainPcm)
         val out = if (retainPcm) PcmBuilder(((frames * Limits.ASR_RATE + sampleRate / 2) / sampleRate).toInt()) else null
-        val seekFrame = (startSample * sampleRate / Limits.ASR_RATE - sampleRate).coerceAtLeast(0)
-        val initialFrame = if (included) 0L else seekFrame
+        val block = ByteArray(64 * 1024)
+        val blockFrames = block.size / (2 * channels)
+        val initialFrame = DecoderResampler.wavStart(sampleRate, startSample, included, blockFrames, frames)
         require(initialFrame < frames)
         val resampler = DecoderResampler(sampleRate, initialFrame, startSample, included) { samples, size ->
             out?.append(samples, size)
             onSamples(samples, size)
         }
         file.seek(dataOffset + initialFrame * 2 * channels)
-        val block = ByteArray(64 * 1024)
         val mono = FloatArray(block.size / 2)
         val buffer = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
         var remaining = dataSize - initialFrame * 2 * channels
