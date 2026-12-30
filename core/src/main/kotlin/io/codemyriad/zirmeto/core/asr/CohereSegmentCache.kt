@@ -35,27 +35,25 @@ object CohereSegmentKey {
     private const val CHUNK_SAMPLES = 4096
 
     fun pcmSha256(samples: FloatArray, start: Int = 0, length: Int = samples.size - start): String {
-        require(start >= 0 && length >= 0 && start + length <= samples.size) { "Invalid PCM slice" }
+        require(start >= 0 && length >= 0 && length <= samples.size - start) { "Invalid PCM slice" }
         val digest = MessageDigest.getInstance("SHA-256")
         val chunk = ByteArray(minOf(length, CHUNK_SAMPLES) * Float.SIZE_BYTES)
-        val buf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         var offset = start
         val end = start + length
         while (offset < end) {
             val count = minOf(CHUNK_SAMPLES, end - offset)
             buf.clear()
-            for (i in 0 until count) {
-                buf.putFloat(samples[offset + i])
-            }
+            buf.put(samples, offset, count)
             digest.update(chunk, 0, count * Float.SIZE_BYTES)
             offset += count
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     fun key(model: String, hash: String, samples: Int, style: TranscriptStyle): String {
         val input = "cassini.recognition-cache.v2\n$model\n$hash\n$samples\n${style.wire}"
-        return MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
+        return MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).toHexString()
     }
 
     fun isValidKey(modelIdentity: String, pcmSha256: String, sampleCount: Int): Boolean =
