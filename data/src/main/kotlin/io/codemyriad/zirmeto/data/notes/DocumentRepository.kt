@@ -356,14 +356,16 @@ class DocumentRepository(
      * job, a failed write or process death. A startup step beside [retitleDirty]. Returns the notes written.
      */
     suspend fun writeDirtyStarts(): List<String> =
-        notes.all().filter { it.startNotInDocument() }.map { it.id }.filter { writeStart(it) == EditOutcome.Done() }
+        notes.withUserStarts().filter { it.startNotInDocument() }
+            .map { it.id }.filter { writeStart(it) == EditOutcome.Done() }
 
     /**
      * Writes pending marked moment edits (D116) for every OK document note whose `moments_dirty` flag is set, after a
      * job, a failed write or process death. A startup step beside [retitleDirty] and [writeDirtyStarts].
      */
     suspend fun writeDirtyMoments(): List<String> =
-        notes.all().filter(::needsMomentsWrite).map { it.id }.filter { writeMoments(it) == EditOutcome.Done() }
+        notes.withDirtyMoments().filter(::needsMomentsWrite)
+            .map { it.id }.filter { writeMoments(it) == EditOutcome.Done() }
 
     /**
      * Merges speaker [source] into [target] in variant [variantId]: a new variant from `SpeakerMerges.apply` with the
@@ -402,7 +404,8 @@ class DocumentRepository(
      */
     suspend fun retitleDirty(): List<String> {
         // retitle refuses a note with a job row: adopt writes the title then.
-        return notes.all().filter(::needsRetitle).map { it.id }.filter { retitle(it) == EditOutcome.Done() }
+        return notes.withDirtyTitles().filter(::needsRetitle)
+            .map { it.id }.filter { retitle(it) == EditOutcome.Done() }
     }
 
     /**
@@ -575,7 +578,7 @@ class DocumentRepository(
     suspend fun sweep(): SweepReport = withContext(dispatchers.io) {
         val deleted = mutableListOf<String>()
         if (paths.exports.exists() && paths.exports.deleteRecursively()) deleted += paths.exports.path
-        val rows = notes.all().mapTo(HashSet()) { it.id }
+        val rows = notes.ids().toHashSet()
         val cutoff = clock() - STALE_TMP_MS
         for (dir in paths.notes.listFiles().orEmpty().filter { it.isDirectory }) {
             deleted += locks.withNoteLock(dir.name, dispatchers.io) { sweepNote(dir, dir.name in rows, cutoff) }
@@ -585,7 +588,9 @@ class DocumentRepository(
 
     private fun sweepNote(dir: File, hasRow: Boolean, cutoff: Long): List<String> {
         val entries = dir.listFiles().orEmpty().toList()
-        val staleTmp = entries.filter { it.isFile && it.name.endsWith(NoteFiles.TMP_SUFFIX) && it.lastModified() < cutoff }
+        val staleTmp = entries.filter {
+            it.name.endsWith(NoteFiles.TMP_SUFFIX) && it.isFile && it.lastModified() < cutoff
+        }
         return if (!hasRow && staleTmp.size == entries.size && dir.lastModified() < cutoff) {
             if (dir.deleteRecursively()) listOf(dir.path) else emptyList()
         } else {
