@@ -16,6 +16,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 - Imported MP3 files go to the decoder in larger parts on phones with Android 12 or later that use Google's MP3 decoder. This can make the import faster. We have not measured the time on a phone yet.
 - On Android 11 and later, Zirmeto now reads many mono Ogg Opus voice messages directly. On Android 8 through 10 it keeps the previous reader for most messages to preserve word times and speaker labels. It still reads messages directly when Android would miscount their samples. Paused imports keep their progress and use the same decoder as before the update.
 - The first new words in an open note can appear before the next progress update, including when you resume transcription.
+- Saving a transcript for a long recording can finish a little sooner. Zirmeto now writes the audio in the note with fewer temporary allocations.
 
 ## [1.0.1] - 2026-12-28
 

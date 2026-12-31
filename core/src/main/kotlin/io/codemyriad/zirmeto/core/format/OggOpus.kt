@@ -11,6 +11,11 @@ import kotlin.random.Random
 
 /** Streaming Ogg packet reader/muxer with bounded packets. Metadata and page layout never enter the audio digest. */
 object OggOpus {
+    private val CAPTURE_PATTERN = "OggS".toByteArray(Charsets.US_ASCII)
+    private const val SEGMENT_BYTES = 255
+    private const val PAGE_SEGMENTS = 255
+    private const val MAX_PAGE_PAYLOAD = SEGMENT_BYTES * PAGE_SEGMENTS
+
     /** The first page holds only OpusHead: a 27-byte page header, one lacing value, then the magic. */
     const val HEAD_BYTES = 36
     fun looksLikeOpus(head: ByteArray) = head.size >= HEAD_BYTES && String(head, 0, 4, Charsets.US_ASCII) == "OggS" &&
@@ -236,20 +241,27 @@ object OggOpus {
         var seq = initialSequence
             private set
         fun packet(bytes: ByteArray, flags: Int, granule: Long) {
-            val laces = MutableList(bytes.size / 255) { 255 }.also { it += bytes.size % 255 }
             var offset = 0
-            laces.chunked(255).forEachIndexed { index, group ->
-                val size = group.sum()
-                val page = ByteArray(27 + group.size + size)
-                "OggS".toByteArray().copyInto(page)
-                val last = offset + size == bytes.size && group.last() < 255
-                page[5] = ((if (index > 0) 1 else flags and 2) or (if (last) flags and 4 else 0)).toByte()
+            while (true) {
+                // A packet needs a final segment shorter than 255 bytes, even
+                // when a full page leaves zero bytes for the next one.
+                val size = minOf(bytes.size - offset, MAX_PAGE_PAYLOAD)
+                val last = size < MAX_PAGE_PAYLOAD
+                val count = if (last) size / SEGMENT_BYTES + 1 else PAGE_SEGMENTS
+                val page = ByteArray(27 + count + size)
+                CAPTURE_PATTERN.copyInto(page)
+                page[5] = ((if (offset > 0) 1 else flags and 2) or (if (last) flags and 4 else 0)).toByte()
                 le64(if (last) granule else -1).copyInto(page, 6)
-                put32(page, 14, serial); put32(page, 18, seq++)
-                page[26] = group.size.toByte()
-                group.forEachIndexed { i, n -> page[27 + i] = n.toByte() }
-                bytes.copyInto(page, 27 + group.size, offset, offset + size)
-                put32(page, 22, crc(page)); out.write(page); offset += size
+                put32(page, 14, serial)
+                put32(page, 18, seq++)
+                page[26] = count.toByte()
+                page.fill(SEGMENT_BYTES.toByte(), 27, 27 + count)
+                if (last) page[26 + count] = (size % SEGMENT_BYTES).toByte()
+                bytes.copyInto(page, 27 + count, offset, offset + size)
+                put32(page, 22, crc(page))
+                out.write(page)
+                if (last) return
+                offset += size
             }
         }
     }
