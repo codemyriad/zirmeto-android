@@ -244,6 +244,61 @@ class AppOpusStreamTest {
         assertNull(AppOpusStream.open(info.head, info.tags, never, 0, true) { _, _ -> })
     }
 
+    @Test fun olderPhonesKeepThePlatformForNewMessagesButRespectEitherSavedReader() {
+        val other = OggOpus.scan(fromAnotherWriter())
+        val own = OggOpus.scan(recording(SAMPLES))
+        val decoder = FakeDecoder()
+        assertTrue(other.platformPacketTimes)
+        for (api in 26..29) {
+            val fresh = OpusImport(sdk = api)
+            assertNull(fresh.open(other) { error("Old Android should keep its reader") })
+            assertFalse(fresh.native)
+            assertEquals(decoder, OpusImport(true, api).open(other) { decoder })
+            assertNull(OpusImport(false, api).open(other) { error("Do not switch a saved job") })
+            assertEquals(decoder, OpusImport(sdk = api).open(own) { decoder })
+        }
+        for (api in 30..36) {
+            assertEquals(decoder, OpusImport(sdk = api).open(other) { decoder })
+            assertNull(OpusImport(false, api).open(other) { error("Do not switch after an OS update") })
+        }
+    }
+
+    @Test fun importsWithKnownPlatformTimingErrorsKeepTheDirectReader() {
+        fun message(skip: Int = PRE_SKIP, middle: ByteArray = packet(1)): OggOpus.Info {
+            val file = temp.newFile()
+            val header = head().apply {
+                this[10] = skip.toByte()
+                this[11] = (skip shr 8).toByte()
+            }
+            file.outputStream().use { out ->
+                val tags = "OpusTags".toByteArray() + ByteArray(8)
+                val muxer = OggOpus.LiveMuxer(out, header, tags, serial = 7)
+                muxer.add(packet(0))
+                muxer.add(middle)
+                muxer.add(packet(2))
+                muxer.finish()
+            }
+            return OggOpus.scan(file).also { assertTrue(it.timesCounted) }
+        }
+
+        assertTrue(message(skip = 957).platformPacketTimes) // Three samples before the next packet.
+        assertTrue(message(middle = byteArrayOf(0x51, 0, 0)).platformPacketTimes) // 2 × 40 ms.
+        val tricky = listOf(
+            message(skip = 311), // Fractional nanoseconds.
+            message(skip = 960), // A whole packet.
+            message(middle = byteArrayOf(0x7b, 3, 0, 0, 0)), // Code 3, three 20 ms frames.
+            message(middle = byteArrayOf(0x59, 0, 0)), // Code 1, two 60 ms frames.
+        )
+        val decoder = FakeDecoder()
+        for (info in tricky) {
+            assertFalse(info.platformPacketTimes)
+            val fresh = OpusImport(sdk = 26)
+            assertEquals(decoder, fresh.open(info) { decoder })
+            assertTrue(fresh.native)
+            assertNull(OpusImport(false, 26).open(info) { error("Keep the saved platform decoder") })
+        }
+    }
+
     @Test fun anImportKeepsTheDecoderThatReadItsPrefix() {
         val other = OggOpus.scan(fromAnotherWriter())
         val fresh = OpusImport()

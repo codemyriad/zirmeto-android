@@ -39,14 +39,26 @@ object OggOpus {
         private val audioDigest: String?,
         /** The audio can be verified, and every page ends at the time that its packets add up to ([PageTimes]). */
         val timesCounted: Boolean = false,
+        /** Packet sizes and pre-skip avoid the known Android timing errors in [Hasher.platformPacketTime]. */
+        val platformPacketTimes: Boolean = false,
     ) {
         val channels get() = head[9].toInt() and 255
         val durationMs get() = sampleCount * 1000 / 48000
         fun digest(): String = audioDigest ?: throw IllegalArgumentException("Opus audio cannot be verified")
     }
+
+    private const val PRE_SKIP_ALIGNMENT = 3
+    private const val PACKET_CODE_MASK = 0x03
+    private const val EXPLICIT_FRAME_COUNT = 3
+    private const val MAX_PLATFORM_PACKET_SAMPLES = 3840L // 80 ms at 48 kHz.
+
     private class Hasher(head: ByteArray) {
         private val hash = MessageDigest.getInstance("SHA-256")
         private val preSkip = u16(head, 10)
+
+        // Android rounds the initial skip down unless the number of 48 kHz samples is divisible by three.
+        var platformPacketTimes = preSkip % PRE_SKIP_ALIGNMENT == 0
+            private set
         private var count = 0L
         var samples = 0L
             private set
@@ -62,11 +74,24 @@ object OggOpus {
 
         /** [add], or false when the packet's length cannot be known. */
         fun offer(bytes: ByteArray): Boolean = try {
+            val start = samples
             add(bytes)
+            platformPacketTimes = platformPacketTimes && platformPacketTime(bytes, start)
             true
         } catch (_: IllegalArgumentException) {
             false
         }
+
+        /** After [add] validates the packet, check Android's timing limits. It can apply an initial skip twice
+         * if it spans a packet, misread a code 3 frame count or overflow above 80 ms. See docs/native-runtime.md.
+         */
+        private fun platformPacketTime(bytes: ByteArray, start: Long): Boolean {
+            val length = samples - start
+            if (start == 0L && preSkip >= length) return false
+            val code = bytes[0].toInt() and PACKET_CODE_MASK
+            return code != EXPLICIT_FRAME_COUNT && length <= MAX_PLATFORM_PACKET_SAMPLES
+        }
+
         fun sampleCount(finalGranule: Long) = minOf(samples, finalGranule) - preSkip
         fun finish(finalGranule: Long): String {
             val sampleCount = sampleCount(finalGranule)
@@ -203,6 +228,7 @@ object OggOpus {
             hasher?.sampleCount(reader.finalGranule) ?: 0,
             digest,
             digest != null && times.counted,
+            digest != null && hasher?.platformPacketTimes == true,
         )
     }
     /** Lays out one packet per page group, exactly as every Zirmeto writer does, so equal packets give equal bytes. */
