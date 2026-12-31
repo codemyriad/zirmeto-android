@@ -29,13 +29,16 @@ internal object WorkFiles {
      * Writes [json] to [file] through [AtomicFile]: a new file, fsync, then a rename over the old one. A crash at any
      * point leaves the old content or the new content, never a mix.
      */
-    fun write(file: File, json: JSONObject) {
+    fun write(file: File, json: JSONObject) = write(file) { json.toString().toByteArray(Charsets.UTF_8) }
+
+    /** Serialize the new content inside the same atomic write and recovery path. */
+    fun write(file: File, content: () -> ByteArray) {
         file.parentFile?.mkdirs()
         val atomic = AtomicFile(file)
         val output = atomic.startWrite()
         var written = false
         try {
-            output.write(json.toString().toByteArray(Charsets.UTF_8))
+            output.write(content())
             atomic.finishWrite(output)
             written = true
         } finally {

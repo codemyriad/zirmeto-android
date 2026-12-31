@@ -82,6 +82,36 @@ class CheckpointStateTest {
     /** The JSON as stored and read back: through text, as the file holds it. */
     private fun stored(state: CheckpointState) = JSONObject(CheckpointState.encode(state).toString())
 
+    @Test fun directSpeakerCacheMatchesTheCompleteJsonIncludingLoggedWords() {
+        val template = Job().state
+        val log = WordLogRef(1, 40)
+        val marker = "Ω\u0000/</́中 🎧 \"cache\":\"\" \"diarizer\":{\"cache\":\"\"}"
+        val bits = intArrayOf(0, -1, 1, Int.MIN_VALUE, Int.MAX_VALUE, Float.POSITIVE_INFINITY.toRawBits())
+        for (size in listOf(-1, 0, 1, 767, 768, 769, 770, 4096, SpeakerBudget.DIARIZER_STATE_FLOATS)) {
+            val cache = if (size < 0) null else FloatArray(size) { Float.fromBits(bits[it % bits.size]) }
+            val state = template.copy(
+                source = marker,
+                speakerPrefix = marker,
+                diarizer = cache?.let { DiarizerState(it, 2458, listOf(SpeakerTurn(1290, 15_019, 0)), 2, 448_000) },
+            )
+            val bytes = CheckpointState.encodeBytes(state, log)
+            assertArrayEquals("cache size $size", CheckpointState.encode(state, log).toString().toByteArray(), bytes)
+            val read = CheckpointState.decode(JSONObject(String(bytes, Charsets.UTF_8)), words.take(log.count))
+            assertEquals(words, read.recognition.chunks.words)
+            if (cache != null) {
+                val restored = checkNotNull(read.diarizer).cache
+                assertEquals(cache.size, restored.size)
+                assertTrue(cache.indices.all { cache[it].toRawBits() == restored[it].toRawBits() })
+            }
+        }
+    }
+
+    @Test fun anUnknownOrAmbiguousCacheSlotRequiresTheStandardWriter() {
+        val cache = FloatArray(1024)
+        assertEquals(null, SpeakerCacheBytes.fill("{}", cache))
+        assertEquals(null, SpeakerCacheBytes.fill("""{"cache":"","sub":{"cache":""}}""", cache))
+    }
+
     @Test fun encodingWritesExactlyTheVersionTwoMembers() {
         val json = stored(Job().state)
         assertEquals(CheckpointState.KEYS, json.keys().asSequence().toSet())

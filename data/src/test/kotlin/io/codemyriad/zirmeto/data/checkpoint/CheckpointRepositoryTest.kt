@@ -4,6 +4,7 @@ import android.util.AtomicFile
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointOrigin
 import io.codemyriad.zirmeto.core.checkpoint.CheckpointState
 import io.codemyriad.zirmeto.core.checkpoint.CommittedPrefix
+import io.codemyriad.zirmeto.core.checkpoint.DiarizerState
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.OggOpusPrefixScanner
 import io.codemyriad.zirmeto.core.format.Word
@@ -19,6 +20,7 @@ import io.codemyriad.zirmeto.data.notes.NotesHarness
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,6 +72,32 @@ class CheckpointRepositoryTest {
         assertEquals(state.doneMs, loaded.state.doneMs)
         assertEquals(state.recognition.chunks.words, loaded.state.recognition.chunks.words)
         assertEquals(CheckpointState.encode(state).toString(), CheckpointState.encode(loaded.state).toString())
+    }
+
+    @Test fun aLargeSpeakerCacheKeepsThePreviousCheckpointBytesAfterAResume() {
+        val cache = FloatArray(16_384) { Float.fromBits(it * 257 - 1) }
+        val state = h.checkpoint(id).copy(diarizer = DiarizerState(cache, 4250, emptyList()))
+        save(state)
+        val restored = (load() as CheckpointLoad.Valid).state
+        val floats = checkNotNull(restored.diarizer).cache
+        assertTrue(cache.indices.all { cache[it].toRawBits() == floats[it].toRawBits() })
+        val next = restored.copy(elapsedMs = restored.elapsedMs + 500)
+        save(next)
+        val bytes = checkpointFile.readBytes()
+        val ref = CheckpointState.wordLog(JSONObject(String(bytes, Charsets.UTF_8)))
+        assertArrayEquals(CheckpointState.encode(next, ref).toString().toByteArray(), bytes)
+        assertEquals(state.recognition.chunks.words, loadedWords())
+    }
+
+    @Test fun aSerializationFailureKeepsThePreviousAtomicFile() {
+        val state = h.checkpoint(id)
+        save(state)
+        val bytes = checkpointFile.readBytes()
+        assertThrows(IllegalStateException::class.java) {
+            WorkFiles.write(checkpointFile) { error("serializing the next speaker cache") }
+        }
+        assertArrayEquals(bytes, checkpointFile.readBytes())
+        assertEquals(state.doneMs, (load() as CheckpointLoad.Valid).state.doneMs)
     }
 
     @Test fun blockingCallsRefuseTheMainThread() {

@@ -360,10 +360,23 @@ data class CheckpointState(
          * [log]. The first `log.count` words are in `words.log`, so `chunks.words` holds only the words after them.
          * Batch checkpoints without a committed prefix omit `origin` and `committedPrefix` to keep the v2 key set.
          */
-        fun encode(state: CheckpointState, log: WordLogRef = WordLogRef.EMPTY): JSONObject = JSONObject()
+        fun encode(state: CheckpointState, log: WordLogRef = WordLogRef.EMPTY): JSONObject =
+            encode(state, log, includeCache = true)
+
+        /** The same UTF-8 bytes as [encode], without a large intermediate Base64 string on speaker jobs. */
+        fun encodeBytes(state: CheckpointState, log: WordLogRef = WordLogRef.EMPTY): ByteArray {
+            val cache = state.diarizer?.cache
+            if (cache != null && cache.size >= SpeakerCacheBytes.MIN_FLOATS) {
+                val template = encode(state, log, includeCache = false).toString()
+                SpeakerCacheBytes.fill(template, cache)?.let { return it }
+            }
+            return encode(state, log).toString().toByteArray(Charsets.UTF_8)
+        }
+
+        private fun encode(state: CheckpointState, log: WordLogRef, includeCache: Boolean): JSONObject = JSONObject()
             .put("recognition", json(state.recognition, log.count))
             .put("encoder", state.encoder?.let(::json))
-            .put("diarizer", state.diarizer?.let(::json))
+            .put("diarizer", state.diarizer?.let { json(it, includeCache) })
             .put("speakerPrefix", state.speakerPrefix)
             .put("speakerFailure", state.speakerFailure)
             .put("clipSamples", state.clipSamples)
@@ -504,7 +517,10 @@ data class CheckpointState(
             )
         }
 
-        fun json(diarizer: DiarizerState): JSONObject = JSONObject().put("cache", CheckpointData.floats(diarizer.cache))
+        fun json(diarizer: DiarizerState): JSONObject = json(diarizer, includeCache = true)
+
+        private fun json(diarizer: DiarizerState, includeCache: Boolean): JSONObject = JSONObject()
+            .put("cache", if (includeCache) CheckpointData.floats(diarizer.cache) else "")
             .put("elapsedMs", diarizer.elapsedMs)
             .put("threads", diarizer.threads)
             .put("trackSamples", diarizer.trackSamples)
