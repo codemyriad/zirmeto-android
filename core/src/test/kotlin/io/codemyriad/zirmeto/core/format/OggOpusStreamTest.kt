@@ -76,6 +76,24 @@ class OggOpusStreamTest {
         }
     }
 
+    @Test
+    fun resumedFinalPacketKeepsTheLegacyBytesAtEveryPageBoundary() {
+        val tags = "OpusTags".toByteArray() + ByteArray(2 * 65_025 - 8)
+        val first = byteArrayOf(-8, 1)
+        for (size in listOf(254, 255, 256, 510, 65_024, 65_025, 65_026, 65_536)) {
+            val last = ByteArray(size) { it.toByte() }.also { it[0] = -8 }
+            val stream = OggOpus.Stream(head, tags, listOf(first, last), 1680, true)
+            val expected = legacyMux(stream, tags, 51)
+            val out = ByteArrayOutputStream()
+            val live = OggOpus.LiveMuxer(out, head, tags, 51)
+            live.add(first)
+            live.add(last)
+            OggOpus.LiveMuxer(out, head, tags, 51, live.checkpoint()).finish(stream.finalGranule)
+            assertArrayEquals("Final packet of $size bytes", expected, out.toByteArray())
+            assertEquals(stream.digest(), OggOpus.read(out.toByteArray()).digest())
+        }
+    }
+
     @Test fun muxerStreamsTheSameBytesAndDropsFlushPackets() {
         val tags = ZirmetoDocument.tagsPacket(emptyList())
         for (bytes in fixtures()) {
