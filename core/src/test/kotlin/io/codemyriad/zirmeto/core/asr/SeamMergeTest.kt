@@ -190,6 +190,29 @@ class SeamMergeTest {
     // A forced cut at 11.0 s decoded with a second of the recording on each side: the overlap is 10.0 to 12.0 s.
     private fun splice(acc: List<Word>, next: List<Word>) = SeamMerge.splice(acc, next, 10_000, 2_000)
 
+    @Test fun aWordAcrossTheEntireOverlapRulesOutEveryProposedBoundary() {
+        val span = w("span", 7_999, 12_600)
+        val before = w("before", 10_950, 10_950)
+        val after = w("after", 11_250, 11_250)
+        val got = splice(listOf(span, before), listOf(after))
+        assertEquals(listOf(span, before, after), got)
+        assertSame(before, got[1])
+    }
+
+    @Test fun equallyCloseGapsChooseTheFirstBoundaryInDecodeOrder() {
+        val early = w("early", 8_000, 9_000)
+        val first = w("first", 11_100, 11_100)
+        val tied = w("tied", 10_900, 10_900)
+        val late = w("late", 12_500, 13_000)
+        val left = java.util.LinkedList(listOf(late, early, first, tied))
+        val right = listOf(w("other", 10_900, 10_900), late)
+        assertEquals(listOf(early, tied, late), splice(left, right))
+        val tagged = (left + right).mapIndexed { i, value -> i to value }
+        val result = SeamMerge.splice(tagged.take(4), tagged.drop(4), 10_000, 2_000) { it.second }
+        assertEquals(listOf(1, 3, 5), result.map { it.first })
+        assertSame(tagged.last(), result.last())
+    }
+
     @Test fun aWordTheCutRunsThroughIsKeptOnceAndEachEdgeComesFromTheOtherDecode() {
         val acc = listOf(
             w("first", 9_000, 9_400),
