@@ -21,6 +21,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 - When you transcribe with speakers, Zirmeto can spend less time saving your progress. Paused notes keep the same format.
 - On Android 8 through 10, Zirmeto can read imported MP3 files in larger groups on phones that use Google's MP3 decoder.
 - Parakeet can spend less time checking the size of long transcripts as new words arrive.
+- If you have many recordings, a waiting transcription can start sooner when you open Zirmeto.
 
 ## [1.0.1] - 2026-12-28
 

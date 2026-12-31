@@ -109,6 +109,16 @@ abstract class NoteDao {
     @Query("SELECT id FROM notes")
     abstract suspend fun ids(): List<String>
 
+    // Preselect each set at the time of its startup pass. Document and job checks stay in DocumentRepository.
+    @Query("SELECT * FROM notes WHERE title_dirty != 0")
+    abstract suspend fun withDirtyTitles(): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE started_at IS NOT NULL")
+    abstract suspend fun withUserStarts(): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE moments_dirty != 0")
+    abstract suspend fun withDirtyMoments(): List<NoteEntity>
+
     @Query("SELECT COUNT(*) FROM notes")
     abstract suspend fun noteCount(): Int
 
