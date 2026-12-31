@@ -102,104 +102,6 @@ class ProgressTrackerTest {
         t.close()
     }
 
-    @Test fun firstSavedWordsAppearBetweenTicksWithoutRefreshingProgress() = runTest {
-        val t = Tracked(this)
-        t.send(started())
-        val progress = t.progress
-        val batteryReads = t.battery.reads.size
-        advanceTimeBy(300)
-        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
-        assertTrue(t.draft.words.isEmpty())
-        t.send(JobEvent.Checkpointed(28_000))
-        assertEquals(words(0, 28), t.draft.words)
-        assertEquals(26_000L, t.draft.tentativeFromMs)
-        assertEquals("Speaker 1", t.draft.labels["a"])
-        assertTrue(t.draft.namingOpen)
-        assertSame(progress, t.progress)
-        assertEquals(batteryReads, t.battery.reads.size)
-
-        t.send(JobEvent.WindowDone(40_000, 70_000, words(0, 40)))
-        t.send(JobEvent.Checkpointed(40_000))
-        advanceTimeBy(699)
-        assertEquals(28, t.draft.words.size)
-        assertSame(progress, t.progress)
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(40, t.draft.words.size)
-        assertEquals(40, t.progress.words)
-        assertEquals(40_000L, t.progress.doneMs)
-        t.close()
-    }
-
-    @Test fun resumeSkipsTheRestoredDraftAndWaitsForTheNextSavedWords() = runTest {
-        val t = Tracked(this)
-        val restored = JobEvent.Restored(28_000, 70_000, words(0, 28), 50_000)
-        t.send(started(restored = restored))
-        val progress = t.progress
-        t.send(JobEvent.Checkpointed(28_000))
-        t.send(JobEvent.WindowDone(39_000, 70_000, words(0, 28)))
-        t.send(JobEvent.Checkpointed(39_000))
-        assertEquals(28, t.draft.words.size)
-        t.names.set(t.names.get().rename("a", "Ada"))
-        t.send(JobEvent.WindowDone(48_000, 70_000, words(0, 48)))
-        t.send(JobEvent.Checkpointed(48_000))
-        assertEquals(words(0, 48), t.draft.words)
-        assertEquals("Ada", t.draft.labels["a"])
-        assertEquals(46_000L, t.draft.tentativeFromMs)
-        assertSame(progress, t.progress)
-        t.close()
-    }
-
-    @Test fun silenceAndAnOlderCheckpointDoNotRevealNewerWords() = runTest {
-        val t = Tracked(this)
-        t.send(started())
-        val initial = t.phase
-        t.send(JobEvent.WindowDone(2_000, 70_000, emptyList()))
-        t.send(JobEvent.Checkpointed(2_000))
-        t.send(JobEvent.WindowDone(5_000, 70_000, words(2, 5)))
-        t.send(JobEvent.Checkpointed(2_000))
-        assertSame(initial, t.phase)
-        t.send(JobEvent.Checkpointed(5_000))
-        assertEquals(words(2, 5), t.draft.words)
-        t.close()
-    }
-
-    @Test fun aTickThatAlreadyShowedNewWordsWinsTheFirstUpdate() = runTest {
-        val t = Tracked(this)
-        t.send(started())
-        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
-        tick()
-        val afterTick = t.phase
-        t.send(JobEvent.Checkpointed(10_000))
-        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
-        t.send(JobEvent.Checkpointed(28_000))
-        assertSame(afterTick, t.phase)
-        assertEquals(10, t.draft.words.size)
-        tick()
-        assertEquals(28, t.draft.words.size)
-        t.close()
-    }
-
-    @Test fun aLateCheckpointCannotReplaceStoppingOrAnUnsuccessfulRun() = runTest {
-        val t = Tracked(this)
-        t.send(started())
-        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
-        t.send(JobEvent.Stopping)
-        val stopped = t.phase as JobPhase.Stopping
-        t.send(JobEvent.Checkpointed(10_000))
-        assertSame(stopped, t.phase)
-        assertTrue(checkNotNull(stopped.last).draft.words.isEmpty())
-        t.close()
-
-        val failed = Tracked(this)
-        failed.send(started())
-        val waiting = failed.phase
-        failed.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
-        failed.send(JobEvent.Ended(JobOutcome.Failed(JobFailure.CheckpointMismatch)))
-        failed.close()
-        assertSame(waiting, failed.phase)
-    }
-
     @Test fun refreshPublishesTheNamesAtOnce() = runTest {
         val t = Tracked(this)
         t.send(started(totalMs = 70_000))
@@ -683,78 +585,176 @@ class ProgressTrackerTest {
         assertTrue(t.progress.lowMemory)
         t.close()
     }
+}
 
-    // Helpers ---------------------------------------------------------------------------------------------------
+class ProgressTrackerDraftTest {
+    @Test fun firstSavedWordsAppearBetweenTicksWithoutRefreshingProgress() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        val progress = t.progress
+        val batteryReads = t.battery.reads.size
+        advanceTimeBy(300)
+        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
+        assertTrue(t.draft.words.isEmpty())
+        t.send(JobEvent.Checkpointed(28_000))
+        assertEquals(words(0, 28), t.draft.words)
+        assertEquals(26_000L, t.draft.tentativeFromMs)
+        assertEquals("Speaker 1", t.draft.labels["a"])
+        assertTrue(t.draft.namingOpen)
+        assertSame(progress, t.progress)
+        assertEquals(batteryReads, t.battery.reads.size)
 
-    private fun started(
-        totalMs: Long = 70_000,
-        restored: JobEvent.Restored? = null,
-        speakers: Boolean = true,
-        prints: Boolean = true,
-        lowMemory: Boolean = false,
-    ) = JobEvent.Started(totalMs, restored, speakers, prints, lowMemory)
-
-    /** One word a second from [fromS] (inclusive) to [toS] (exclusive), all by speaker "a". */
-    private fun words(fromS: Int, toS: Int) = (fromS until toS).map { second ->
-        Word("a", second * 1_000L, second * 1_000L + 500, "w$second")
-    }
-
-    /** Completed windows at [done] of [totalMs], 10 s of run time apart, then one tick. */
-    private fun TestScope.windows(t: Tracked, vararg done: Long, totalMs: Long = 70_000) {
-        done.forEach {
-            advanceTimeBy(10_000)
-            t.send(JobEvent.WindowDone(it, totalMs, words(0, (it / 1000).toInt())))
-        }
-        tick()
-    }
-
-    /** Past the next tick and the 400 ms stage debounce. */
-    private fun TestScope.tick() {
-        advanceTimeBy(1_000)
+        t.send(JobEvent.WindowDone(40_000, 70_000, words(0, 40)))
+        t.send(JobEvent.Checkpointed(40_000))
+        advanceTimeBy(699)
+        assertEquals(28, t.draft.words.size)
+        assertSame(progress, t.progress)
+        advanceTimeBy(1)
         runCurrent()
+        assertEquals(40, t.draft.words.size)
+        assertEquals(40, t.progress.words)
+        assertEquals(40_000L, t.progress.doneMs)
+        t.close()
     }
 
-    private class ScriptedBattery(private val level: (Long) -> BatteryProjection.Reading?) : BatterySource {
-        val reads = mutableListOf<Long>()
-
-        override fun read(elapsedMs: Long): BatteryProjection.Reading? {
-            reads += elapsedMs
-            return level(elapsedMs)
-        }
+    @Test fun resumeSkipsTheRestoredDraftAndWaitsForTheNextSavedWords() = runTest {
+        val t = Tracked(this)
+        val restored = JobEvent.Restored(28_000, 70_000, words(0, 28), 50_000)
+        t.send(started(restored = restored))
+        val progress = t.progress
+        t.send(JobEvent.Checkpointed(28_000))
+        t.send(JobEvent.WindowDone(39_000, 70_000, words(0, 28)))
+        t.send(JobEvent.Checkpointed(39_000))
+        assertEquals(28, t.draft.words.size)
+        t.names.set(t.names.get().rename("a", "Ada"))
+        t.send(JobEvent.WindowDone(48_000, 70_000, words(0, 48)))
+        t.send(JobEvent.Checkpointed(48_000))
+        assertEquals(words(0, 48), t.draft.words)
+        assertEquals("Ada", t.draft.labels["a"])
+        assertEquals(46_000L, t.draft.tentativeFromMs)
+        assertSame(progress, t.progress)
+        t.close()
     }
 
-    /** A tracker on the test scheduler: its clock is virtual time, its events a channel the test fills. */
-    private class Tracked(
-        private val scope: TestScope,
-        finalizationMs: Long = 0,
-        val battery: ScriptedBattery = ScriptedBattery { BatteryProjection.Reading(it, 50, charging = false) },
-        voices: Map<String, String> = emptyMap(),
-        initialSpeed: Double? = null,
-    ) {
-        val names = AtomicReference(CheckpointNames(emptyMap(), emptyMap()))
-        private val events = Channel<JobEvent>(Channel.UNLIMITED)
-        val tracker = ProgressTracker(
-            DraftSources(names::get, { voices }, { "Speaker $it" }),
-            finalizationMs,
-            battery,
-            clock = { scope.testScheduler.currentTime },
-            dispatcher = StandardTestDispatcher(scope.testScheduler),
-            initialSpeed = initialSpeed,
-        )
-        val outcome: Deferred<JobOutcome?> = scope.backgroundScope.async { tracker.run(events) }
+    @Test fun silenceAndAnOlderCheckpointDoNotRevealNewerWords() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        val initial = t.phase
+        t.send(JobEvent.WindowDone(2_000, 70_000, emptyList()))
+        t.send(JobEvent.Checkpointed(2_000))
+        t.send(JobEvent.WindowDone(5_000, 70_000, words(2, 5)))
+        t.send(JobEvent.Checkpointed(2_000))
+        assertSame(initial, t.phase)
+        t.send(JobEvent.Checkpointed(5_000))
+        assertEquals(words(2, 5), t.draft.words)
+        t.close()
+    }
 
-        val phase: JobPhase get() = tracker.phase.value
-        val progress: RunningProgress get() = (phase as JobPhase.Transcribing).progress
-        val draft: DraftState get() = (phase as JobPhase.Transcribing).draft
+    @Test fun aTickThatAlreadyShowedNewWordsWinsTheFirstUpdate() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        tick()
+        val afterTick = t.phase
+        t.send(JobEvent.Checkpointed(10_000))
+        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
+        t.send(JobEvent.Checkpointed(28_000))
+        assertSame(afterTick, t.phase)
+        assertEquals(10, t.draft.words.size)
+        tick()
+        assertEquals(28, t.draft.words.size)
+        t.close()
+    }
 
-        fun send(event: JobEvent) {
-            events.trySend(event)
-            scope.runCurrent()
-        }
+    @Test fun aLateCheckpointCannotReplaceStoppingOrAnUnsuccessfulRun() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        t.send(JobEvent.Stopping)
+        val stopped = t.phase as JobPhase.Stopping
+        t.send(JobEvent.Checkpointed(10_000))
+        assertSame(stopped, t.phase)
+        assertTrue(checkNotNull(stopped.last).draft.words.isEmpty())
+        t.close()
 
-        fun close() {
-            events.close()
-            scope.runCurrent()
-        }
+        val failed = Tracked(this)
+        failed.send(started())
+        val waiting = failed.phase
+        failed.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        failed.send(JobEvent.Ended(JobOutcome.Failed(JobFailure.CheckpointMismatch)))
+        failed.close()
+        assertSame(waiting, failed.phase)
+    }
+}
+
+private fun started(
+    totalMs: Long = 70_000,
+    restored: JobEvent.Restored? = null,
+    speakers: Boolean = true,
+    prints: Boolean = true,
+    lowMemory: Boolean = false,
+) = JobEvent.Started(totalMs, restored, speakers, prints, lowMemory)
+
+/** One word a second from [fromS] (inclusive) to [toS] (exclusive), all by speaker "a". */
+private fun words(fromS: Int, toS: Int) = (fromS until toS).map { second ->
+    Word("a", second * 1_000L, second * 1_000L + 500, "w$second")
+}
+
+/** Completed windows at [done] of [totalMs], 10 s of run time apart, then one tick. */
+private fun TestScope.windows(t: Tracked, vararg done: Long, totalMs: Long = 70_000) {
+    done.forEach {
+        advanceTimeBy(10_000)
+        t.send(JobEvent.WindowDone(it, totalMs, words(0, (it / 1000).toInt())))
+    }
+    tick()
+}
+
+/** Past the next tick and the 400 ms stage debounce. */
+private fun TestScope.tick() {
+    advanceTimeBy(1_000)
+    runCurrent()
+}
+
+private class ScriptedBattery(private val level: (Long) -> BatteryProjection.Reading?) : BatterySource {
+    val reads = mutableListOf<Long>()
+
+    override fun read(elapsedMs: Long): BatteryProjection.Reading? {
+        reads += elapsedMs
+        return level(elapsedMs)
+    }
+}
+
+/** A tracker on the test scheduler: its clock is virtual time, its events a channel the test fills. */
+private class Tracked(
+    private val scope: TestScope,
+    finalizationMs: Long = 0,
+    val battery: ScriptedBattery = ScriptedBattery { BatteryProjection.Reading(it, 50, charging = false) },
+    voices: Map<String, String> = emptyMap(),
+    initialSpeed: Double? = null,
+) {
+    val names = AtomicReference(CheckpointNames(emptyMap(), emptyMap()))
+    private val events = Channel<JobEvent>(Channel.UNLIMITED)
+    val tracker = ProgressTracker(
+        DraftSources(names::get, { voices }, { "Speaker $it" }),
+        finalizationMs,
+        battery,
+        clock = { scope.testScheduler.currentTime },
+        dispatcher = StandardTestDispatcher(scope.testScheduler),
+        initialSpeed = initialSpeed,
+    )
+    val outcome: Deferred<JobOutcome?> = scope.backgroundScope.async { tracker.run(events) }
+
+    val phase: JobPhase get() = tracker.phase.value
+    val progress: RunningProgress get() = (phase as JobPhase.Transcribing).progress
+    val draft: DraftState get() = (phase as JobPhase.Transcribing).draft
+
+    fun send(event: JobEvent) {
+        events.trySend(event)
+        scope.runCurrent()
+    }
+
+    fun close() {
+        events.close()
+        scope.runCurrent()
     }
 }

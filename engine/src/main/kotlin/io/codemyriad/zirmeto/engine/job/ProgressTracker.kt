@@ -296,9 +296,10 @@ class ProgressTracker(
             val initial = wordsAtStart ?: return
             if (words.size <= initial || savedMs < windowEndMs) return
             wordsAtStart = null
-            val shown = state.value as? JobPhase.Transcribing ?: return
-            if (shown.draft.words.size > initial) return
-            state.value = shown.copy(draft = draft(this, done = false, doneMs = savedMs))
+            val shown = state.value
+            if (shown is JobPhase.Transcribing && shown.draft.words.size <= initial) {
+                state.value = shown.copy(draft = draft(this, done = false, doneMs = savedMs))
+            }
         }
 
         fun on(event: JobEvent) {
