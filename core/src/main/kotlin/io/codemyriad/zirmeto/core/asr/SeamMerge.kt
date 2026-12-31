@@ -68,10 +68,24 @@ object SeamMerge {
             return if (clamped && replacement) items.subList(0, anchor.acc) + more.subList(anchor.next, more.size)
             else items.subList(0, anchor.acc + 1) + more.subList(anchor.next + 1, more.size)
         }
-        val inside = { at: Long -> (acc + next).any { it.startMs < at && at < it.endMs } }
-        val joinMs = (acc + next).flatMap { listOf(it.startMs, it.endMs) }.filter { it in overlapStartMs..overlapEndMs && !inside(it) }
-            .minByOrNull { Math.abs(it - cutMs) } ?: cutMs
-        return items.filterIndexed { i, _ -> midpointMs(acc[i]) < joinMs } + more.filterIndexed { i, _ -> midpointMs(next[i]) >= joinMs }
+        val joinMs = nearestGap(acc, next, overlapStartMs..overlapEndMs, cutMs)
+        val kept = ArrayList<T>(items.size + more.size)
+        items.filterIndexedTo(kept) { i, _ -> midpointMs(acc[i]) < joinMs }
+        return more.filterIndexedTo(kept) { i, _ -> midpointMs(next[i]) >= joinMs }
+    }
+
+    private fun nearestGap(acc: List<Word>, next: List<Word>, overlap: LongRange, cutMs: Long): Long {
+        // Only a word touching the overlap can supply a boundary or cover one. Keep the original
+        // order for ties, including starts before ends, even when timestamps are out of order.
+        val near = ArrayList<Word>()
+        for (side in listOf(acc, next)) {
+            side.filterTo(near) {
+                minOf(it.startMs, it.endMs) <= overlap.last && maxOf(it.startMs, it.endMs) >= overlap.first
+            }
+        }
+        val boundaries = near.flatMap { listOf(it.startMs, it.endMs) }
+        val free = boundaries.filter { at -> at in overlap && near.none { it.startMs < at && at < it.endMs } }
+        return free.minByOrNull { Math.abs(it - cutMs) } ?: cutMs
     }
 
     fun splice(acc: List<Word>, next: List<Word>, overlapStartMs: Long, overlapMs: Long): List<Word> =
