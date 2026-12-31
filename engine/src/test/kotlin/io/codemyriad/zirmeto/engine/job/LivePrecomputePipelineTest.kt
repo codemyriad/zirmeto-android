@@ -45,6 +45,24 @@ class LivePrecomputePipelineTest {
         }
     }
 
+    @Test fun parakeetCountsTheChangedSuffixBeforePublishingOrAcceptingAReplay() {
+        val words = MutableList(12) { word }
+        withPipeline(SpeechModel.PARAKEET, maxBodyBytes = WordBodyBudget.bytes(words)) { pipeline ->
+            val published = mutableListOf<List<Word>>()
+            fun callbacks() = pipeline.callbacks({ _, items, _ -> published += items.toList() }).onProgress
+            fun draft() = Parakeet.Progress(0, 0, 0, words)
+            val progress = callbacks()
+            progress(draft())
+            words[10] = word.copy(text = word.text + "x")
+            val error = assertThrows(UserFacingException::class.java) { progress(draft()) }
+            assertEquals(Failure.LONG, error.failure)
+            assertEquals(listOf(List(12) { word }), published)
+            words.removeAt(0)
+            callbacks()(draft())
+            assertEquals(words, published.last())
+        }
+    }
+
     @Test fun aRevisedSeamAtTheSameWordCountIsCheckedBeforePublication() {
         for (model in listOf(SpeechModel.PARAKEET, SpeechModel.INCLUDED)) {
             withPipeline(model, maxBodyBytes = WordBodyBudget.bytes(listOf(word))) { pipeline ->
