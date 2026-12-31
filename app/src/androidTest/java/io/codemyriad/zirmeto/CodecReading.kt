@@ -47,10 +47,10 @@ internal class CodecReading(file: File, start: Long, decoder: (onCodecUse: (Code
 }
 
 /** Whether this device decodes [mime] with [decoder], on an Android version where that decoder gets batches. */
-internal fun takesBatches(mime: String, decoder: String): Boolean {
+internal fun takesBatches(mime: String, decoder: String, omx: String? = null): Boolean {
     val codec = MediaCodec.createDecoderByType(mime)
     try {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && codec.name == decoder
+        return codec.name == if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) omx else decoder
     } finally {
         codec.release()
     }

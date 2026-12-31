@@ -18,6 +18,7 @@ We made the entries for 0.0.1-beta to 0.1.0 again from the release notes of thes
 - The first new words in an open note can appear before the next progress update, including when you resume transcription.
 - Saving a transcript for a long recording can finish a little sooner. Zirmeto now writes the audio in the note with fewer temporary allocations.
 - When you transcribe with speakers, Zirmeto can spend less time saving your progress. Paused notes keep the same format.
+- On Android 8 through 10, Zirmeto can read imported MP3 files in larger groups on phones that use Google's MP3 decoder.
 
 ## [1.0.1] - 2026-12-28
 
