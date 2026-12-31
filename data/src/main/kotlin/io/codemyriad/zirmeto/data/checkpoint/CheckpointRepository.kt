@@ -133,7 +133,12 @@ class CheckpointRepository(
             listOf(WorkFiles.AUDIO_PART, WorkFiles.CLIPS).map { File(work, it) }.filter { it.isFile }
                 .forEach(syncFile)
             val log = wordLog.save(noteId, work, state)
-            WorkFiles.write(File(work, WorkFiles.CHECKPOINT)) { CheckpointState.encodeBytes(state, log.ref) }
+            val file = File(work, WorkFiles.CHECKPOINT)
+            if (state.diarizer == null) {
+                WorkFiles.write(file, CheckpointState.encode(state, log.ref))
+            } else {
+                WorkFiles.write(file) { CheckpointState.encodeBytes(state, log.ref) }
+            }
             // Only a checkpoint on the disk moves the cursor: after a failed write, the next save writes over the log.
             wordLog.commit(noteId, log)
         }
