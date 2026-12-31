@@ -7,6 +7,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordBodyBudgetTest {
+    @Test fun revisingOrReusingAListAlwaysMatchesAFullCount() {
+        val budget = WordBodyBudget.Revisions()
+        val words = ArrayList<Word>()
+        fun compare() = assertEquals(WordBodyBudget.bytes(words), budget.bytes(words))
+
+        compare()
+        repeat(24) { i -> words.add(Word("s1", i * 500L, i * 500L + 250, "東京 / 🙂")) }
+        compare()
+        words[21] = words[21].copy(text = "\n\t\"")
+        compare()
+        words[22] = words[22].copy(startMs = 99, endMs = 100, speaker = "another")
+        compare()
+        words.removeAt(words.lastIndex)
+        compare()
+        words.add(words[0])
+        compare()
+        words[1] = words[1].copy(text = "early")
+        compare()
+        words.reverse()
+        compare()
+        repeat(5) {
+            words[0] = words.first().copy(text = "new first word $it")
+            compare()
+        }
+        words[20] = words[20].copy(endMs = 20_000)
+        compare()
+        val other = java.util.LinkedList(words.take(3))
+        assertEquals(WordBodyBudget.bytes(other), budget.bytes(other))
+        compare()
+        words.clear()
+        compare()
+    }
+
+    @Test fun aRestoredDraftCanFirstGrowThenShrinkAcrossManyOverlaps() {
+        val restored = LongRun().words(LongRun.HOUR_MS)
+        val budget = WordBodyBudget.Revisions()
+        val words = ArrayList(restored)
+        repeat(60) { window ->
+            words.subList(words.size - window, words.size).clear()
+            repeat(60 - window) { words.add(restored[window].copy(text = "new / $window")) }
+            assertEquals(WordBodyBudget.bytes(words), budget.bytes(words))
+        }
+        assertEquals(budget.bytes(words), WordBodyBudget.Revisions().bytes(words))
+    }
+
     @Test fun liveBudgetReadsEachWordOnlyOnceAcrossElevenHoursOfProgress() {
         val words = LongRun().words(11 * LongRun.HOUR_MS)
         var visible = 0

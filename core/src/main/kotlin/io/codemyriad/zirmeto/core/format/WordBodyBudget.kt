@@ -43,6 +43,45 @@ object WordBodyBudget {
         }
     }
 
+    /**
+     * A Parakeet window can replace words where it meets the preceding window. Keep our own
+     * references to the immutable words, since the caller can edit a list between updates.
+     * Only the identical prefix keeps its cost. Start a new counter on restore or replay.
+     */
+    class Revisions {
+        private val previous = ArrayList<Word>()
+        private var start: Word? = null
+        private var total = HEADER_BYTES.toLong()
+
+        fun bytes(words: List<Word>): Long {
+            // When the whole draft keeps changing, count it directly until two updates share a start.
+            val first = words.firstOrNull()
+            val replaced = start != null && start !== first
+            start = first
+            if (replaced || words !is RandomAccess) {
+                previous.clear()
+                total = HEADER_BYTES.toLong()
+                return WordBodyBudget.bytes(words)
+            }
+            val limit = minOf(previous.size, words.size)
+            var prefix = 0
+            while (prefix < limit && previous[prefix] === words[prefix]) prefix++
+            // Recounting is cheaper than subtracting most of the previous draft.
+            if (prefix < previous.size / 2) {
+                previous.clear()
+                total = HEADER_BYTES.toLong()
+                prefix = 0
+            }
+            while (previous.size > prefix) total -= itemBytes(previous.removeAt(previous.lastIndex))
+            for (i in prefix until words.size) {
+                val word = words[i]
+                previous.add(word)
+                total += itemBytes(word)
+            }
+            return total
+        }
+    }
+
     /** Whether the body of [words] fits in [MAX_BYTES]. */
     fun fits(words: List<Word>): Boolean = bytes(words) <= MAX_BYTES
 

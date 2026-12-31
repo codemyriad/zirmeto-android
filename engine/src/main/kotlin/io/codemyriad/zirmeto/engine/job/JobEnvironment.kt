@@ -53,9 +53,10 @@ class JobEnvironment(
  * The others can change the preceding seam even when the word count stays the same.
  */
 internal fun JobEnvironment.progressLimit(model: SpeechModel): (List<Word>) -> Unit {
-    val budget = if (model == SpeechModel.COHERE_NANO) WordBodyBudget.AppendOnly() else null
+    val spans = if (model == SpeechModel.COHERE_NANO) WordBodyBudget.AppendOnly() else null
+    val windows = if (model == SpeechModel.PARAKEET) WordBodyBudget.Revisions() else null
     return { words ->
-        val bytes = budget?.bytes(words) ?: WordBodyBudget.bytes(words)
+        val bytes = spans?.bytes(words) ?: windows?.bytes(words) ?: WordBodyBudget.bytes(words)
         requireUser(bytes <= maxBodyBytes, Failure.LONG)
     }
 }
