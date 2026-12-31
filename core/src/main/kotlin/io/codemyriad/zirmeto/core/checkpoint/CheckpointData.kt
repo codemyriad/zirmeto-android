@@ -11,11 +11,16 @@ object CheckpointData {
         require(value.length <= 4 * 1024 * 1024)
         return Base64.getDecoder().decode(value)
     }
-    fun floats(value: FloatArray): String {
+    fun floats(value: FloatArray): String = bytes(littleEndian(value))
+
+    internal fun base64Floats(value: FloatArray): ByteArray = Base64.getEncoder().encode(littleEndian(value))
+
+    private fun littleEndian(value: FloatArray): ByteArray {
         val buffer = ByteBuffer.allocate(value.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.asFloatBuffer().put(value)
-        return bytes(buffer.array())
+        return buffer.array()
     }
+
     fun floats(value: String, maximum: Int): FloatArray {
         val data = bytes(value)
         require(data.size % 4 == 0 && data.size / 4 <= maximum)
