@@ -184,6 +184,7 @@ class AudioDecoder(
                 format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             }
             var batches = batchesFor(codec.name, format)
+            val omx = if (batches?.separateOutputs == true) OmxPacketReader() else null
             if (batches != null) {
                 if (batches is AdtsBatches) format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
                 // Android uses a size above the decoder's own, and ignores a smaller one.
@@ -216,8 +217,8 @@ class AudioDecoder(
                     }
                     if (reseek) {
                         reseek = false
-                        codec.flush()
                         batches?.flush()
+                        codec.flush()
                         backOffUs *= 2
                         extractor.seekTo(seekUs(), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                         position.restart()
@@ -233,7 +234,8 @@ class AudioDecoder(
                             fed = true
                             val buffer = requireNotNull(codec.getInputBuffer(index))
                             val timeUs = extractor.sampleTime
-                            val size = batches?.let { fill(buffer, it, extractor) } ?: extractor.readSampleData(buffer, 0)
+                            val size = batches?.let { fill(buffer, it, extractor, omx) }
+                                ?: extractor.readSampleData(buffer, 0)
                             if (size < 0) {
                                 codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputEnded = true
@@ -376,7 +378,8 @@ class AudioDecoder(
 
     /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
     private fun batchesFor(codec: String, format: MediaFormat): PacketBatches? = when {
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> null
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R ->
+            if (options.batchMp3 && codec == OMX_MP3_DECODER) mp3Batches(format, omx = true) else null
         options.batchAac && codec == AAC_BATCH_DECODER -> aacBatches(format)
         options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
         else -> null
@@ -388,8 +391,13 @@ class AudioDecoder(
     }
 
     /** Moves the next packets of [extractor] into [buffer]. Returns their bytes, or -1 at the end of the file. */
-    private fun fill(buffer: ByteBuffer, batches: PacketBatches, extractor: MediaExtractor): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1 // batchesFor() gives no batches there.
+    private fun fill(
+        buffer: ByteBuffer,
+        batches: PacketBatches,
+        extractor: MediaExtractor,
+        omx: OmxPacketReader?,
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return checkNotNull(omx).fill(buffer, batches, extractor)
         var used = 0
         while (!batches.full && extractor.sampleSize >= 0) {
             val header = batches.add(extractor.sampleTime, extractor.sampleSize, buffer.capacity() - used) ?: break
@@ -420,6 +428,9 @@ class AudioDecoder(
 
         /** On Android 12 and up this decoder reads every MP3 frame in a buffer. Others may stop after one. */
         const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
+
+        /** Android 8 to 10. Several packets in, but each decoded packet has its own output buffer. */
+        const val OMX_MP3_DECODER = "OMX.google.mp3.decoder"
     }
 }
 
@@ -435,14 +446,18 @@ private fun aacBatches(format: MediaFormat): AdtsBatches? {
     return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
 }
 
-private fun mp3Batches(format: MediaFormat): Mp3Batches? {
+private fun mp3Batches(format: MediaFormat, omx: Boolean = false): Mp3Batches? {
     // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    if (!omx && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
     val trimmed = format.number("encoder-delay") != 0 || format.number("encoder-padding") != 0
     val rate = format.number(MediaFormat.KEY_SAMPLE_RATE)
     val channels = format.number(MediaFormat.KEY_CHANNEL_COUNT)
-    return if (!trimmed && Mp3Batches.takes(rate, channels)) Mp3Batches(rate, channels) else null
+    return if (trimmed || !Mp3Batches.takes(rate, channels)) {
+        null
+    } else {
+        Mp3Batches(rate, channels, separateOutputs = omx)
+    }
 }
 
 private fun MediaFormat.number(key: String) = if (containsKey(key)) getInteger(key) else 0

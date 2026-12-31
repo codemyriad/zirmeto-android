@@ -105,13 +105,16 @@ class Mp3BatchDeviceTest {
         for (included in listOf(false, true)) {
             for ((kind, bytes) in listOf("with its tag" to audio.tagged, "without its tag" to audio.untagged)) {
                 val (single, batched) = batched("$name $kind, included $included", bytes, included = included)
-                if (expectsBatches) {
-                    val packets = audio.frames.size
-                    assertEquals("$name $kind: one packet in a buffer", packets, single.inputBuffers)
-                    assertEquals("$name $kind: sixteen packets in a buffer", (packets + 15) / 16, batched.inputBuffers)
-                }
+                if (expectsBatches) checkBuffers("$name $kind", audio.frames.size, single, batched)
             }
         }
+    }
+
+    private fun checkBuffers(name: String, packets: Int, single: CodecUse, batched: CodecUse) {
+        assertEquals("$name: one packet in a buffer", packets, single.inputBuffers)
+        val group = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) 4 else 16
+        assertEquals("$name: $group packets", (packets + group - 1) / group, batched.inputBuffers)
+        if (group == 4) assertEquals(single.outputBuffers, batched.outputBuffers)
     }
 
     private fun batched(
@@ -129,7 +132,7 @@ class Mp3BatchDeviceTest {
             val api = Build.VERSION.SDK_INT
             Log.i("ZirmetoCompatibility", "API $api, MP3, $name, one packet in a buffer: $single")
             Log.i("ZirmetoCompatibility", "API $api, MP3, $name, batches allowed: $batched")
-            if (onEmulator && api >= Build.VERSION_CODES.S) {
+            if (onEmulator && api != Build.VERSION_CODES.R) {
                 assertTrue("The emulator has ${single.codec.decoder}, so nothing would be tested", expectsBatches)
             }
             assertFalse(single.codec.batched)
@@ -151,8 +154,8 @@ class Mp3BatchDeviceTest {
 
     /** Whether this device has the decoder that gets batches. */
     private val expectsBatches by lazy {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder")
+        Build.VERSION.SDK_INT != Build.VERSION_CODES.R &&
+            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
     }
 
     /** An MP3 asset in its parts: the [tag] is all bytes up to the first [frames] with audio. */

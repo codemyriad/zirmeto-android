@@ -3,15 +3,16 @@ package io.codemyriad.zirmeto.core.audio
 import java.nio.ByteBuffer
 
 /**
- * MP3 frames in batches, for Google's decoder (`c2.android.mp3.decoder`). It decodes every frame in a buffer.
+ * MP3 frames in batches, for Google's decoders. They decode every frame in a buffer.
  *
  * The decoder removes its own delay of [DELAY] frames from the first packet after a start or a flush, and adds as many
- * zeros at the end of the stream. It counts the time from the first packet and ignores the times of the later ones.
+ * zeros at the end of the stream. Codec2 counts time from the first packet. OMX outputs individual packets.
  *
  * It does not report one kind of damage. After a frame with a forbidden block type, the rest of the buffer is silent,
  * but it has the right length and time. Thus [inspect] must see each packet before the decoder gets it.
  */
-class Mp3Batches(private val sampleRate: Int, private val channels: Int) : PacketBatches(sampleRate, channels) {
+class Mp3Batches(private val sampleRate: Int, private val channels: Int, separateOutputs: Boolean = false) :
+    PacketBatches(sampleRate, channels, separateOutputs) {
     private val packetFrames = Mp3Frame.samplesPerFrame(sampleRate)
     private var startUs = 0L
 
@@ -20,7 +21,7 @@ class Mp3Batches(private val sampleRate: Int, private val channels: Int) : Packe
 
     init { require(takes(sampleRate, channels)) }
 
-    override val bufferBytes = MAX_PACKETS * Mp3Frame.MAX_BYTES
+    override val bufferBytes = packetsPerBuffer * Mp3Frame.MAX_BYTES
 
     /** A batch may have any number of packets, so one that does not fit waits for the next batch. */
     override fun add(timeUs: Long, size: Long, room: Int): ByteArray? {
@@ -29,9 +30,9 @@ class Mp3Batches(private val sampleRate: Int, private val channels: Int) : Packe
         if (!fits) return null
         if (frames == 0L) {
             startUs = timeUs
-            append(packetFrames - DELAY)
+            append(packetFrames - DELAY, timeUs)
         } else {
-            append(packetFrames)
+            append(packetFrames, timeUs)
         }
         return NO_HEADER
     }
@@ -56,8 +57,13 @@ class Mp3Batches(private val sampleRate: Int, private val channels: Int) : Packe
         frames = 0
     }
 
-    private fun append(count: Int) {
-        append(DecodedPacket(startUs + frames * SECOND_US / sampleRate, count))
+    // Only the decoder's final 529 zeros have no input packet. They carry the decoder's time.
+    override fun outputPacket(packet: DecodedPacket, timeUs: Long): DecodedPacket =
+        if (packet.frames == DELAY) DecodedPacket(timeUs, DELAY) else super.outputPacket(packet, timeUs)
+
+    private fun append(count: Int, inputUs: Long = 0L) {
+        val time = if (separateOutputs) inputUs else startUs + frames * SECOND_US / sampleRate
+        append(DecodedPacket(time, count))
         frames += count
     }
 
