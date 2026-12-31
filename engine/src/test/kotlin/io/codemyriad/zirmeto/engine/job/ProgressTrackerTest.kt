@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicReference
@@ -99,6 +100,104 @@ class ProgressTrackerTest {
         assertEquals(28_000L, t.progress.doneMs)
         assertEquals(28, t.progress.words)
         t.close()
+    }
+
+    @Test fun firstSavedWordsAppearBetweenTicksWithoutRefreshingProgress() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        val progress = t.progress
+        val batteryReads = t.battery.reads.size
+        advanceTimeBy(300)
+        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
+        assertTrue(t.draft.words.isEmpty())
+        t.send(JobEvent.Checkpointed(28_000))
+        assertEquals(words(0, 28), t.draft.words)
+        assertEquals(26_000L, t.draft.tentativeFromMs)
+        assertEquals("Speaker 1", t.draft.labels["a"])
+        assertTrue(t.draft.namingOpen)
+        assertSame(progress, t.progress)
+        assertEquals(batteryReads, t.battery.reads.size)
+
+        t.send(JobEvent.WindowDone(40_000, 70_000, words(0, 40)))
+        t.send(JobEvent.Checkpointed(40_000))
+        advanceTimeBy(699)
+        assertEquals(28, t.draft.words.size)
+        assertSame(progress, t.progress)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(40, t.draft.words.size)
+        assertEquals(40, t.progress.words)
+        assertEquals(40_000L, t.progress.doneMs)
+        t.close()
+    }
+
+    @Test fun resumeSkipsTheRestoredDraftAndWaitsForTheNextSavedWords() = runTest {
+        val t = Tracked(this)
+        val restored = JobEvent.Restored(28_000, 70_000, words(0, 28), 50_000)
+        t.send(started(restored = restored))
+        val progress = t.progress
+        t.send(JobEvent.Checkpointed(28_000))
+        t.send(JobEvent.WindowDone(39_000, 70_000, words(0, 28)))
+        t.send(JobEvent.Checkpointed(39_000))
+        assertEquals(28, t.draft.words.size)
+        t.names.set(t.names.get().rename("a", "Ada"))
+        t.send(JobEvent.WindowDone(48_000, 70_000, words(0, 48)))
+        t.send(JobEvent.Checkpointed(48_000))
+        assertEquals(words(0, 48), t.draft.words)
+        assertEquals("Ada", t.draft.labels["a"])
+        assertEquals(46_000L, t.draft.tentativeFromMs)
+        assertSame(progress, t.progress)
+        t.close()
+    }
+
+    @Test fun silenceAndAnOlderCheckpointDoNotRevealNewerWords() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        val initial = t.phase
+        t.send(JobEvent.WindowDone(2_000, 70_000, emptyList()))
+        t.send(JobEvent.Checkpointed(2_000))
+        t.send(JobEvent.WindowDone(5_000, 70_000, words(2, 5)))
+        t.send(JobEvent.Checkpointed(2_000))
+        assertSame(initial, t.phase)
+        t.send(JobEvent.Checkpointed(5_000))
+        assertEquals(words(2, 5), t.draft.words)
+        t.close()
+    }
+
+    @Test fun aTickThatAlreadyShowedNewWordsWinsTheFirstUpdate() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        tick()
+        val afterTick = t.phase
+        t.send(JobEvent.Checkpointed(10_000))
+        t.send(JobEvent.WindowDone(28_000, 70_000, words(0, 28)))
+        t.send(JobEvent.Checkpointed(28_000))
+        assertSame(afterTick, t.phase)
+        assertEquals(10, t.draft.words.size)
+        tick()
+        assertEquals(28, t.draft.words.size)
+        t.close()
+    }
+
+    @Test fun aLateCheckpointCannotReplaceStoppingOrAnUnsuccessfulRun() = runTest {
+        val t = Tracked(this)
+        t.send(started())
+        t.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        t.send(JobEvent.Stopping)
+        val stopped = t.phase as JobPhase.Stopping
+        t.send(JobEvent.Checkpointed(10_000))
+        assertSame(stopped, t.phase)
+        assertTrue(checkNotNull(stopped.last).draft.words.isEmpty())
+        t.close()
+
+        val failed = Tracked(this)
+        failed.send(started())
+        val waiting = failed.phase
+        failed.send(JobEvent.WindowDone(10_000, 70_000, words(0, 10)))
+        failed.send(JobEvent.Ended(JobOutcome.Failed(JobFailure.CheckpointMismatch)))
+        failed.close()
+        assertSame(waiting, failed.phase)
     }
 
     @Test fun refreshPublishesTheNamesAtOnce() = runTest {
