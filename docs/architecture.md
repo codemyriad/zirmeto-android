@@ -695,7 +695,7 @@ The purge does not use WorkManager, for these reasons:
 | `TranscriptionJob` | `:engine` | One run of the pipeline for one note: the `MainActivity.transcribe()` of 0.1.0 as named steps. |
 | `ModelInstaller` | `:engine` | The installation sequence: Parakeet, then the VAD, the diarizer and the voiceprint model (each as best effort). |
 | `ModelInstallOwner` | `:app` | The only caller of `ModelInstaller`. It does one installation at a time. The jobs and the standalone download share it. |
-| `ProgressTracker` | `:engine` | It changes the job events into `RunningProgress` and `DraftState`, at 1 Hz. It owns `TranscriptionProgress` and `BatteryProjection`. |
+| `ProgressTracker` | `:engine` | It builds `RunningProgress` and `DraftState` from job events at 1 Hz. The first new words can reach the draft between ticks (section 5.5). It owns `TranscriptionProgress` and `BatteryProjection`. |
 | `InferenceDispatcher`, `NativeBudget` | `:engine` | One `zirmeto-inference` thread, and the `Mutex` for model loads. |
 | `ProcessingCoordinator` | `:app` | The queue logic, the drain loop, `StateFlow<ProcessingState>`, the draft actions and the holds. |
 | `ProcessingService` | `:app` | Only the foreground lifetime: the type, the wake lock, the notification and `onTimeout`. |
@@ -815,6 +815,7 @@ At step 9, the job writes the final prints and matches to `voices/pending/<id>.j
 - Time left: `Calculating` until 3 windows are done since the start or the restart, or while the total is unknown. `Finishing` at 0. Else `Range(roundedRemaining(low + fin), roundedRemaining(high + fin))`, with `fin = processing.finalizationMs`.
 - Battery: `BatteryReader` reads the battery each 10 s, into a new `BatteryProjection` for each run. No reading: hidden. Charging: PluggedIn. Less than 120 s, or a decrease of less than 0.5 %: Measuring. Else: Projected.
 - Draft: `tentativeFromMs = doneMs − 2000`. The UI shows the words that end after this time as unsettled.
+- Once per run, a checkpoint covering a window with more words than at startup can update the draft alone. A regular tick or a rename can already have shown them. A stopped job keeps the draft it had at Stop. The card and notification keep the previous count until their next update.
 
 ### 5.6 Models and consent
 

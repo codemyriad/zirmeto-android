@@ -50,9 +50,9 @@ class DraftSources(
  * use again from its own start.
  *
  * [run] consumes the events on [dispatcher] (`Dispatchers.Default.limitedParallelism(1)` in the app): every member
- * below is confined to it. While the phase is [JobPhase.Transcribing] the tracker publishes once a second, and at once
- * after [refresh]. [clock] is monotonic milliseconds (`SystemClock.elapsedRealtime` in the app); the elapsed time of a
- * run is the checkpoint's elapsed time plus the time since [JobEvent.Started]. [battery] is read every 10 s.
+ * below is confined to it. The progress card updates once a second and after [refresh]. A draft can show the first
+ * new words between ticks once saved. [clock] is monotonic milliseconds (`SystemClock.elapsedRealtime` in the app);
+ * elapsed time includes the restored time and the time since [JobEvent.Started]. [battery] is read every 10 s.
  * [finalizationMs] is the measured matching-and-saving estimate (`processing.finalizationMs`), added to the time left.
  *
  * Rules:
@@ -170,6 +170,7 @@ class ProgressTracker(
             speakers = event.speakers
             matching = event.matching
             words = restored?.words.orEmpty()
+            wordsAtStart = words.size
         }
         publish(done = false)
     }
@@ -269,6 +270,10 @@ class ProgressTracker(
         val pace = ProgressPace()
         var speakers = false
         var words: List<Word> = emptyList()
+        private var windowEndMs = 0L
+
+        /** The restored word count until the first checkpoint with more words. */
+        var wordsAtStart: Int? = null
         var step = Step.READING
         var top = Shown(Stage.READING, 0, 0)
 
@@ -286,6 +291,17 @@ class ProgressTracker(
 
         fun elapsed(): Long = checkpointElapsedMs + (clock() - startedAt)
 
+        /** Leave progress and its tick alone. A tick, a rename or Stop may already have won. */
+        private fun firstDraft(savedMs: Long) {
+            val initial = wordsAtStart ?: return
+            if (words.size <= initial || savedMs < windowEndMs) return
+            wordsAtStart = null
+            val shown = state.value
+            if (shown is JobPhase.Transcribing && shown.draft.words.size <= initial) {
+                state.value = shown.copy(draft = draft(this, done = false, doneMs = savedMs))
+            }
+        }
+
         fun on(event: JobEvent) {
             when (event) {
                 is JobEvent.StageChanged -> stage(this, event.stage, event.startMs, event.endMs)
@@ -302,7 +318,9 @@ class ProgressTracker(
                     progress.complete(event.doneMs, event.totalMs, event.words.size, elapsed())
                     pace.complete(event.doneMs, clock())
                     words = event.words
+                    windowEndMs = event.doneMs
                 }
+                is JobEvent.Checkpointed -> firstDraft(event.doneMs)
                 JobEvent.SpeakersUnavailable -> speakers = false
                 is JobEvent.NamingClosed -> {
                     decoded = true

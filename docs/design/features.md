@@ -154,6 +154,7 @@ The progress card is a polite live region. It updates at most at 1 Hz, and TalkB
 The draft transcript [KEPT, CHANGED visuals] has these parts and rules:
 
 - The header "Draft transcript" and the dashed tag "Words may still change".
+- On a fresh or resumed job the first new words can appear between progress updates as soon as the app saves them. The progress card can show the previous word count until its next update.
 - Turns with the speaker label and the start time of the turn. The words that end after `tentativeFromMs` have the unsettled color.
 - The list follows the newest text automatically. It stops when the user scrolls up and starts again at the bottom.
 - The words are not interactive. A tap on a speaker label opens the Name a speaker sheet in draft mode.
