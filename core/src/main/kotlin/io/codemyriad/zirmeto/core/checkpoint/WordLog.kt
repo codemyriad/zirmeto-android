@@ -41,7 +41,13 @@ object WordLog {
         val text = StringBuilder()
         for (i in from until to) {
             val word = words[i]
-            text.append(JSONArray().put(word.speaker).put(word.startMs).put(word.endMs).put(word.text)).append('\n')
+            if (word.speaker.all { it.plain() } && word.text.all { it.plain() }) {
+                text.append("[\"").append(word.speaker).append("\",")
+                    .append(word.startMs).append(',').append(word.endMs).append(",\"").append(word.text).append("\"]")
+            } else {
+                text.append(JSONArray().put(word.speaker).put(word.startMs).put(word.endMs).put(word.text))
+            }
+            text.append('\n')
         }
         return text.toString().toByteArray(Charsets.UTF_8)
     }
@@ -51,14 +57,18 @@ object WordLog {
      * for any other content, so a damaged log never resumes.
      */
     fun read(bytes: ByteArray, count: Int): List<Word> {
-        require(count >= 0)
+        // Each declared word needs at least a newline. Check this before sizing the array from disk.
+        require(count in 0..bytes.size)
         val text = String(bytes, Charsets.UTF_8)
         val words = ArrayList<Word>(count)
+        val plain = PlainLine(text)
         var at = 0
         while (at < text.length) {
             val end = text.indexOf('\n', at)
             require(end >= 0) { "Unterminated word log line" }
-            words += word(text.substring(at, end))
+            val word = plain.read(at, end) ?: word(text.substring(at, end))
+            require(word.startMs >= 0 && word.endMs >= word.startMs && word.speaker.isNotEmpty() && word.text.isNotEmpty())
+            words += word
             at = end + 1
         }
         require(words.size == count) { "Word log holds ${words.size} words, expected $count" }
@@ -70,13 +80,66 @@ object WordLog {
         require(item.length() == WORD_MEMBERS) { "Not a word" }
         val speaker = item.get(0) as? String ?: throw IllegalArgumentException("Not a speaker")
         val text = item.get(TEXT) as? String ?: throw IllegalArgumentException("Not a word text")
-        val word = Word(speaker, item.getLong(1), item.getLong(2), text)
-        require(word.startMs >= 0 && word.endMs >= word.startMs && word.speaker.isNotEmpty() && word.text.isNotEmpty())
-        word
+        Word(speaker, item.getLong(1), item.getLong(2), text)
     } catch (error: JSONException) {
         throw IllegalArgumentException("Damaged word log line", error)
     }
 
+    // The usual log line contains two unescaped strings and two decimal millisecond counts.
+    // Keep platform JSON rules for all other input, including escapes, whitespace, padded numbers
+    // (some readers accept octal), large integers, and malformed lines.
+    private class PlainLine(private val source: String) {
+        private var at = 0
+        private var end = 0
+
+        fun read(from: Int, to: Int): Word? {
+            at = from
+            end = to
+            val speaker = stringAfter('[')
+            val startMs = millis()
+            val endMs = millis()
+            val text = stringAfter(',')
+            return if (speaker != null && text != null && startMs >= 0 && endMs >= 0 && take(']') && at == end) {
+                Word(speaker, startMs, endMs, text)
+            } else {
+                null
+            }
+        }
+
+        private fun take(c: Char): Boolean {
+            if (at >= end || source[at] != c) return false
+            at++
+            return true
+        }
+
+        private fun stringAfter(marker: Char): String? {
+            if (!take(marker) || !take('"')) return null
+            val start = at
+            while (at < end && source[at].plain()) at++
+            return if (take('"')) source.substring(start, at - 1) else null
+        }
+
+        private fun millis(): Long {
+            if (!take(',') || at >= end || source[at] !in '0'..'9') return -1
+            val start = at
+            var value = 0L
+            while (at < end && at - start < TIME_DIGITS && source[at] in '0'..'9') {
+                value = value * RADIX + (source[at++] - '0')
+            }
+            return if (at - start > 1 && source[start] == '0') -1 else value
+        }
+    }
+
+    // JSONStringer on Android and org.json on the JVM differ on slashes and some Unicode ranges.
+    // Only copy characters that both write literally.
+    private fun Char.plain(): Boolean = when (this) {
+        '"', '\\', '/' -> false
+        in ' '..'~', in '\u00a0'..'\u1fff', in '\u2100'..'\ud7ff' -> true
+        else -> false
+    }
+
+    private const val TIME_DIGITS = 9
+    private const val RADIX = 10
     private const val WORD_MEMBERS = 4
     private const val TEXT = 3
 }
