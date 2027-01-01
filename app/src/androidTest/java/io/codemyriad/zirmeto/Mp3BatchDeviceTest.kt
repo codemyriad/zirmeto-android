@@ -136,8 +136,9 @@ class Mp3BatchDeviceTest {
                 assertTrue("The emulator has ${single.codec.decoder}, so nothing would be tested", expectsBatches)
             }
             assertFalse(single.codec.batched)
-            assertEquals("$name: batches", expectsBatches, batched.codec.batched)
-            assertEquals("$name: replays", if (expectsBatches) replays else 0, batched.codec.replays)
+            val grouped = expectsBatches && (start == 0L || !samsung)
+            assertEquals("$name: batches", grouped, batched.codec.batched)
+            assertEquals("$name: replays", if (grouped) replays else 0, batched.codec.replays)
             assertTrue("$name: no audio", single.samples > 0)
             assertEquals("$name: length", single.samples, batched.samples)
             assertEquals("$name: samples", single.sha, batched.sha)
@@ -152,10 +153,18 @@ class Mp3BatchDeviceTest {
         AudioDecoder(context.contentResolver, context.cacheDir, included, options, onCodecUse = it)
     }
 
-    /** Whether this device has the decoder that gets batches. */
+    private val samsung by lazy {
+        Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.sec.mp3.decoder")
+    }
+
+    /** All three fixtures have sample rates and channel counts supported on Samsung. */
     private val expectsBatches by lazy {
-        Build.VERSION.SDK_INT != Build.VERSION_CODES.R &&
-            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
+        when {
+            samsung -> true
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.R -> false
+            else -> takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
+        }
     }
 
     /** An MP3 asset in its parts: the [tag] is all bytes up to the first [frames] with audio. */
