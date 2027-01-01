@@ -67,7 +67,8 @@ object WordLog {
             val end = text.indexOf('\n', at)
             require(end >= 0) { "Unterminated word log line" }
             val word = plain.read(at, end) ?: word(text.substring(at, end))
-            require(word.startMs >= 0 && word.endMs >= word.startMs && word.speaker.isNotEmpty() && word.text.isNotEmpty())
+            val validTimes = word.startMs >= 0 && word.endMs >= word.startMs
+            require(validTimes && word.speaker.isNotEmpty() && word.text.isNotEmpty())
             words += word
             at = end + 1
         }
@@ -99,11 +100,8 @@ object WordLog {
             val startMs = millis()
             val endMs = millis()
             val text = stringAfter(',')
-            return if (speaker != null && text != null && startMs >= 0 && endMs >= 0 && take(']') && at == end) {
-                Word(speaker, startMs, endMs, text)
-            } else {
-                null
-            }
+            if (speaker == null || text == null || startMs < 0 || endMs < 0) return null
+            return if (take(']') && at == end) Word(speaker, startMs, endMs, text) else null
         }
 
         private fun take(c: Char): Boolean {
