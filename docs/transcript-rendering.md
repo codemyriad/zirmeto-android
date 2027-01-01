@@ -75,6 +75,11 @@ Break ties by keeping the first occurrence in display order. Only turns containi
 offer need another pass. With no offers, the initial turns already carry the rename controls
 and the automatic speaker labels.
 
+One transcript build can show a speaker’s placeholder in many short replies,
+suggestions and bookmark previews. Reuse the localized text for each placeholder
+number within that build. A new build reads the current app language again.
+Stored and edited speaker names keep their own text.
+
 `SubtitleCues` is called only by `SrtWriter` and `VttWriter`. It is a timed caption
 projection with cue duration, line-length and speaker-overlap constraints, not a reader turn
 assembler. Its canonical words and subtitle timings stay intact; it is not used by any Note

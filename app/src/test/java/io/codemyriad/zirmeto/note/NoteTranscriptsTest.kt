@@ -485,6 +485,63 @@ class NoteTranscriptsTest {
         }
     }
 
+    @Test fun repeatedRepliesSharePlaceholderLookupsOnlyWithinOneTranscript() {
+        val vector = fixture("acknowledgment")
+        val words = (0 until 24).flatMap { n ->
+            val gap = n * 30_000L
+            vector.map { it.copy(startMs = it.startMs + gap, endMs = it.endMs + gap) }
+        }
+        for (prefix in listOf("Speaker", "Voce")) {
+            val lookups = mutableListOf<Int>()
+            val label = { number: Int ->
+                lookups.add(number)
+                "$prefix $number"
+            }
+            val saved = NoteTranscripts.sealed(words, emptyList(), emptyMap(), emptyList(), label)
+            assertEquals(listOf(1, 2), lookups.sorted())
+            assertEquals(24, saved.turns.size)
+            for (turn in saved.turns) assertEquals("($prefix 2: ", turn.words[7].prefix)
+            // At 3500 ms the host word has ended and the reply is still audible.
+            assertEquals("$prefix 2", checkNotNull(saved.momentPreviews).at(3500)!!.speakerLabel)
+            assertEquals(24, TranscriptSearch.matches(saved.turns, "Sounds good.").size)
+            assertEquals(WordRef(saved.turns.last().id, 7), saved.activeWord(23 * 30_000L + 3200))
+
+            lookups.clear()
+            val draft = NoteTranscripts.draft(
+                words,
+                emptyMap(),
+                emptySet(),
+                mapOf("ben" to SuggestionUi("voice", "Ben")),
+                null,
+                label,
+            )
+            assertEquals(listOf(1, 2), lookups.sorted())
+            assertEquals(saved.turns.map { it.words }, draft.turns.map { it.words })
+            assertEquals(checkNotNull(saved.momentPreviews).at(0), checkNotNull(draft.momentPreviews).at(0))
+            assertEquals("$prefix 2", draft.turns.flatMap { it.inlineSuggestions }.single().name)
+            assertEquals(draft.turns.last().id, draft.turns.single { it.inlineSuggestions.isNotEmpty() }.id)
+        }
+    }
+
+    @Test fun storedAndEditedReplyLabelsBypassTheFormatter() {
+        val vector = fixture("acknowledgment")
+        val speakers = listOf(speaker("ada", 0, "Ada", false), speaker("ben", 1, "Voce 7", true, 7))
+        val saved = NoteTranscripts.sealed(vector, speakers, emptyMap(), emptyList(), { error("stored names") })
+        val draft = NoteTranscripts.draft(
+            vector,
+            mapOf("ada" to "Ada", "ben" to "Ben"),
+            setOf("ben"),
+            emptyMap(),
+            null,
+            placeholderLabel = { error("edited names") },
+        )
+        assertEquals("(Voce 7: ", saved.turns.single().words[7].prefix)
+        assertEquals("(Ben: ", draft.turns.single().words[7].prefix)
+        assertEquals("Voce 7", checkNotNull(saved.momentPreviews).at(3500)!!.speakerLabel)
+        assertEquals("Ben", checkNotNull(draft.momentPreviews).at(3500)!!.speakerLabel)
+        assertEquals(saved.activeWord(3200), draft.activeWord(3200))
+    }
+
     @Test fun markedRepliesUseTheCurrentLabelAndCloseWhenCut() {
         val vector = fixture("acknowledgment")
         val label = "B".repeat(63)

@@ -183,7 +183,7 @@ object NoteTranscripts {
         }
         val voiceNames = voices.associate { it.id to it.name }
         val suggested = HashSet<String>()
-        return build(words, placeholderLabel, endsBoundedByAudio) { speaker, first ->
+        return build(words, placeholdersForTranscript(placeholderLabel), endsBoundedByAudio) { speaker, first ->
             val name = names.getValue(speaker)
             val match = prints[speaker]?.match
             val voiceName = match?.voiceId?.let(voiceNames::get)
@@ -225,9 +225,10 @@ object NoteTranscripts {
         }
         val slots = colourIndices.mapValues { it.value.toLong() }
         val tints = SpeakerTint.assign(order, slots) { id -> names[id] is SpeakerNameUi.Placeholder }
+        val placeholder = placeholdersForTranscript(placeholderLabel)
         val transcript = build(
             words,
-            placeholderLabel,
+            placeholder,
             endsBoundedByAudio = false,
             tentativeFromMs = tentativeFromMs,
         ) { speaker, _ ->
@@ -254,7 +255,7 @@ object NoteTranscripts {
                     offered?.let {
                         InlineSuggestionUi(
                             id,
-                            displayName(names.getValue(id), placeholderLabel),
+                            displayName(names.getValue(id), placeholder),
                             tone(tints.getValue(id)),
                             word.startMs,
                             it,
@@ -391,6 +392,15 @@ object NoteTranscripts {
             MomentPreviewIndex.build(words.filter { it.speaker !in backgroundIds }, displayLabels, endsBoundedByAudio)
         }
         return NoteTranscript(turns.toImmutableList(), playback.build(), metadata, momentPreviews)
+    }
+
+    /**
+     * Resolving a missing name asks Android for the current app language. Share the result across
+     * replies, suggestions and bookmarks in one transcript only. A later build reads the language again.
+     */
+    private fun placeholdersForTranscript(format: (Int) -> String): (Int) -> String {
+        val labels = HashMap<Int, String>()
+        return { number -> labels.getOrPut(number) { format(number) } }
     }
 
     private fun displayName(name: SpeakerNameUi, placeholder: (Int) -> String): String = when (name) {
