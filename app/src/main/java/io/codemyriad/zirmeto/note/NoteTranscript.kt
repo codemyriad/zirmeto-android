@@ -197,20 +197,23 @@ object NoteTranscripts {
         }
         val slots = colourIndices.mapValues { it.value.toLong() }
         val tints = SpeakerTint.assign(order, slots) { id -> names[id] is SpeakerNameUi.Placeholder }
-        val transcript = build(words, placeholderLabel, false) { speaker, _ ->
-            TurnTemplate(names.getValue(speaker), tone(tints.getValue(speaker)))
+        val transcript = build(words, placeholderLabel, endsBoundedByAudio = false, tentativeFromMs = tentativeFromMs) { speaker, _ ->
+            TurnTemplate(
+                names.getValue(speaker),
+                tone(tints.getValue(speaker)),
+                auto = speaker in automatic,
+                renamable = renamable,
+            )
         }
-        val lastTurn = transcript.turns.flatMap { turn ->
-            turn.words.map { word -> Triple(word.speakerId, word.startMs, turn.id) }
-        }.groupBy { it.first }.mapValues { (_, appearances) -> appearances.maxBy { it.second }.third }
+        if (suggestions.isEmpty()) return transcript
+
+        val lastTurn = suggestionTurns(transcript.turns, suggestions.keys)
+        val candidates = lastTurn.values.toHashSet()
         val turns = transcript.turns.map { turn ->
+            if (turn.id !in candidates) return@map turn
             val name = turn.name
             val suggestion = suggestions[turn.speakerId]
                 ?.takeIf { lastTurn[turn.speakerId] == turn.id && name is SpeakerNameUi.Placeholder }
-            val updatedWords = turn.words.map { word ->
-                word.copy(unsettled = tentativeFromMs != null && words[word.canonicalIndex].endMs > tentativeFromMs)
-            }
-            val unsettled = updatedWords.indexOfFirst { it.unsettled }.takeIf { it >= 0 }
             val inline = turn.words.distinctBy { it.speakerId }.filter { it.speakerId != turn.speakerId }
                 .mapNotNull { word ->
                     val id = word.speakerId
@@ -225,17 +228,27 @@ object NoteTranscripts {
                         )
                     }
                 }
-            turn.copy(
-                auto = turn.speakerId in automatic,
-                suggestion = suggestion,
-                unsettledFrom = unsettled,
-                words = updatedWords.toImmutableList(),
-                inlineSuggestions = inline.toImmutableList(),
-                renamable = renamable,
-            )
+            turn.copy(suggestion = suggestion, inlineSuggestions = inline.toImmutableList())
         }
-        val metadata = transcript.speakerMetadata.mapValues { (id, speaker) -> speaker.copy(auto = id in automatic) }
-        return NoteTranscript(turns.toImmutableList(), transcript.index, metadata, transcript.momentPreviews)
+        return NoteTranscript(turns.toImmutableList(), transcript.index, transcript.speakerMetadata, transcript.momentPreviews)
+    }
+
+    /** Include inline replies. On equal starts keep the first word in display order, as maxBy does. */
+    private fun suggestionTurns(turns: List<TurnUi>, speakers: Set<String>): Map<String, String> {
+        val latest = HashMap<String, WordUi>()
+        val owner = HashMap<String, String>()
+        for (turn in turns) {
+            for (word in turn.words) {
+                val id = word.speakerId
+                if (id !in speakers) continue
+                val previous = latest[id]
+                if (previous == null || word.startMs > previous.startMs) {
+                    latest[id] = word
+                    owner[id] = turn.id
+                }
+            }
+        }
+        return owner
     }
 
     // Building. ---------------------------------------------------------------------------------------------------
@@ -246,6 +259,7 @@ object NoteTranscripts {
         val auto: Boolean = false,
         val suggestion: SuggestionUi? = null,
         val background: Boolean = false,
+        val renamable: Boolean = true,
     )
 
     /** Build rows and explicit canonical-to-display references; a rejoined row need not own a contiguous range. */
@@ -255,6 +269,7 @@ object NoteTranscripts {
         words: List<Word>,
         placeholderLabel: (Int) -> String,
         endsBoundedByAudio: Boolean,
+        tentativeFromMs: Long? = null,
         template: (String, Boolean) -> TurnTemplate,
     ): NoteTranscript {
         val reading = ReadingTurns.of(words, endsBoundedByAudio)
@@ -268,6 +283,7 @@ object NoteTranscripts {
             val id = "w${row.key}"
             val inline = ArrayList<InlineSuggestionUi>()
             val turnWords = ArrayList<WordUi>()
+            var unsettledFrom: Int? = null
             for (member in row.members) {
                 val chipSpeaker = member.interjectionSpeaker
                 val chip = chipSpeaker?.let(::made)
@@ -283,6 +299,9 @@ object NoteTranscripts {
                 }
                 for ((index, canonical) in member.wordIndices.withIndex()) {
                     val word = reading.words[canonical]
+                    // Use the recognizer's end time, before any repair for display.
+                    val unsettled = tentativeFromMs != null && words[canonical].endMs > tentativeFromMs
+                    if (unsettled && unsettledFrom == null) unsettledFrom = turnWords.size
                     refs[canonical] = WordRef(id, turnWords.size)
                     turnWords += WordUi(
                         text = word.text,
@@ -293,6 +312,7 @@ object NoteTranscripts {
                         prefix = if (label != null && index == 0) "($label: " else "",
                         suffix = if (label != null && index == member.wordIndices.lastIndex) ")" else "",
                         interjectionTone = chip?.tone,
+                        unsettled = unsettled,
                     )
                 }
             }
@@ -306,7 +326,9 @@ object NoteTranscripts {
                 startMs = row.startMs,
                 endMs = endMs,
                 auto = speaker.auto,
+                renamable = speaker.renamable,
                 words = turnWords.toImmutableList(),
+                unsettledFrom = unsettledFrom,
                 suggestion = speaker.suggestion?.takeIf { row.key == row.turnKey && offered.add(row.speaker) },
                 continuation = row.continuation,
                 over = over,
