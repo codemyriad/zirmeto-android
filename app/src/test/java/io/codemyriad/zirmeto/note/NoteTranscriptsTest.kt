@@ -269,6 +269,50 @@ class NoteTranscriptsTest {
         }
     }
 
+    @Test fun draftWithoutSuggestionsKeepsAutomaticNamesAndRenamePolicy() {
+        val vector = fixture("acknowledgment")
+        val labels = mapOf("ada" to "Ada", "ben" to "Ben")
+        val draft = NoteTranscripts.draft(
+            vector,
+            labels,
+            labels.keys,
+            emptyMap(),
+            null,
+            renamable = false,
+        )
+        val host = draft.turns.single()
+        assertTrue(host.auto)
+        assertFalse(host.renamable)
+        assertTrue(host.words.none { it.unsettled })
+        assertNull(host.unsettledFrom)
+        assertTrue(draft.speakerMetadata.getValue("ben").auto)
+        assertTrue(host.inlineSuggestions.isEmpty())
+        assertTrue(checkNotNull(draft.momentPreviews?.at(0)).text.contains("(Ben: Sounds good.)"))
+    }
+
+    @Test fun draftCutoffUsesEachOriginalEndEvenWhenDisplayTimesAreShorter() {
+        val original = listOf(Word("a", 0, 4_000, "Held."), Word("a", 400, 900, "next"))
+        for (cut in listOf(2_000L, 4_000L)) {
+            val draft = NoteTranscripts.draft(original, emptyMap(), emptySet(), emptyMap(), cut)
+            val row = draft.turns.single()
+            assertEquals(1_000L, row.words.first().endMs)
+            assertEquals(listOf(cut < 4_000L, false), row.words.map { it.unsettled })
+            assertEquals(if (cut < 4_000L) 0 else null, row.unsettledFrom)
+            assertTrue(row.renamable)
+        }
+    }
+
+    @Test fun aSuggestionTiedAcrossTwoParagraphsKeepsTheFirstOccurrence() {
+        val repeated = List(150) { index ->
+            val start = minOf(index, 139) * 100L
+            Word("a", start, start + 90, "word")
+        }
+        val offer = SuggestionUi("voice", "Ada")
+        val turns = NoteTranscripts.draft(repeated, emptyMap(), emptySet(), mapOf("a" to offer), null).turns
+        assertEquals(listOf(140, 10), turns.map { it.words.size })
+        assertEquals(listOf(offer, null), turns.map { it.suggestion })
+    }
+
     @Test fun draftUnsettledFlagsAndSuggestionFollowChipIndices() {
         val vector = fixture("acknowledgment")
         val draft = NoteTranscripts.draft(

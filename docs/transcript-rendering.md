@@ -42,6 +42,17 @@ ellipses indicate omitted words separately. Subtitle cue segmentation remains ti
 | Library playback-position preview | `PreviewText` uses reading rows and canonical playback anchors; clipped chip wrappers stay balanced |
 | TXT / speaker statistics | `ReadingTurns` / `ReadingTurns.wholeRuns` |
 
+### Draft words and suggested names
+
+The draft marks a word as unsettled when its original end is later than the start of the
+tentative range. This happens while building the display word, before any shorter display
+time could affect that decision. Each turn keeps the index of its first unsettled word.
+
+If a name is suggested, find the latest word for that speaker, including any inline reply.
+Break ties by keeping the first occurrence in display order. Only turns containing a possible
+offer need another pass. With no offers, the initial turns already carry the rename controls
+and the automatic speaker labels.
+
 `SubtitleCues` is called only by `SrtWriter` and `VttWriter`. It is a timed caption
 projection with cue duration, line-length and speaker-overlap constraints, not a reader turn
 assembler. Its canonical words and subtitle timings stay intact; it is not used by any Note
