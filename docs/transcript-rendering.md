@@ -29,6 +29,17 @@ paragraphs. TXT keeps the reader's continuation and overlap labels. Excerpts fol
 and paragraph ends, keep chips inline, and preserve stored punctuation and whole oversized atoms;
 ellipses indicate omitted words separately. Subtitle cue segmentation remains time-based.
 
+## Previews of marked moments
+
+A note usually shows and previews the same words. `NoteTranscripts` gives its existing
+`ReadingTranscript` to `MomentPreviewIndex` so both use the same paragraph boundaries and
+inline replies. The index selects words at the marked time using `canonicalWords`, which
+keeps the original end times even if the display shortened a word.
+
+When a background speaker must be omitted from previews, removing those words can change
+both the indices and the paragraphs. Build the preview from the filtered list with the same
+`endsBoundedByAudio` setting. The paragraphs on screen keep all speakers.
+
 ## Surface audit (D84)
 
 | Surface | Reading path |
