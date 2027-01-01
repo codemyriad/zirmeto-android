@@ -19,6 +19,17 @@ Rows are reading paragraphs, with inline interjection members and competing spea
 Runs include the chip speakers as well as the host speakers, for statistics without paragraph-count
 inflation. All indices remain usable even when a row owns nonconsecutive canonical words.
 
+A short reply can follow only the last host block whose audible start is strictly earlier
+than the reply. A block starting at the same instant belongs on the far side of the reply.
+A silent first word can put audible starts in a different order from block starts. Walk the
+host blocks backwards and keep the earliest audible start of all later blocks. These two
+bounds give the part of the sorted reply list to check.
+
+Apply the same gap and overlap rules within that range. A later preceding end wins, then a
+longer host, then the first host in run order. A reply whose chosen host is also a candidate
+stays separate. Group accepted replies once by the preceding block's canonical key and keep
+equal-time replies in their original order.
+
 This model is introduced separately from its consumers so the shared-vector port can be reviewed
 on its own. Subsequent changes replace the existing export/statistics/preview and Note builders.
 
