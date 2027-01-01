@@ -365,11 +365,8 @@ object ReadingTurns {
             for (j in replies.firstAfter(before.start) { it.start } until replies.size) {
                 val reply = replies[j]
                 if (reply.start > through || reply.start - before.end > SIDE_GAP_MS) break
-                if (host.speaker == reply.speaker || reply.end > host.end ||
-                    bounds[i + 1].start - reply.end > SIDE_GAP_MS || !fitsHostFragments(ordered, reply)
-                ) {
-                    continue
-                }
+                if (host.speaker == reply.speaker || reply.end > host.end) continue
+                if (bounds[i + 1].start - reply.end > SIDE_GAP_MS || !fitsHostFragments(ordered, reply)) continue
                 val place = Nest(host, host.blocks[i], before.end)
                 if (place.preferredTo(candidates[reply])) candidates[reply] = place
             }
