@@ -398,6 +398,52 @@ class TranscriptionJobTest {
         }
     }
 
+    @Test fun aPolicyReadFailureStillLetsTheFirstWindowIdentifySpeakers() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        // Check the caller and the worker independently. A later policy read can succeed.
+        for (failAt in listOf(1L, 2L)) {
+            val h = cohereNote().also { it.together = true }
+            val checks = AtomicLong()
+            val tried = CountDownLatch(1)
+            h.beforeSpeakerPolicy = {
+                if (checks.incrementAndGet() == failAt) {
+                    tried.countDown()
+                    error("power status temporarily unavailable")
+                }
+            }
+            val result = holdFirstDecode(h) {
+                assertTrue(tried.await(10, TimeUnit.SECONDS))
+                assertTrue(h.script.diarizers.isEmpty())
+                assertTrue(h.storage.saved.isEmpty())
+            }
+            assertEquals(JobOutcome.Done, result)
+            assertEquals(failAt + 1, checks.get())
+            assertEquals(1L, h.script.besideWords.get())
+            assertEquals(1, h.script.diarizers.single().closeCount)
+            assertFalse(h.storage.saved.first().speakerFailure)
+            assertEquals(cohereResult(expected), cohereResult(h))
+        }
+    }
+
+    @Test fun aPersistentPolicyErrorLeavesTheWordsAndTheUsualFallback() = runBlocking {
+        val h = cohereNote().also { it.together = true }
+        val checks = AtomicLong()
+        h.beforeSpeakerPolicy = {
+            checks.incrementAndGet()
+            error("power status unavailable")
+        }
+        val result = holdFirstDecode(h) {
+            assertEquals(1L, checks.get())
+            assertTrue(h.storage.saved.isEmpty())
+        }
+        assertEquals(JobOutcome.Done, result)
+        assertEquals(2L, checks.get())
+        assertTrue(h.script.diarizers.isEmpty())
+        assertTrue(h.storage.saved.first().speakerFailure)
+        assertTrue(h.storage.saved.first().recognition.chunks.words.isNotEmpty())
+    }
+
     @Test fun aTransientLoadFailureStillLetsTheFirstWindowIdentifySpeakers() = runBlocking {
         val expected = cohereNote()
         assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
@@ -2028,6 +2074,8 @@ class TranscriptionJobTest {
         val script = Script()
         val modelLoaded = CountDownLatch(1)
 
+        @Volatile var beforeSpeakerPolicy: () -> Unit = {}
+
         @Volatile var beforeSpeakerOpen: () -> Unit = {}
 
         var recognizerFactory: RecognizerFactory? = null
@@ -2045,7 +2093,11 @@ class TranscriptionJobTest {
                     ?: FakeRecognizer(restored, callbacks, script).also { script.recognizers += it }
             },
             diarizers = object : DiarizerFactory {
-                override val duringWords get() = together
+                override val duringWords: Boolean
+                    get() {
+                        beforeSpeakerPolicy()
+                        return together
+                    }
 
                 override fun open(restored: DiarizerState?) =
                     FakeDiarizer(restored, script).also { script.diarizers += it }

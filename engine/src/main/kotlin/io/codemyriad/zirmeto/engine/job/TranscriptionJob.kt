@@ -475,7 +475,7 @@ class TranscriptionJob(
                 run.speakerFailure || checkNotNull(run.track).hasSpeakerAudio(index, run.diarizer?.trackSamples)
             },
             onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
-            loadSpeakers = { loadSpeakers(run) },
+            loadSpeakers = { bestEffort("Could not start speaker setup", Unit) { loadSpeakers(run) } },
         )
     }
 

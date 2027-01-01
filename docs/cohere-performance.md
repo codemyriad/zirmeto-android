@@ -302,10 +302,11 @@ together. The worker checks that policy again and opens the same verified
 model with the usual two threads for concurrent work. Only the inference
 thread reads the growing track. It takes the opened model when the first
 speaker window is ready, then follows the same window, assignment and
-checkpoint order. A recoverable open failure leaves the normal first
-window free to retry under the current policy. Cancellation and memory
-errors propagate. If the run ends before the handoff, the worker waits
-for any native open to finish and closes the unused model.
+checkpoint order. If a policy check, worker setup or the early open
+fails, the first window can try again under the current policy.
+Cancellation and out-of-memory errors still propagate. If the run ends
+before the handoff, the worker waits for any native open to finish and
+closes the unused model.
 
 To compare versions, start each import in a fresh process and alternate
 their order on the same phone. Record the first progress event containing
