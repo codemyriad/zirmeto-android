@@ -39,10 +39,14 @@ object WordLog {
     fun lines(words: List<Word>, from: Int, to: Int): ByteArray {
         require(from in 0..to && to <= words.size)
         val text = StringBuilder()
+        // The same long speaker ID often appears throughout a turn. Only reuse a successful check.
+        var plainSpeaker: String? = null
         for (i in from until to) {
             val word = words[i]
-            if (word.speaker.all { it.plain() } && word.text.all { it.plain() }) {
-                text.append("[\"").append(word.speaker).append("\",")
+            val speaker = word.speaker
+            if ((speaker == plainSpeaker || speaker.plain()) && word.text.plain()) {
+                plainSpeaker = speaker
+                text.append("[\"").append(speaker).append("\",")
                     .append(word.startMs).append(',').append(word.endMs).append(",\"").append(word.text).append("\"]")
             } else {
                 text.append(JSONArray().put(word.speaker).put(word.startMs).put(word.endMs).put(word.text))
@@ -127,6 +131,11 @@ object WordLog {
             }
             return if (at - start > 1 && source[start] == '0') -1 else value
         }
+    }
+
+    private fun String.plain(): Boolean {
+        for (i in indices) if (!this[i].plain()) return false
+        return true
     }
 
     // JSONStringer on Android and org.json on the JVM differ on slashes and some Unicode ranges.

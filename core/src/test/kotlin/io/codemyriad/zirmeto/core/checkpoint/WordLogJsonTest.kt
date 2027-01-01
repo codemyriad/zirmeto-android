@@ -41,6 +41,22 @@ class WordLogJsonTest {
     }
 
     /** The platform reader decides which noncanonical arrays are words. Android and the JVM can differ. */
+    @Test fun repeatedSpeakersKeepTheirEscapesAcrossPlainAndQuotedWords() {
+        val long = "diar_0f8e2c3a_6b7d_4e1f_9a2b_3c4d5e6f7a8b_1"
+        val names = listOf(long, "s/1", long, "s\\2", "s\"3", long, "s\n4", long)
+        val words = names.flatMap { name ->
+            listOf("yes", "é", "a\"b", "東京", "hello!", "🍋").map {
+                Word(String(name.toCharArray()), 140, 320, it)
+            }
+        }
+        for (first in listOf(0, 3, 7)) {
+            val part = words.drop(first)
+            val actual = WordLog.lines(words, first, words.size)
+            assertArrayEquals(encoded(part), actual)
+            assertEquals(part, WordLog.read(actual, part.size))
+        }
+    }
+
     private fun original(line: String): Word? = try {
         val item = JSONTokener(line).nextValue() as? JSONArray
         val speaker = item?.opt(0) as? String
