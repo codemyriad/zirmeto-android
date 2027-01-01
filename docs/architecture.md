@@ -382,6 +382,7 @@ Version 1 holds all the words in `chunks.words`, and the job writes the file aga
 
 - A word is settled when it ends 10 s or more before the start of the open window (`WordLog.SETTLE_MS`). Only the merge of the next window changes words, and only in its 2 s overlap.
 - `words.log` has one settled word on each line: a compact JSON array `["<speaker>",<startMs>,<endMs>,"<text>"]`.
+- `WordLog` copies ordinary strings and writes decimal times directly. On read it recognises the compact form with unescaped strings and up to nine decimal digits in each time. It uses the platform JSON routines for other forms, including escapes and padded numbers. Both paths check the words and times in the same way.
 - `wordLog` names the valid prefix of the log: its first `count` words, in its first `bytes` bytes. `chunks.words` holds only the words after this prefix.
 - `CheckpointRepository.saveBlocking` appends the words that settled since the last save and does an fsync of the log. Then it writes `checkpoint.json`. Thus a checkpoint never names bytes that are not on the disk.
 - After a crash between the append and the checkpoint, the log has more bytes than the prefix. The reader ignores them, and the next save writes over them.
