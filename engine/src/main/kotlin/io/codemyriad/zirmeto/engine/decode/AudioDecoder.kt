@@ -384,7 +384,8 @@ class AudioDecoder(
         options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
         // After a seek Samsung can drop entire frames at the start of the first output.
         options.batchMp3 && codec == SAMSUNG_MP3_DECODER && startSample == 0L &&
-            Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> mp3Batches(format, samsung = true)
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.TIRAMISU..Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            mp3Batches(format, samsung = true)
         else -> null
     }
 
@@ -432,7 +433,7 @@ class AudioDecoder(
         /** On Android 12 and up this decoder reads every MP3 frame in a buffer. Others may stop after one. */
         const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
 
-        /** Android 14, from the beginning of a continuous track only. */
+        /** Android 13 and 14, from the beginning of a continuous track only. */
         const val SAMSUNG_MP3_DECODER = "c2.sec.mp3.decoder"
 
         /** Android 8 to 10. Several packets in, but each decoded packet has its own output buffer. */
