@@ -433,7 +433,11 @@ class NoteTranscriptsTest {
         val hidden = vectorSpeakers.map { it.copy(background = it.speakerId == "ben") }
         for (bounded in listOf(false, true)) {
             val sealed = NoteTranscripts.sealed(
-                vector, hidden, emptyMap(), emptyList(), endsBoundedByAudio = bounded,
+                vector,
+                hidden,
+                emptyMap(),
+                emptyList(),
+                endsBoundedByAudio = bounded,
             )
             val marks = checkNotNull(sealed.momentPreviews)
             val expected = MomentPreviewIndex.build(audible, labels, bounded)
