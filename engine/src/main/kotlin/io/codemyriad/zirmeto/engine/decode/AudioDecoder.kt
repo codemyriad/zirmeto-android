@@ -384,7 +384,8 @@ class AudioDecoder(
         options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
         // After a seek Samsung can drop entire frames at the start of the first output.
         options.batchMp3 && codec == SAMSUNG_MP3_DECODER && startSample == 0L &&
-            Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> mp3Batches(format, samsung = true)
+            Build.VERSION.SDK_INT in Build.VERSION_CODES.TIRAMISU..Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            mp3Batches(format, samsung = true)
         else -> null
     }
 
