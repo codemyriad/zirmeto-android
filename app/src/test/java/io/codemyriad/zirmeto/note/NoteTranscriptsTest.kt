@@ -347,6 +347,35 @@ class NoteTranscriptsTest {
         }
     }
 
+    @Test fun tiedAndSilentWordsKeepTheirCanonicalHighlightAndDisplaySpeakerOrder() {
+        val words = listOf(
+            Word("a", 900, 920, "late"),
+            Word("c", 100, 150, "first"),
+            Word("b", 600, 650, "tied"),
+            Word("a", 100, 100, "silent"),
+            Word("c", 600, 700, "other"),
+            Word("b", 900, 900, "last"),
+        )
+        val sealed = NoteTranscripts.sealed(words, speakers, emptyMap(), emptyList())
+        val draft = NoteTranscripts.draft(words, emptyMap(), emptySet(), emptyMap(), 600L)
+        for (shown in listOf(sealed, draft)) {
+            val ids = shown.turns.flatMap { it.words }.map { it.speakerId }.distinct()
+            assertEquals(ids, shown.speakers)
+            assertEquals(ids, shown.meetingSpeakers.map { it.id })
+            for (speaker in shown.meetingSpeakers) {
+                assertEquals(words.filter { it.speaker == speaker.id }.minOf { it.startMs }, speaker.startMs)
+            }
+            assertNull(shown.activeWord(99))
+            val indices = listOf(100L to 3, 599L to 3, 600L to 4, 899L to 4, 900L to 5, 2000L to 5)
+            for ((time, canonical) in indices) {
+                val ref = checkNotNull(shown.activeWord(time))
+                val word = shown.turns.single { it.id == ref.turnId }.words[ref.index]
+                assertEquals(canonical, word.canonicalIndex)
+                assertEquals(words[canonical].startMs, shown.wordStart(ref))
+            }
+        }
+    }
+
     @Test fun canonicalOrderMayDifferFromPlaybackOrder() {
         val transcript = NoteTranscripts.sealed(
             listOf(Word("a", 1000, 1100, "later"), Word("b", 0, 100, "earlier")),

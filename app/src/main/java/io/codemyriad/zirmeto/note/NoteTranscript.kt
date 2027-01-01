@@ -4,6 +4,7 @@ import io.codemyriad.zirmeto.core.export.ReadingText
 import io.codemyriad.zirmeto.core.export.ReadingTurns
 import io.codemyriad.zirmeto.core.format.Word
 import io.codemyriad.zirmeto.core.library.MomentPreviewIndex
+import io.codemyriad.zirmeto.core.library.indicesByStart
 import io.codemyriad.zirmeto.core.speakers.DefaultLabels
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.NameMatch
@@ -57,23 +58,24 @@ class NoteTranscript(
         turns.firstOrNull { it.id == word.turnId }?.words?.getOrNull(word.index)?.startMs
 
     /** The speakers in order of their first turn. */
-    val speakers: List<String> get() = turns.flatMap { turn ->
-        turn.words.map { it.speakerId.ifEmpty { turn.speakerId } }
-    }.distinct()
+    val speakers: List<String>
 
     /**
      * The names under the meeting title, built once with the transcript, including speakers occurring only in an
      * inline overlap. Background voices are left out (D112 / L-86).
      */
-    val meetingSpeakers: ImmutableList<MeetingSpeakerUi> = run {
-        val firstStarts = HashMap<String, Long>()
+    val meetingSpeakers: ImmutableList<MeetingSpeakerUi>
+
+    init {
+        val firstStarts = LinkedHashMap<String, Long>()
         turns.forEach { turn ->
             turn.words.forEach { word ->
                 val id = word.speakerId.ifEmpty { turn.speakerId }
                 firstStarts[id] = minOf(firstStarts[id] ?: Long.MAX_VALUE, word.startMs)
             }
         }
-        speakers.mapNotNull { id ->
+        speakers = firstStarts.keys.toImmutableList()
+        meetingSpeakers = speakers.mapNotNull { id ->
             speakerMetadata[id]?.takeIf { !it.background }?.let { metadata ->
                 MeetingSpeakerUi(id, metadata.name, metadata.tone, metadata.auto, firstStarts.getValue(id))
             }
@@ -98,6 +100,32 @@ class WordIndex(private val starts: LongArray, private val turnIds: Array<String
         var index = if (found >= 0) found else -found - 2
         while (index >= 0 && index + 1 < starts.size && starts[index + 1] == starts[index]) index++
         return if (index < 0) null else WordRef(turnIds[index], inTurn[index])
+    }
+}
+
+/** Assign each displayed word directly to its playback position, including words in inline replies. */
+private class PlaybackIndexBuilder(words: List<Word>) {
+    private val slots = IntArray(words.size)
+    private val starts = LongArray(words.size)
+    private val turnIds = Array(words.size) { "" }
+    private val inTurn = IntArray(words.size) { -1 }
+
+    init {
+        words.indicesByStart().forEachIndexed { slot, canonical ->
+            slots[canonical] = slot
+            starts[slot] = words[canonical].startMs
+        }
+    }
+
+    fun place(canonical: Int, turnId: String, index: Int) {
+        val slot = slots[canonical]
+        turnIds[slot] = turnId
+        inTurn[slot] = index
+    }
+
+    fun build(): WordIndex {
+        check(inTurn.all { it >= 0 })
+        return WordIndex(starts, turnIds, inTurn)
     }
 }
 
@@ -286,7 +314,7 @@ object NoteTranscripts {
         val seen = HashSet<String>()
         val templates = HashMap<String, TurnTemplate>()
         fun made(speaker: String) = templates.getOrPut(speaker) { template(speaker, seen.add(speaker)) }
-        val refs = arrayOfNulls<WordRef>(words.size)
+        val playback = PlaybackIndexBuilder(words)
         val offered = HashSet<String>()
         val turns = reading.rows.map { row ->
             val speaker = made(row.speaker)
@@ -312,7 +340,7 @@ object NoteTranscripts {
                     // Use the recognizer's end time, before any repair for display.
                     val unsettled = tentativeFromMs != null && words[canonical].endMs > tentativeFromMs
                     if (unsettled && unsettledFrom == null) unsettledFrom = turnWords.size
-                    refs[canonical] = WordRef(id, turnWords.size)
+                    playback.place(canonical, id, turnWords.size)
                     turnWords += WordUi(
                         text = word.text,
                         startMs = word.startMs,
@@ -347,12 +375,12 @@ object NoteTranscripts {
                 background = speaker.background,
             )
         }
-        val chronological = words.indices.sortedWith(compareBy<Int> { words[it].startMs }.thenBy { it })
-        val starts = chronological.map { words[it].startMs }.toLongArray()
-        val turnIds = chronological.map { checkNotNull(refs[it]).turnId }.toTypedArray()
-        val inTurn = chronological.map { checkNotNull(refs[it]).index }.toIntArray()
-        val metadata = words.map { it.speaker }.distinct().associateWith { id ->
-            made(id).let { TranscriptSpeaker(it.name, it.tone, it.auto, it.background) }
+        val metadata = LinkedHashMap<String, TranscriptSpeaker>()
+        for (word in words) {
+            metadata.getOrPut(word.speaker) {
+                val speaker = made(word.speaker)
+                TranscriptSpeaker(speaker.name, speaker.tone, speaker.auto, speaker.background)
+            }
         }
         val backgroundIds = metadata.filterValues { it.background }.keys
         val displayLabels = metadata.mapValues { (_, sp) -> displayName(sp.name, placeholderLabel) }
@@ -362,7 +390,7 @@ object NoteTranscripts {
         } else {
             MomentPreviewIndex.build(words.filter { it.speaker !in backgroundIds }, displayLabels, endsBoundedByAudio)
         }
-        return NoteTranscript(turns.toImmutableList(), WordIndex(starts, turnIds, inTurn), metadata, momentPreviews)
+        return NoteTranscript(turns.toImmutableList(), playback.build(), metadata, momentPreviews)
     }
 
     private fun displayName(name: SpeakerNameUi, placeholder: (Int) -> String): String = when (name) {

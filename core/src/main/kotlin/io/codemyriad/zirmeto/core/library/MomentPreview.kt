@@ -102,9 +102,7 @@ class MomentPreviewIndex private constructor(
                 atomByCanonical[atoms[i].canonical] = i
             }
             // BUG-CLASSES #6: zero-duration words are not audible evidence; fall back to all words if none have duration.
-            val audible = words.indices.filter { words[it].endMs > words[it].startMs }
-            val candidates = audible.ifEmpty { words.indices.toList() }
-            val sorted = candidates.sortedBy { words[it].startMs }.toIntArray()
+            val sorted = words.audibleIndicesByStart()
             val maxEnd = LongArray(sorted.size)
             var runningMax = Long.MIN_VALUE
             for (i in sorted.indices) {

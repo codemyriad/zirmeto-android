@@ -86,3 +86,14 @@ and diagnostics, not transcript words. It has no transcript renderer to port. It
 
 The Note/cache integrations are supplied by the separately reviewed #95/#97 changes. This
 follow-up closes the remaining suggestion-header branch in both reading and draft modes.
+
+## Playback and speaker order
+
+The playback index uses the starts of the original words. Words already in time order keep
+their file positions. A backwards step triggers a stable sort of the indices. Words starting
+together stay in file order. While building the paragraphs, the app puts each displayed word's
+turn and position into its playback slot. This includes replies inside a host paragraph.
+
+Moment previews use the same ordering. They skip silent words unless the entire transcript is
+silent. Speaker names follow first appearance in the displayed text, including inline replies.
+Each name uses the earliest start time for that speaker, even if a later paragraph contains it.
