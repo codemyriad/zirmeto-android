@@ -100,7 +100,8 @@ object WordLog {
             val startMs = millis()
             val endMs = millis()
             val text = stringAfter(',')
-            if (speaker == null || text == null || startMs < 0 || endMs < 0) return null
+            val hasTimes = startMs >= 0 && endMs >= 0
+            if (speaker == null || text == null || !hasTimes) return null
             return if (take(']') && at == end) Word(speaker, startMs, endMs, text) else null
         }
 
