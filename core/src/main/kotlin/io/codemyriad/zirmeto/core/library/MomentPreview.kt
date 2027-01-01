@@ -16,7 +16,6 @@ data class MomentPreview(
  * (BUG-CLASSES #1 long inputs, #4 start-sorted lookup, #6 zero-duration words, #10 chip closing & speaker labels).
  */
 class MomentPreviewIndex private constructor(
-    private val words: List<Word>,
     private val atoms: List<Atom>,
     private val atomByCanonical: IntArray,
     private val sortedIndices: IntArray,
@@ -92,11 +91,11 @@ class MomentPreviewIndex private constructor(
             words: List<Word>,
             labels: Map<String, String>,
             endsBoundedByAudio: Boolean = false,
-        ): MomentPreviewIndex {
-            if (words.isEmpty()) {
-                return MomentPreviewIndex(words, emptyList(), IntArray(0), IntArray(0), LongArray(0), labels)
-            }
-            val reading = ReadingTurns.of(words, endsBoundedByAudio)
+        ): MomentPreviewIndex = build(ReadingTurns.of(words, endsBoundedByAudio), labels)
+
+        /** Reuse the displayed paragraphs, but look up marked times on the original audio spans. */
+        fun build(reading: ReadingTranscript, labels: Map<String, String>): MomentPreviewIndex {
+            val words = reading.canonicalWords
             val atoms = buildAtoms(reading, labels)
             val atomByCanonical = IntArray(words.size) { -1 }
             for (i in atoms.indices) {
@@ -113,7 +112,7 @@ class MomentPreviewIndex private constructor(
                 if (end > runningMax) runningMax = end
                 maxEnd[i] = runningMax
             }
-            return MomentPreviewIndex(words, atoms, atomByCanonical, sorted, maxEnd, labels)
+            return MomentPreviewIndex(atoms, atomByCanonical, sorted, maxEnd, labels)
         }
 
         private fun buildAtoms(reading: ReadingTranscript, labels: Map<String, String>): List<Atom> {

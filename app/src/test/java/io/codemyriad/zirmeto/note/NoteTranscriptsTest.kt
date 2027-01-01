@@ -2,6 +2,7 @@ package io.codemyriad.zirmeto.note
 
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.library.MomentPreviewIndex
 import io.codemyriad.zirmeto.core.speakers.Match
 import io.codemyriad.zirmeto.core.speakers.SpeakerPrint
 import io.codemyriad.zirmeto.core.speakers.Voice
@@ -422,10 +423,16 @@ class NoteTranscriptsTest {
         )
         for (name in fixtures) {
             val words = fixture(name)
+            val previews = MomentPreviewIndex.build(words, labels)
             val expected = JSONObject(vectorFile("$name.expected.json")).getJSONArray("rows")
             val sealed = NoteTranscripts.sealed(words, speakers, emptyMap(), emptyList())
             val draft = NoteTranscripts.draft(words, labels, emptySet(), emptyMap(), null)
             for (transcript in listOf(sealed, draft)) {
+                val marks = checkNotNull(transcript.momentPreviews)
+                for (word in words) {
+                    assertEquals(name, previews.at(word.startMs), marks.at(word.startMs))
+                    assertEquals(name, previews.at(word.endMs, false), marks.at(word.endMs, false))
+                }
                 val frame = WordStarts(transcript.turns)
                 for (word in words) {
                     assertEquals(name, transcript.activeWord(word.startMs), frame.ref(frame.indexAt(word.startMs)))
@@ -447,6 +454,46 @@ class NoteTranscriptsTest {
                 }
             }
         }
+    }
+
+    @Test fun markedRepliesUseTheCurrentLabelAndCloseWhenCut() {
+        val vector = fixture("acknowledgment")
+        val label = "B".repeat(63)
+        val draft = NoteTranscripts.draft(
+            vector,
+            mapOf("ada" to "Ada", "ben" to label),
+            emptySet(),
+            emptyMap(),
+            tentativeFromMs = 3_400L,
+        )
+        val preview = checkNotNull(draft.momentPreviews?.at(0))
+        assertEquals("The release candidate is ready for testing, ($label: Sounds)", preview.text)
+    }
+
+    @Test fun markedMomentsRegroupAfterHidingAnInlineVoice() {
+        val vector = fixture("acknowledgment")
+        val audible = vector.filter { it.speaker != "ben" }
+        val labels = mapOf("ada" to "Ada")
+        val hidden = vectorSpeakers.map { it.copy(background = it.speakerId == "ben") }
+        for (bounded in listOf(false, true)) {
+            val sealed = NoteTranscripts.sealed(
+                vector,
+                hidden,
+                emptyMap(),
+                emptyList(),
+                endsBoundedByAudio = bounded,
+            )
+            val marks = checkNotNull(sealed.momentPreviews)
+            val expected = MomentPreviewIndex.build(audible, labels, bounded)
+            for (word in vector) {
+                assertEquals(expected.at(word.startMs), marks.at(word.startMs))
+                assertEquals(expected.at(word.endMs, false), marks.at(word.endMs, false))
+            }
+            assertEquals("Sounds good.", sealed.namingQuote("ben"))
+        }
+        val allHidden = vectorSpeakers.map { it.copy(background = true) }
+        val silent = NoteTranscripts.sealed(vector, allHidden, emptyMap(), emptyList())
+        assertNull(checkNotNull(silent.momentPreviews).at(0))
     }
 
     @Test fun searchExcludesSyntheticInlineSpeakerLabelsAndMapsRenderedOffsets() {
