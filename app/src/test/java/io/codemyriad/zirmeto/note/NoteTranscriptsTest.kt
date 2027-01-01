@@ -273,7 +273,12 @@ class NoteTranscriptsTest {
         val vector = fixture("acknowledgment")
         val labels = mapOf("ada" to "Ada", "ben" to "Ben")
         val draft = NoteTranscripts.draft(
-            vector, labels, labels.keys, emptyMap(), null, renamable = false,
+            vector,
+            labels,
+            labels.keys,
+            emptyMap(),
+            null,
+            renamable = false,
         )
         val host = draft.turns.single()
         assertTrue(host.auto)

@@ -197,7 +197,12 @@ object NoteTranscripts {
         }
         val slots = colourIndices.mapValues { it.value.toLong() }
         val tints = SpeakerTint.assign(order, slots) { id -> names[id] is SpeakerNameUi.Placeholder }
-        val transcript = build(words, placeholderLabel, endsBoundedByAudio = false, tentativeFromMs = tentativeFromMs) { speaker, _ ->
+        val transcript = build(
+            words,
+            placeholderLabel,
+            endsBoundedByAudio = false,
+            tentativeFromMs = tentativeFromMs,
+        ) { speaker, _ ->
             TurnTemplate(
                 names.getValue(speaker),
                 tone(tints.getValue(speaker)),
@@ -230,7 +235,12 @@ object NoteTranscripts {
                 }
             turn.copy(suggestion = suggestion, inlineSuggestions = inline.toImmutableList())
         }
-        return NoteTranscript(turns.toImmutableList(), transcript.index, transcript.speakerMetadata, transcript.momentPreviews)
+        return NoteTranscript(
+            turns.toImmutableList(),
+            transcript.index,
+            transcript.speakerMetadata,
+            transcript.momentPreviews,
+        )
     }
 
     /** Include inline replies. On equal starts keep the first word in display order, as maxBy does. */
