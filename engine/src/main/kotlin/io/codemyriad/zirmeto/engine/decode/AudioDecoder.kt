@@ -38,7 +38,7 @@ import java.nio.ByteOrder
  * selected by [OpusImport] go to the app's Opus decoder ([AppOpusStream]). Other compressed audio goes to MediaCodec.
  * With [Options.platformOnly] MediaCodec reads those too: device tests compare the two.
  *
- * Google's AAC and MP3 decoders can get several packets per buffer ([PacketBatches]). The options
+ * Supported AAC and MP3 decoders can get several packets per buffer ([PacketBatches]). The options
  * [Options.batchAac] and [Options.batchMp3] enable each format separately. [onCodecUse] reports the
  * decoder and the number of buffers it used.
  */
@@ -183,7 +183,7 @@ class AudioDecoder(
                 // at a seek must not trim that delay a second time from the middle of the recording.
                 format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0).apply { flip() })
             }
-            var batches = batchesFor(codec.name, format)
+            var batches = batchesFor(codec.name, format, startSample)
             val omx = if (batches?.separateOutputs == true) OmxPacketReader() else null
             if (batches != null) {
                 if (batches is AdtsBatches) format.setInteger(MediaFormat.KEY_IS_ADTS, 1)
@@ -377,11 +377,14 @@ class AudioDecoder(
     }
 
     /** Batches for the packets of [format], or null when they must go to the decoder [codec] one at a time. */
-    private fun batchesFor(codec: String, format: MediaFormat): PacketBatches? = when {
+    private fun batchesFor(codec: String, format: MediaFormat, startSample: Long): PacketBatches? = when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R ->
             if (options.batchMp3 && codec == OMX_MP3_DECODER) mp3Batches(format, omx = true) else null
         options.batchAac && codec == AAC_BATCH_DECODER -> aacBatches(format)
         options.batchMp3 && codec == MP3_BATCH_DECODER -> mp3Batches(format)
+        // After a seek Samsung can drop entire frames at the start of the first output.
+        options.batchMp3 && codec == SAMSUNG_MP3_DECODER && startSample == 0L &&
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> mp3Batches(format, samsung = true)
         else -> null
     }
 
@@ -429,6 +432,9 @@ class AudioDecoder(
         /** On Android 12 and up this decoder reads every MP3 frame in a buffer. Others may stop after one. */
         const val MP3_BATCH_DECODER = "c2.android.mp3.decoder"
 
+        /** Android 14, from the beginning of a continuous track only. */
+        const val SAMSUNG_MP3_DECODER = "c2.sec.mp3.decoder"
+
         /** Android 8 to 10. Several packets in, but each decoded packet has its own output buffer. */
         const val OMX_MP3_DECODER = "OMX.google.mp3.decoder"
     }
@@ -446,17 +452,17 @@ private fun aacBatches(format: MediaFormat): AdtsBatches? {
     return if (track != null && minOf(delay, padding) >= 0) AdtsBatches(track, delay.toLong() + padding) else null
 }
 
-private fun mp3Batches(format: MediaFormat, omx: Boolean = false): Mp3Batches? {
+private fun mp3Batches(format: MediaFormat, omx: Boolean = false, samsung: Boolean = false): Mp3Batches? {
     // On Android 11 a channel change can give different samples on two reads, even one packet at a time.
     if (!omx && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     // Android's own trim would change the lengths. With a LAME tag it is off, and this reader trims.
     val trimmed = format.number("encoder-delay") != 0 || format.number("encoder-padding") != 0
     val rate = format.number(MediaFormat.KEY_SAMPLE_RATE)
     val channels = format.number(MediaFormat.KEY_CHANNEL_COUNT)
-    return if (trimmed || !Mp3Batches.takes(rate, channels)) {
-        null
-    } else {
-        Mp3Batches(rate, channels, separateOutputs = omx)
+    return when {
+        trimmed || !Mp3Batches.takes(rate, channels) -> null
+        samsung -> Mp3Batches.samsung(rate, channels)
+        else -> Mp3Batches(rate, channels, separateOutputs = omx)
     }
 }
 
