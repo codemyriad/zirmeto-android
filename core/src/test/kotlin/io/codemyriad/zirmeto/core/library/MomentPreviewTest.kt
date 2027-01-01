@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.core.library
 
+import io.codemyriad.zirmeto.core.export.ReadingTurns
 import io.codemyriad.zirmeto.core.format.Word
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,22 @@ import java.lang.management.ManagementFactory
  * #6 (zero-duration words), #10 (inline chip closing and speaker labels), and #17 (CPU time, not wall clock).
  */
 class MomentPreviewTest {
+    @Test fun reusingRepairedParagraphsKeepsTheOriginalTimeOfTheNextWord() {
+        val words = listOf(
+            Word("a", 0, 4_000, "Held."),
+            Word("b", 5_000, 5_700, "Next"),
+        )
+        for (bounded in listOf(false, true)) {
+            val reading = ReadingTurns.of(words, endsBoundedByAudio = bounded)
+            assertEquals(if (bounded) 4_000L else 1_000L, reading.words.first().endMs)
+            val index = MomentPreviewIndex.build(reading, mapOf("a" to "Ada"))
+            assertEquals("Ada", index.at(3_999, fallbackToLast = false)?.speakerLabel)
+            assertEquals("Next", index.at(4_000)?.text)
+            assertNull(index.at(5_700, fallbackToLast = false))
+            assertEquals("Next", index.at(5_700)?.text)
+        }
+    }
+
     @Test fun resolvesNonStartSortedWordsUsingStartSortedIndex() {
         // Canonical order puts a later word before an earlier word; lookup must still find the word sounding at 1500 ms.
         val words = listOf(

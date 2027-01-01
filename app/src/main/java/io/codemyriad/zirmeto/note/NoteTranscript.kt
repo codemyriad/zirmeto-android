@@ -323,9 +323,13 @@ object NoteTranscripts {
             made(id).let { TranscriptSpeaker(it.name, it.tone, it.auto, it.background) }
         }
         val backgroundIds = metadata.filterValues { it.background }.keys
-        val heardWords = if (backgroundIds.isEmpty()) words else words.filter { it.speaker !in backgroundIds }
         val displayLabels = metadata.mapValues { (_, sp) -> displayName(sp.name, placeholderLabel) }
-        val momentPreviews = MomentPreviewIndex.build(heardWords, displayLabels, endsBoundedByAudio)
+        // Hiding voices can change both paragraph boundaries and canonical indices.
+        val momentPreviews = if (backgroundIds.isEmpty()) {
+            MomentPreviewIndex.build(reading, displayLabels)
+        } else {
+            MomentPreviewIndex.build(words.filter { it.speaker !in backgroundIds }, displayLabels, endsBoundedByAudio)
+        }
         return NoteTranscript(turns.toImmutableList(), WordIndex(starts, turnIds, inTurn), metadata, momentPreviews)
     }
 

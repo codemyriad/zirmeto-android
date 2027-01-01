@@ -33,8 +33,13 @@ data class ReadingRun(
     val wordIndices: List<Int>,
 )
 
-/** Display-only repaired spans; text, starts and canonical indices are unchanged. */
-data class ReadingTranscript(val words: List<Word>, val rows: List<ReadingRow>, val runs: List<ReadingRun>)
+/** [words] can have shorter display spans. [canonicalWords] keeps the original times at the same indices. */
+data class ReadingTranscript(
+    val words: List<Word>,
+    val rows: List<ReadingRow>,
+    val runs: List<ReadingRun>,
+    internal val canonicalWords: List<Word>,
+)
 
 /**
  * Kotlin port of gocassini 1111155: portable.ts readable grouping/merging, meetingExport timing repair,
@@ -131,6 +136,7 @@ object ReadingTurns {
             effective,
             rows,
             runs.map { it.project(spans) },
+            canonicalWords = words,
         )
     }
 
