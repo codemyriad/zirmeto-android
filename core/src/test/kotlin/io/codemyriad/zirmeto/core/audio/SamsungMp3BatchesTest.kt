@@ -37,12 +37,17 @@ class SamsungMp3BatchesTest {
 
     /** Group boundaries, shorter final buffers and the decoder's final zeros, as observed on device. */
     @Test fun fromTheBeginningThroughTheLastSample() {
-        checkStream(44100, 1, 2298, 1152, 11995, 60017392)
-        checkStream(44100, 2, 461, 1152, 11995, 12030453)
-        checkStream(16000, 1, 336, 576, 33063, 12062937)
+        checkStream(44100, 1, 2298, 60017392)
+        checkStream(44100, 2, 461, 12030453)
+        checkStream(16000, 1, 336, 12062937)
     }
 
-    private fun checkStream(rate: Int, channels: Int, count: Int, frame: Int, delayUs: Long, end: Long) {
+    private fun checkStream(rate: Int, channels: Int, count: Int, end: Long) {
+        val (frame, delayUs) = when (rate) {
+            44100 -> 1152 to 11995L
+            16000 -> 576 to 33063L
+            else -> error("No device observations at $rate Hz")
+        }
         val batches = checkNotNull(Mp3Batches.samsung(rate, channels))
         var sent = 0
         while (sent < count) {

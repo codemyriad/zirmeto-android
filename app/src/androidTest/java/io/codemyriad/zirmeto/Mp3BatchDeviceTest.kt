@@ -160,8 +160,11 @@ class Mp3BatchDeviceTest {
 
     /** All three fixtures have sample rates and channel counts supported on Samsung. */
     private val expectsBatches by lazy {
-        samsung || (Build.VERSION.SDK_INT != Build.VERSION_CODES.R &&
-            takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder", "OMX.google.mp3.decoder"))
+        when {
+            samsung -> true
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.R -> false
+            else -> takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
+        }
     }
 
     /** An MP3 asset in its parts: the [tag] is all bytes up to the first [frames] with audio. */

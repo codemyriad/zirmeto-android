@@ -92,11 +92,13 @@ class Mp3Batches private constructor(
         private const val SECOND_US = 1_000_000L
         private const val MIN_RATE = 8_000
         private const val MAX_RATE = 48_000
+        private const val CD_RATE = 44_100
+        private const val SPEECH_RATE = 16_000
         private val NO_HEADER = ByteArray(0)
 
         /** Only the rates and channel counts checked against single-packet Samsung output. */
         fun samsung(sampleRate: Int, channels: Int): Mp3Batches? = when {
-            (sampleRate == 44_100 && channels in 1..2) || (sampleRate == 16_000 && channels == 1) ->
+            (sampleRate == CD_RATE && channels in 1..2) || (sampleRate == SPEECH_RATE && channels == 1) ->
                 Mp3Batches(sampleRate, channels, separateOutputs = false, samsung = true)
             else -> null
         }
