@@ -82,14 +82,14 @@ object ReadingTurns {
         val spans = prepared.spans
         val runs = prepared.runs
         val nested = nest(runs, spans)
+        val replies = nested.keys.groupBy { nested.getValue(it).before.key }
         val over = competing(runs, nested, spans)
         val positions = ordered.withIndex().associate { it.value.key to it.index }
         val rows = ArrayList<ReadingRow>()
         for (run in runs) {
             if (run in nested) continue
-            val children = nested.filterValues { it.host === run }.keys.sortedBy { it.start }
             val members = run.blocks.flatMap { block ->
-                listOf(Part(listOf(block))) + children.filter { nested.getValue(it).before === block }
+                listOf(Part(listOf(block))) + replies[block.key].orEmpty()
                     .map { Part(it.blocks, it.speaker) }
             }
             val paragraphs = ArrayList<MutableList<Part>>()
@@ -178,7 +178,11 @@ object ReadingTurns {
         fun project(spans: Map<Block, List<Span>>): ReadingRun =
             ReadingRun(speaker, start, end, total(this.spans(spans)), blocks.flatMap { it.indices })
     }
-    private data class Nest(val host: Run, val before: Block)
+    private data class Nest(val host: Run, val before: Block, val beforeEnd: Long) {
+        fun preferredTo(other: Nest?): Boolean =
+            other == null || beforeEnd > other.beforeEnd ||
+                (beforeEnd == other.beforeEnd && host.end - host.start > other.host.end - other.host.start)
+    }
 
     // Exact portable.ts grouping and small-block merge predicates.
     @Suppress("CyclomaticComplexMethod", "ComplexCondition")
@@ -320,58 +324,83 @@ object ReadingTurns {
         return !attested
     }
 
-    // Viewer bestHostFor gates/tie-break.
-    @Suppress("CyclomaticComplexMethod", "ComplexCondition", "LoopWithTooManyJumpStatements")
+    // The viewer's bestHostFor tie goes to the first host in run order.
     private fun nest(runs: List<Run>, spans: Map<Block, List<Span>>): Map<Run, Nest> {
-        val candidates = LinkedHashMap<Run, Nest>()
-        for (run in runs) {
-            if (!run.attested || total(run.spans(spans)) > INTERJECTION_MS) continue
-            var best: Nest? = null
-            var bestEnd = Long.MIN_VALUE
-            var bestSpan = -1L
+        if (runs.none { it.blocks.size > 1 }) return emptyMap()
+        val replies = runs.filter { it.attested && total(it.spans(spans)) <= INTERJECTION_MS }.sortedBy { it.start }
+        val candidates = HashMap<Run, Nest>()
+        if (replies.isNotEmpty()) {
             for (host in runs) {
-                if (host === run || !host.attested || host.speaker == run.speaker || run.end > host.end) continue
-                val beforeIndex = host.blocks.indexOfLast {
-                    spans.getValue(it).firstOrNull()?.start?.let { start -> start < run.start } == true
-                }
-                val before = host.blocks.getOrNull(beforeIndex) ?: continue
-                val after = host.blocks.getOrNull(beforeIndex + 1) ?: continue
-                val beforeEnd = spans.getValue(before).lastOrNull()?.end ?: continue
-                val afterStart = spans.getValue(after).firstOrNull()?.start ?: continue
-                if (!fitsHostFragments(host, run, spans) ||
-                    run.start - beforeEnd > SIDE_GAP_MS || afterStart - run.end > SIDE_GAP_MS
+                if (host.blocks.size > 1) placeReplies(host, spans, replies, candidates)
+            }
+        }
+        // Exclude parents that are themselves candidates. Keep run order for replies starting together.
+        val accepted = LinkedHashMap<Run, Nest>()
+        for (reply in replies) {
+            val place = candidates[reply] ?: continue
+            if (place.host !in candidates) accepted[reply] = place
+        }
+        return accepted
+    }
+
+    @Suppress("LoopWithTooManyJumpStatements")
+    private fun placeReplies(
+        host: Run,
+        spans: Map<Block, List<Span>>,
+        replies: List<Run>,
+        candidates: MutableMap<Run, Nest>,
+    ) {
+        // buildRuns joins blocks only when both sides have audible speech.
+        val bounds = host.blocks.map { block ->
+            val audible = spans.getValue(block)
+            Span(audible.first().start, audible.last().end)
+        }
+        val ordered = bounds.sortedBy { it.start }
+        // The last block starting strictly before a reply must have every later start at or
+        // after that reply. A silent leading word can put audible starts out of block order.
+        var through = bounds.last().start
+        for (i in bounds.lastIndex - 1 downTo 0) {
+            val before = bounds[i]
+            if (before.start >= through) continue
+            for (j in replies.firstAfter(before.start) { it.start } until replies.size) {
+                val reply = replies[j]
+                if (reply.start > through || reply.start - before.end > SIDE_GAP_MS) break
+                if (host.speaker == reply.speaker || reply.end > host.end ||
+                    bounds[i + 1].start - reply.end > SIDE_GAP_MS || !fitsHostFragments(ordered, reply)
                 ) {
                     continue
                 }
-                val duration = host.end - host.start
-                if (beforeEnd > bestEnd || (beforeEnd == bestEnd && duration > bestSpan)) {
-                    best = Nest(host, before)
-                    bestEnd = beforeEnd
-                    bestSpan = duration
-                }
+                val place = Nest(host, host.blocks[i], before.end)
+                if (place.preferredTo(candidates[reply])) candidates[reply] = place
             }
-            if (best != null) candidates[run] = best
+            through = before.start
         }
-        return candidates.filterValues { it.host !in candidates }
+    }
+
+    private inline fun <T> List<T>.firstAfter(time: Long, start: (T) -> Long): Int {
+        var low = 0
+        var high = size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (start(this[mid]) <= time) low = mid + 1 else high = mid
+        }
+        return low
     }
 
     /**
      * Allow a brief multi-word acknowledgement to span at most one enclosed host fragment plus the resuming host tail,
      * while rejecting a speaker who weaves through the host across multiple restarts.
      */
-    private fun fitsHostFragments(host: Run, run: Run, spans: Map<Block, List<Span>>): Boolean {
-        var startingInside = 0
-        var enclosedInside = 0
-        for (block in host.blocks) {
-            val blockSpans = spans.getValue(block)
-            if (blockSpans.isEmpty()) continue
-            val start = blockSpans.first().start
-            if (start > run.start && start <= run.end) {
-                startingInside++
-                if (blockSpans.last().end <= run.end) enclosedInside++
-            }
+    private fun fitsHostFragments(ordered: List<Span>, reply: Run): Boolean {
+        var enclosed = 0
+        val first = ordered.firstAfter(reply.start) { it.start }
+        for (index in first until ordered.size) {
+            val fragment = ordered[index]
+            if (fragment.start > reply.end) break
+            if (index - first >= MAX_HOST_STARTS_INSIDE) return false
+            if (fragment.end <= reply.end) enclosed++
         }
-        return enclosedInside <= MAX_ENCLOSED_HOST_FRAGMENTS && startingInside <= MAX_HOST_STARTS_INSIDE
+        return enclosed <= MAX_ENCLOSED_HOST_FRAGMENTS
     }
 
     private fun competing(runs: List<Run>, nested: Map<Run, Nest>, spans: Map<Block, List<Span>>): Map<Run, List<String>> {

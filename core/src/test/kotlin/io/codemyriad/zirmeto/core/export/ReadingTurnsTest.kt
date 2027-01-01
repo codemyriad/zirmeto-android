@@ -196,6 +196,83 @@ class ReadingTurnsTest {
         assertEquals(listOf(1019L, 1519L), row.members[1].wordIndices.map { reading.words[it].startMs })
     }
 
+    @Test fun equalHostChoicesKeepTheFirstRunUntilAnEndOrDurationWins() {
+        fun host(bFirstEnd: Long, bLastEnd: Long): String {
+            val words = listOf(
+                Word("A", 0, 2100, "I"),
+                Word("B", 0, bFirstEnd, "we"),
+                Word("C", 2000, 2250, "yes"),
+                Word("A", 2200, 3900, "said"),
+                Word("B", 2200, bLastEnd, "did"),
+            )
+            val reading = ReadingTurns.of(words, endsBoundedByAudio = true)
+            return reading.rows.single { row -> row.members.any { it.interjectionSpeaker == "C" } }.speaker
+        }
+        assertEquals("A", host(2100, 3900))
+        assertEquals("B", host(2100, 3901))
+        assertEquals("B", host(2101, 3800))
+        assertEquals("A", host(2099, 4000))
+    }
+
+    @Test fun lastEarlierAudibleBlockWinsAndEqualStartRepliesKeepTheirOrder() {
+        // A's second block starts with a silent word. Its first audible word comes after the third block starts.
+        val words = listOf(
+            Word("A", 0, 3100, "one"),
+            Word("B", 2870, 2980, "yes"),
+            Word("A", 2880, 2880, "…"),
+            Word("A", 3300, 3470, "two"),
+            Word("C", 3090, 3250, "right"),
+            Word("D", 3090, 3220, "ok"),
+            Word("A", 3090, 3460, "three"),
+            Word("E", 3091, 3160, "but"),
+        )
+        val reading = ReadingTurns.of(words, endsBoundedByAudio = true, lowConfidenceWords = setOf(5))
+        assertEquals(listOf("A", "E"), reading.rows.map { it.speaker })
+        assertEquals(
+            listOf(
+                ReadingMember(listOf(0)),
+                ReadingMember(listOf(1), "B"),
+                ReadingMember(listOf(4), "C"),
+                ReadingMember(listOf(5), "D", crosstalk = true),
+                ReadingMember(listOf(2, 3)),
+                ReadingMember(listOf(6)),
+            ),
+            reading.rows.first().members,
+        )
+    }
+
+    @Test fun aReplyToAnInlineSpeakerStaysSeparateEvenWithAnotherPossibleHost() {
+        val words = listOf(
+            Word("A", 0, 2500, "start"),
+            Word("B", 2350, 2540, "of"),
+            Word("C", 2500, 2510, "oh"),
+            Word("B", 2530, 2750, "course"),
+            Word("A", 2600, 3300, "here"),
+        )
+        val reading = ReadingTurns.of(words, endsBoundedByAudio = true)
+        assertEquals(listOf("A", "C"), reading.rows.map { it.speaker })
+        assertEquals(listOf("B"), reading.rows.first().members.mapNotNull { it.interjectionSpeaker })
+        assertEquals(listOf(2), reading.rows.last().members.single().wordIndices)
+    }
+
+    @Test fun manyShortRepliesStayWithTheirOwnParagraph() {
+        val count = 1024
+        val words = (0 until count).flatMap {
+            val at = it * 10_000L
+            listOf(
+                Word("A", at, at + 2100, "we"),
+                Word("B", at + 2050, at + 2150, "yes"),
+                Word("A", at + 2170, at + 2600, "can"),
+            )
+        }
+        val reading = ReadingTurns.of(words, endsBoundedByAudio = true)
+        assertEquals(count, reading.rows.size)
+        reading.rows.forEachIndexed { index, row ->
+            assertEquals(ReadingMember(listOf(3 * index + 1), "B"), row.members[1])
+        }
+        assertEquals(words.indices.toList(), reading.rows.flatMap { it.members }.flatMap { it.wordIndices })
+    }
+
     @Test fun weavingTurnThroughHostSpeechStaysSeparate() {
         fun runs(resumeStartMs: Long) = ReadingTurns.of(
             listOf(
