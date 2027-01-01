@@ -47,6 +47,12 @@ A note usually shows and previews the same words. `NoteTranscripts` gives its ex
 inline replies. The index selects words at the marked time using `canonicalWords`, which
 keeps the original end times even if the display shortened a word.
 
+The preview index snapshots references to the words in reading order and marks
+the start of each paragraph with a bit. Only a short reply needs a separate
+description of its bounds and label. A preview that starts inside that reply
+still opens with the speaker’s name. If the character budget cuts the reply
+short, the preview still closes its parenthesis.
+
 When a background speaker must be omitted from previews, removing those words can change
 both the indices and the paragraphs. Build the preview from the filtered list with the same
 `endsBoundedByAudio` setting. The paragraphs on screen keep all speakers.

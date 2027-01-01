@@ -3,6 +3,7 @@ package io.codemyriad.zirmeto.core.library
 import io.codemyriad.zirmeto.core.export.ReadingTranscript
 import io.codemyriad.zirmeto.core.export.ReadingTurns
 import io.codemyriad.zirmeto.core.format.Word
+import java.util.BitSet
 
 /** One-line speaker + words preview around a marked moment's `atMs` (D116, D84). */
 data class MomentPreview(
@@ -16,8 +17,7 @@ data class MomentPreview(
  * (BUG-CLASSES #1 long inputs, #4 start-sorted lookup, #6 zero-duration words, #10 chip closing & speaker labels).
  */
 class MomentPreviewIndex private constructor(
-    private val atoms: List<Atom>,
-    private val atomByCanonical: IntArray,
+    private val display: Display,
     private val sortedIndices: IntArray,
     private val maxEndUpTo: LongArray,
     private val labels: Map<String, String>,
@@ -31,24 +31,19 @@ class MomentPreviewIndex private constructor(
      * closes its `)`.
      */
     fun at(atMs: Long, fallbackToLast: Boolean = true): MomentPreview? {
-        val first = if (atoms.isEmpty()) null else startAtom(atMs, fallbackToLast)
+        val first = if (display.words.isEmpty()) null else startPosition(atMs, fallbackToLast)
         if (first == null) return null
-        val firstWord = atoms[first].word
-        val speakerId = firstWord.speaker
+        val speakerId = display.words[first].speaker
         val speakerLabel = labels[speakerId] ?: speakerId
-        val text = StringBuilder()
-        var next = first
-        while (next < atoms.size) {
-            val atom = atoms[next]
-            val prefix = if (next == first && atom.chipLabel != null) "(${atom.chipLabel}: " else atom.prefix
-            val part = prefix + atom.word.text + atom.suffix
-            val budgetReached = next > first && text.length + 1 + part.length + atom.closingIfCut.length > LIMIT
-            if (budgetReached || (next > first && atom.row != atoms[next - 1].row)) break
-            if (next > first) text.append(' ')
-            text.append(part)
+        val text = StringBuilder(display.text(first, start = true))
+        var next = first + 1
+        while (next < display.words.size && !display.paragraphStarts[next]) {
+            val part = display.text(next, start = false)
+            if (text.length + 1 + part.length + display.closingIfCut(next).length > LIMIT) break
+            text.append(' ').append(part)
             next++
         }
-        text.append(atoms[next - 1].closingIfCut)
+        text.append(display.closingIfCut(next - 1))
         return MomentPreview(
             speakerId = speakerId,
             speakerLabel = speakerLabel,
@@ -56,7 +51,7 @@ class MomentPreviewIndex private constructor(
         )
     }
 
-    private fun startAtom(atMs: Long, fallbackToLast: Boolean): Int? {
+    private fun startPosition(atMs: Long, fallbackToLast: Boolean): Int? {
         if (atMs <= 0L || sortedIndices.isEmpty()) return 0
         var low = 0
         var high = maxEndUpTo.size
@@ -69,19 +64,51 @@ class MomentPreviewIndex private constructor(
             fallbackToLast -> sortedIndices.last()
             else -> null
         }
-        return canonical?.let { atomByCanonical[it].takeIf { idx -> idx >= 0 } ?: 0 }
+        return canonical?.let { display.byCanonical[it].takeIf { idx -> idx >= 0 } ?: 0 }
     }
 
-    private data class Atom(
-        val canonical: Int,
-        val row: Int,
-        val word: Word,
-        val prefix: String,
-        val suffix: String,
-        val chipLabel: String?,
-    ) {
-        val closingIfCut: String get() = if (chipLabel != null && suffix.isEmpty()) ")" else ""
+    /** Snapshot word references in reading order. Only an inline reply needs a label and word bounds. */
+    private class Display(reading: ReadingTranscript, labels: Map<String, String>) {
+        val words = ArrayList<Word>(reading.words.size)
+        val replies = ArrayList<Reply?>(reading.words.size)
+        val paragraphStarts = BitSet(reading.words.size)
+        val byCanonical = IntArray(reading.canonicalWords.size) { -1 }
+
+        init {
+            var previousRow = 0
+            for (row in reading.rows) {
+                for (member in row.members) {
+                    val indices = member.wordIndices
+                    if (indices.isEmpty()) continue
+                    if (words.isEmpty() || row.key != previousRow) paragraphStarts.set(words.size)
+                    previousRow = row.key
+                    val reply = member.interjectionSpeaker?.let {
+                        Reply(words.size, words.size + indices.lastIndex, labels[it] ?: it)
+                    }
+                    for (i in indices.indices) {
+                        val canonical = indices[i]
+                        byCanonical[canonical] = words.size
+                        words += reading.words[canonical]
+                        replies += reply
+                    }
+                }
+            }
+        }
+
+        fun text(position: Int, start: Boolean): String {
+            val word = words[position].text
+            val reply = replies[position] ?: return word
+            val prefix = if (start || position == reply.first) "(${reply.label}: " else ""
+            return prefix + word + if (position == reply.last) ")" else ""
+        }
+
+        fun closingIfCut(position: Int): String {
+            val reply = replies[position] ?: return ""
+            return if (position < reply.last) ")" else ""
+        }
     }
+
+    private class Reply(val first: Int, val last: Int, val label: String)
 
     companion object {
         /** Approximate 1-line preview budget in UTF-16 units; matches [PreviewText.LIMIT] style. */
@@ -96,11 +123,7 @@ class MomentPreviewIndex private constructor(
         /** Reuse the displayed paragraphs, but look up marked times on the original audio spans. */
         fun build(reading: ReadingTranscript, labels: Map<String, String>): MomentPreviewIndex {
             val words = reading.canonicalWords
-            val atoms = buildAtoms(reading, labels)
-            val atomByCanonical = IntArray(words.size) { -1 }
-            for (i in atoms.indices) {
-                atomByCanonical[atoms[i].canonical] = i
-            }
+            val display = Display(reading, labels)
             // BUG-CLASSES #6: zero-duration words are not audible evidence; fall back to all words if none have duration.
             val sorted = words.audibleIndicesByStart()
             val maxEnd = LongArray(sorted.size)
@@ -110,29 +133,7 @@ class MomentPreviewIndex private constructor(
                 if (end > runningMax) runningMax = end
                 maxEnd[i] = runningMax
             }
-            return MomentPreviewIndex(atoms, atomByCanonical, sorted, maxEnd, labels)
-        }
-
-        private fun buildAtoms(reading: ReadingTranscript, labels: Map<String, String>): List<Atom> {
-            val out = ArrayList<Atom>(reading.words.size)
-            for (row in reading.rows) {
-                for (member in row.members) {
-                    val label = member.interjectionSpeaker?.let { labels[it] ?: it }
-                    val indices = member.wordIndices
-                    for (index in indices.indices) {
-                        val canonical = indices[index]
-                        out += Atom(
-                            canonical = canonical,
-                            row = row.key,
-                            word = reading.words[canonical],
-                            prefix = if (label != null && index == 0) "($label: " else "",
-                            suffix = if (label != null && index == indices.lastIndex) ")" else "",
-                            chipLabel = label,
-                        )
-                    }
-                }
-            }
-            return out
+            return MomentPreviewIndex(display, sorted, maxEnd, labels)
         }
     }
 }
