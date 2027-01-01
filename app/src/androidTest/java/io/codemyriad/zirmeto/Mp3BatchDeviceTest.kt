@@ -154,7 +154,7 @@ class Mp3BatchDeviceTest {
     }
 
     private val samsung by lazy {
-        Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        Build.VERSION.SDK_INT in Build.VERSION_CODES.TIRAMISU..Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             takesBatches(MediaFormat.MIMETYPE_AUDIO_MPEG, "c2.sec.mp3.decoder")
     }
 
