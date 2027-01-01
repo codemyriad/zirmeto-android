@@ -475,6 +475,7 @@ class TranscriptionJob(
                 run.speakerFailure || checkNotNull(run.track).hasSpeakerAudio(index, run.diarizer?.trackSamples)
             },
             onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
+            loadSpeakers = { loadSpeakers(run) },
         )
     }
 
@@ -552,6 +553,20 @@ class TranscriptionJob(
         worker.start { openDiarizer(run).process(audio, startMs, speechModel.overlappingWindows) }
     }
 
+    /** Load only the model. The first closed span still has to wait for the full speaker window. */
+    private fun loadSpeakers(run: Run) {
+        if (run.speakerFailure || run.resumed != null || run.diarizer != null) return
+        if (run.track == null || run.speakerWorker != null || !engines.diarizers.duringWords) return
+        val worker = SpeakerWorker().also { run.speakerWorker = it }
+        worker.load {
+            // A failed attempt here must not leave the whole note with one speaker. Let the usual
+            // first window try again, with the current thread policy. Stops and memory errors still propagate.
+            bestEffort("Could not prepare speaker model", null) {
+                if (engines.diarizers.duringWords) engines.diarizers.openBesideWords(null) else null
+            }
+        }
+    }
+
     private fun openDiarizer(run: Run) = run.diarizer ?: newDiarizer(null).also { run.diarizer = it }
 
     /** Whistle always takes turns. The other models can recognize while the speakers are found. */
@@ -575,6 +590,7 @@ class TranscriptionJob(
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
             val ready = run.speakerWorker?.take()
             checkActive()
+            if (run.diarizer == null) run.diarizer = run.speakerWorker?.takeLoaded()
             val diarizer = openDiarizer(run)
             val overlapping = speechModel.overlappingWindows
             val speakers = run.trackSpeakers ?: run.track?.let { TrackSpeakers(it, diarizer) }.also { run.trackSpeakers = it }

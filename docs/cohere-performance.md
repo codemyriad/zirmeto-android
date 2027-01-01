@@ -288,3 +288,29 @@ thread counts. Four threads saved wall time at higher CPU cost. The app
 chooses four at session start only for Tensor G5 and SM7675 when Android
 reports charging, no thermal pressure and Battery Saver off. A connected
 USB cable alone does not establish charging. Other sessions use two threads.
+
+## Preparing speakers during the first phrase
+
+For a fresh Cohere file transcription, the first words can be ready before
+the speaker model has opened. The reader can start opening that model on
+the existing speaker worker while the first decode is running. It waits
+for the word model to finish opening first. A cached result or a resumed
+checkpoint does not trigger the early open.
+
+The phone must already allow the speech and speaker models to work
+together. The worker checks that policy again and opens the same verified
+model with the usual two threads for concurrent work. Only the inference
+thread reads the growing track. It takes the opened model when the first
+speaker window is ready, then follows the same window, assignment and
+checkpoint order. A recoverable open failure leaves the normal first
+window free to retry under the current policy. Cancellation and memory
+errors propagate. If the run ends before the handoff, the worker waits
+for any native open to finish and closes the unused model.
+
+To compare versions, start each import in a fresh process and alternate
+their order on the same phone. Record the first progress event containing
+words separately from the time to save the complete transcript. Check
+CPU time, heat and peak memory alongside both waits. Compare the language,
+words, original times, speaker assignments and intervals, including the
+intermediate draft updates. An earlier first event can cost extra CPU
+time and does not guarantee an earlier finish.

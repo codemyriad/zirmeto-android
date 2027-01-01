@@ -81,6 +81,8 @@ interface Recognizer : AutoCloseable {
         val speakersReady: (index: Int) -> Boolean = { false },
         // Only a phone recording and its saved job can share the result of a Parakeet call at Stop.
         val noteId: String? = null,
+        // A batch Cohere decoder has loaded and is recognizing speech as the caller reads the track.
+        val loadSpeakers: () -> Unit = {},
     )
 }
 

@@ -10,18 +10,35 @@ import java.util.concurrent.TimeUnit
 /**
  * Finds the speakers of a window while the inference thread recognizes its words. Both need only the audio, so the
  * diarizer gets the same windows in the same order as without it. The inference thread takes each result before it
- * labels the words, so the diarizer rests whenever a checkpoint is written.
+ * labels the words, so the diarizer rests whenever a checkpoint is written. For a growing Cohere track this worker
+ * can instead open the model once. The inference thread still owns the track and makes every speaker call.
  */
 internal class SpeakerWorker : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor { task -> Thread(task, "zirmeto-speakers") }
-    private var pending: Future<List<SpeakerTurn>>? = null
+    private var pending: Future<List<SpeakerTurn>?>? = null
 
-    fun start(find: () -> List<SpeakerTurn>) {
-        check(pending == null) { "The speakers of the window before were not taken" }
-        pending = executor.submit(Callable { find() })
+    // A cancelled Future can discard its result even when the native model finished opening.
+    @Volatile private var loaded: StreamingDiarizer? = null
+
+    fun start(find: () -> List<SpeakerTurn>) = submit(find)
+
+    fun load(open: () -> StreamingDiarizer?) = submit {
+        loaded = open()
+        null
     }
 
-    /** The turns of the started window, or null when none was started. Rethrows the failure of the diarizer. */
+    private fun submit(work: () -> List<SpeakerTurn>?) {
+        check(pending == null && loaded == null) { "The previous speaker result was not taken" }
+        pending = executor.submit(Callable { work() })
+    }
+
+    /** After [take], hand ownership of a loaded model to the inference thread. */
+    fun takeLoaded(): StreamingDiarizer? {
+        check(pending == null)
+        return loaded.also { loaded = null }
+    }
+
+    /** Waits for either kind of work and propagates failures. Only a speaker window returns turns. */
     fun take(): List<SpeakerTurn>? {
         val turns = pending ?: return null
         pending = null
@@ -44,6 +61,10 @@ internal class SpeakerWorker : AutoCloseable {
                 interrupted = true
             }
         }
-        if (interrupted) Thread.currentThread().interrupt()
+        try {
+            takeLoaded()?.close()
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 }

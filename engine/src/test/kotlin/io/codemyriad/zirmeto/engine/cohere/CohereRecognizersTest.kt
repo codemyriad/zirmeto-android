@@ -688,10 +688,13 @@ class CohereRecognizersTest {
             val pcm = FloatArray(16_000)
             worker.executor.submit { session.decode(pcm) }.get()
             assertTrue(worker.takeReady())
+            assertFalse(session.decoding)
             // A cached segment skips the decoder.
             assertFalse(worker.takeReady())
+            assertFalse(session.decoding)
             runtime.runStatus = CohereWords.STATUS_OUTPUT_TRUNCATED
             worker.executor.submit { session.decode(pcm) }.get()
+            assertFalse(session.decoding)
             assertFalse(worker.takeReady())
         }
         assertEquals(1, runtime.closes)

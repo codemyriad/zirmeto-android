@@ -163,6 +163,11 @@ internal class CohereDecodeSession(
     mayDecodeAhead: (() -> Boolean)?,
 ) : AutoCloseable {
     private val decoder = lazy(openDecoder)
+
+    /** The caller may use the speaker model beside a decode, never on the strength of a cache hit or model load. */
+    @Volatile var decoding = false
+        private set
+
     private var ready = false
 
     @Volatile private var abandoned = false
@@ -189,10 +194,15 @@ internal class CohereDecodeSession(
         val recognizer = decoder.value
         checkActive()
         val started = System.nanoTime()
-        val timed = if (recognizer is CohereDecoder) {
-            recognizer.decodeSpan(pcm)
-        } else {
-            CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
+        decoding = true
+        val timed = try {
+            if (recognizer is CohereDecoder) {
+                recognizer.decodeSpan(pcm)
+            } else {
+                CohereDecode(recognizer.decode(PcmAudio(pcm, CohereFinal.RATE), 0, pcm.size, 0, 0), complete = true)
+            }
+        } finally {
+            decoding = false
         }
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         ready = timed.complete
