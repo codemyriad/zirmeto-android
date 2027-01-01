@@ -157,12 +157,13 @@ An m4a file goes to Android's AAC decoder. Each buffer costs an exchange with th
 
 ## MP3 packets in batches
 
-An MP3 packet holds 1152 frames, or 576 at rates below 32 kHz. A batch supplies several packets to the decoder in one input buffer, without extra headers. The two Google decoders return the samples differently.
+An MP3 packet holds 1152 frames, or 576 at rates below 32 kHz. A batch supplies several packets to the decoder in one input buffer, without extra headers. The decoder decides how the samples come back. Zirmeto keeps the decoder chosen by Android.
 
 | Android | Decoder | Input per buffer | Output |
 | --- | --- | --- | --- |
 | 8 through 10 | `OMX.google.mp3.decoder` | Up to four packets | A separate buffer for each packet |
 | 12 and later | `c2.android.mp3.decoder` | Up to 16 packets | One buffer that `Mp3Batches` cuts back into packets |
+| 14 | `c2.sec.mp3.decoder`, from the beginning of a 44.1 kHz mono or stereo file or a 16 kHz mono file | Up to 16 packets | One buffer that `Mp3Batches` cuts back into packets |
 | All other combinations | Original selection | One packet | Original reader |
 
 The file must have a LAME tag so `Mp3Gapless` can trim the delay and padding, or have no delay and padding. When Android trims them, each packet keeps its own buffer. A file with delay and padding only in an iTunes comment is one example. `AudioDecoder.Options.batchMp3` turns grouping off for comparisons.
@@ -171,12 +172,17 @@ On Android 8 through 10, `OmxPacketReader` stages one packet in a 1441-byte buff
 
 If the first output after a resume lands too late, the next seek needs a fresh decoder. The older decoder can keep state across a flush. Before handing any samples to the caller, the reader reopens the file at the original seek with one packet per buffer. It then uses the original seek logic. The same single replay applies to unexpected output, a packet that cannot be staged, or a failed packet check. As with AAC, the reader skips any audio already delivered.
 
-- **What is not measured.** We have no reading times for MP3 on a phone yet, and we do not know how many phones use either Google decoder for MP3. `onCodecUse` gives the name of the decoder. To measure, read one file with `batchMp3` off and on. Until then, do not promise users a faster import.
+Samsung's decoder can drop whole packets after a seek. It gets one packet per buffer on a resume. When reading from the start, every packet must have the time given by the number of input frames so far, rounded down to microseconds. The first output starts at zero. For later packets, subtract the delay of 529 frames rounded to the nearest microsecond from each packet time. For example, at 44.1 kHz the second group of 16 starts at 405,964 µs on Samsung and at 405,963 µs on Google. The final zeros use the frame count. A gap or a disagreement on the first output time of a group triggers the same replay as a wrong length.
+
 - **The check before the decoder.** One kind of damage is dangerous: a frame that switches its window but has the forbidden block type 0. The decoder makes this frame and all later frames of the buffer silent, and the length and the time stay right. Thus nothing in the output shows the loss. `Mp3Batches.inspect` reads the header and the side information of each packet before the decoder gets it. A packet with this damage, another length, another rate or another channel count starts the replay. Do not remove this check.
-- **Lengths and times.** The decoder cuts its own delay of 529 frames from the first packet after a start or a flush and adds 529 zeros at the end of the stream. Codec2 calculates the times from the first packet and ignores the times of the later packets. `Mp3Batches` uses the same rules for Codec2 so the reader gets the same times and lengths as with single packets.
+- **Lengths and times.** The decoder cuts its own delay of 529 frames from the first packet after a start or a flush and adds 529 zeros at the end of the stream. Google's Codec2 decoder calculates the times from the first packet and ignores the times of the later packets. `Mp3Batches` uses the rules of the selected decoder so the reader gets the same times and lengths as with single packets.
 - **Buffer size.** The largest frame has 1441 bytes. The app asks for space for four on OMX and 16 on Codec2. If the buffer is smaller, a batch ends early.
 
-The Codec2 rules come from the source of the decoder in Android 11 to 16. `Mp3BatchDeviceTest` compares the two ways of reading on CI emulators with Android 8, 10, 14 and 15. It checks which decoder ran and compares samples with and without a LAME tag, at constant and variable bit rates, and after a resume. One-off checks of the Codec2 reader also passed on Android 12, 12L, 13 and 16.
+The rules for Google's Codec2 decoder come from its source in Android 11 to 16. `Mp3BatchDeviceTest` compares the two ways of reading on CI emulators with Android 8, 10, 14 and 15. It checks which decoder ran and compares samples with and without a LAME tag, at constant and variable bit rates, and after a resume. One-off checks of the Codec2 reader also passed on Android 12, 12L, 13 and 16.
+
+On the Galaxy A15, A16, A55 and S23 with Android 14, all 552 reads of public speech agreed across the phones on samples and end times. These checks included seeks, variable bit rates, damaged packets and both mono and stereo files. On the same phones, grouping the packets of a five-minute mono MP3 at 44.1 kHz cut 11,486 input buffers to 718. The note was ready 25 to 27 seconds sooner on the A15 and A16 and 3 to 6 seconds sooner on the A55 and S23. All 16 jobs across both orders produced the same words, times, speakers and turns. Peak proportional memory rose in six of eight pairs, by up to 128 MiB.
+
+On a Pixel 3a XL with Google's Codec2 decoder, grouping saved about two seconds on that recording. Reader time and total time can change by different amounts because recognition and speaker work overlap the reader. These are measurements of one recording. To check a phone, use `onCodecUse` to identify the decoder and compare both orders with `batchMp3` off and on.
 
 Android 11 keeps the original reader. When a file changed from mono to stereo, two of eight comparisons on its emulator gave different samples. Even the original reader gave two different results for that file. On Android 12 and 14 all eight pairs matched. On Android 11 the channel-change test checks that the decoder still sees one packet per buffer and never replays the file.
 
