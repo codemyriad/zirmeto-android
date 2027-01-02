@@ -1,15 +1,18 @@
-// Cohere Nano encoder on arm64 with ASIMDDP. Only the Q4_K and Q5_K matrix-matrix
+// Cohere Nano encoder on arm64. Only the Q4_K and Q5_K matrix-matrix
 // case is special. Single-token decode uses ggml's normal vector dot product.
 #include "ggml-cpu.h"
 #include "ggml-cpu/quants.h"
 #include "ggml-cpu/simd-mappings.h"
 
 // Pack four adjacent frames into ggml's existing Q8_K scratch.
+// Baseline NEON uses 32 contiguous bytes per frame for each group.
 // SDOT consumes four bytes from each frame. SMMLA consumes eight bytes
 // from each of two frames, with two vectors covering all four frames.
 typedef struct {
 #ifdef ZIRMETO_I8MM_ONLY
     int64_t qs[QK_K / 2];
+#elif defined(ZIRMETO_NEON_ONLY)
+    int8_t qs[4 * QK_K];
 #else
     int32_t qs[QK_K];
 #endif
@@ -26,6 +29,13 @@ static void pack(frames4 * out, const block_q8_K in[4]) {
         sums.val[f] = vpaddq_s16(vld1q_s16(in[f].bsums), vld1q_s16(in[f].bsums + 8));
     }
     vst4q_s16(out->sums, sums);
+#ifdef ZIRMETO_NEON_ONLY
+    for (int k = 0; k < QK_K; k += 32) {
+        for (int f = 0; f < 4; ++f) {
+            memcpy(out->qs + 4 * k + 32 * f, in[f].qs + k, 32);
+        }
+    }
+#else
     for (int k = 0; k < QK_K; k += 16) {
 #ifdef ZIRMETO_I8MM_ONLY
         int64x2x4_t q;
@@ -41,6 +51,7 @@ static void pack(frames4 * out, const block_q8_K in[4]) {
         vst4q_s32(out->qs + k, q);
 #endif
     }
+#endif
 }
 
 static inline int8x16_t weight_codes(bool q5, const void * weights, int idx, int g, int h) {
@@ -55,7 +66,27 @@ static inline int8x16_t weight_codes(bool q5, const void * weights, int idx, int
     return vreinterpretq_s8_u8(w);
 }
 
-#ifndef ZIRMETO_I8MM_ONLY
+#ifdef ZIRMETO_NEON_ONLY
+// Four frames, 32 weights each. A lane sees four signed products before
+// the pairwise add, then eight. Q5_K has the largest code: 8 * 31 * 128
+// is 31744, so the first reduction fits int16. Widen before adding again.
+static inline int16x8_t dot_lanes(const int8_t * frame, int8x16_t a, int8x16_t b) {
+    const int8x16_t x = vld1q_s8(frame);
+    const int8x16_t y = vld1q_s8(frame + 16);
+    int16x8_t partial = vmull_s8(vget_low_s8(x), vget_low_s8(a));
+    partial = vmlal_high_s8(partial, x, a);
+    partial = vmlal_s8(partial, vget_low_s8(y), vget_low_s8(b));
+    return vmlal_high_s8(partial, y, b);
+}
+
+static inline int32x4_t dot32(const int8_t * frames, int8x16_t a, int8x16_t b) {
+    const int16x8_t p = dot_lanes(frames,      a, b);
+    const int16x8_t q = dot_lanes(frames + 32, a, b);
+    const int16x8_t r = dot_lanes(frames + 64, a, b);
+    const int16x8_t s = dot_lanes(frames + 96, a, b);
+    return vpaddq_s32(vpaddlq_s16(vpaddq_s16(p, q)), vpaddlq_s16(vpaddq_s16(r, s)));
+}
+#elif !defined(ZIRMETO_I8MM_ONLY)
 static inline int32x4_t dot16(int32x4_t acc, const int8_t * frames, int8x16_t w) {
     acc = vdotq_laneq_s32(acc, vld1q_s8(frames), w, 0);
     acc = vdotq_laneq_s32(acc, vld1q_s8(frames + 16), w, 1);
@@ -138,10 +169,15 @@ static inline __attribute__((always_inline)) void tile(
             for (int r = 0; r < 4; ++r) {
                 const int idx = r * blocks + b;
                 mins[r] = vmlal_n_s16(mins[r], sums, params[r].mins[g]);
+#ifdef ZIRMETO_NEON_ONLY
+                const int32x4_t dot = dot32(codes, weight_codes(q5, weights, idx, g, 0),
+                                                   weight_codes(q5, weights, idx, g, 16));
+#else
                 int32x4_t dot = vdupq_n_s32(0);
                 for (int h = 0; h < 32; h += 16) {
                     dot = dot16(dot, codes + 4 * h, weight_codes(q5, weights, idx, g, h));
                 }
+#endif
                 dots[r] = vmlaq_n_s32(dots[r], dot, params[r].scales[g]);
             }
 #endif

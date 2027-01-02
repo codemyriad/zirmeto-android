@@ -59,6 +59,24 @@ static int check(enum ggml_type type, ggml_vec_dot_t baseline, ggml_vec_dot_t ac
     return 0;
 }
 
+// Exercise maximal codes and all six scale and minimum bits with constant
+// and mixed-sign activations. Keep the finite block multipliers produced
+// by the quantizer.
+static void maximal_codes(enum ggml_type type, void * row, int k) {
+    for (int b = 0; b < k / QK_K; ++b) {
+        if (type == GGML_TYPE_Q4_K) {
+            block_q4_K * x = (block_q4_K *) row + b;
+            memset(x->scales, 0xff, sizeof(x->scales));
+            memset(x->qs, 0xff, sizeof(x->qs));
+        } else {
+            block_q5_K * x = (block_q5_K *) row + b;
+            memset(x->scales, 0xff, sizeof(x->scales));
+            memset(x->qh, 0xff, sizeof(x->qh));
+            memset(x->qs, 0xff, sizeof(x->qs));
+        }
+    }
+}
+
 // Exercise the real graph scheduler, scratch allocation, packed frames, and
 // 1-3 leftover frames. The oracle uses the original portable vector dot.
 static int matrix(enum ggml_type type, ggml_vec_dot_t baseline, int k, int rows, int frames, int threads) {
@@ -74,9 +92,10 @@ static int matrix(enum ggml_type type, ggml_vec_dot_t baseline, int k, int rows,
         for (int i = 0; i < k; ++i) data[i] = r == 0 ? 0.0f : sample();
         if (ggml_quantize_chunk(type, data, (char *) x->data + r * x->nb[1], 0, 1, k, NULL) != x->nb[1]) return 1;
     }
+    maximal_codes(type, (char *) x->data + x->nb[1], k);
     for (int f = 0; f < frames; ++f) {
         float * frame = (float *) ((char *) y->data + f * y->nb[1]);
-        for (int i = 0; i < k; ++i) frame[i] = f == 0 ? 0.0f : f == 1 ? -1.0f : sample();
+        for (int i = 0; i < k; ++i) frame[i] = f == 0 ? 0.0f : f == 1 ? -1.0f : f == 2 ? 1.0f : sample();
     }
     if (ggml_graph_compute_with_ctx(ctx, graph, threads) != GGML_STATUS_SUCCESS) return 1;
     for (int f = 0; f < frames; ++f) {
@@ -172,8 +191,14 @@ int main(void) {
 #else
     const int available = (getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0;
 #endif
-    const int dotprod = available && ggml_get_type_traits_cpu(GGML_TYPE_Q4_K)->nrows == 1 &&
-                        ggml_get_type_traits_cpu(GGML_TYPE_Q5_K)->nrows == 1;
+    const int single = ggml_get_type_traits_cpu(GGML_TYPE_Q4_K)->nrows == 1 &&
+                       ggml_get_type_traits_cpu(GGML_TYPE_Q5_K)->nrows == 1;
+    const int dotprod = available && single;
+#ifdef ZIRMETO_ARM_NEON
+    const int neon = !available && single;
+#else
+    const int neon = 0;
+#endif
     if (check(GGML_TYPE_Q4_K, ggml_vec_dot_q4_K_q8_K, zirmeto_q4_K_dotprod, dotprod) ||
         check(GGML_TYPE_Q5_K, ggml_vec_dot_q5_K_q8_K, zirmeto_q5_K_dotprod, dotprod) ||
         ggml_get_type_traits_cpu(GGML_TYPE_Q8_0)->vec_dot != ggml_vec_dot_q8_0_q8_0) {
@@ -188,11 +213,11 @@ int main(void) {
     }
     // Two types, ten frame counts eligible for the four-frame kernel.
     const int calls = __atomic_load_n(&zi_qk_calls, __ATOMIC_RELAXED);
-    if (calls != (dotprod ? 20 : 0)) {
+    if (calls != (dotprod || neon ? 20 : 0)) {
         fprintf(stderr, "Unexpected number of packed matrix dispatches: %d\n", calls);
         return 1;
     }
-    const char * kernel = dotprod ? "ASIMDDP" : "baseline";
+    const char * kernel = dotprod ? "ASIMDDP" : neon ? "NEON" : "baseline";
 #ifdef ZIRMETO_ARM_I8MM
     extern int zi_i8mm_calls;
     const int i8mm = dotprod && (getauxval(AT_HWCAP2) & HWCAP2_I8MM);
