@@ -108,8 +108,44 @@ class CheckpointStateTest {
 
     @Test fun anUnknownOrAmbiguousCacheSlotRequiresTheStandardWriter() {
         val cache = FloatArray(1024)
-        assertEquals(null, SpeakerCacheBytes.fill("{}", cache))
-        assertEquals(null, SpeakerCacheBytes.fill("""{"cache":"","sub":{"cache":""}}""", cache))
+        assertEquals(null, SpeakerCacheBytes.fill("{}", cache, emptyList()))
+        assertEquals(null, SpeakerCacheBytes.fill("""{"cache":"","sub":{"cache":""}}""", cache, emptyList()))
+    }
+
+    @Test fun allSpeakerTurnsSurviveTheDirectWriterIncludingTiesAndOverlaps() {
+        val template = Job().state
+        val mixed = listOf(
+            SpeakerTurn(22_000, 28_000, 2),
+            SpeakerTurn(0, 7_500, 0),
+            SpeakerTurn(0, 7_500, 1),
+            SpeakerTurn(1_000, 1_000, 7),
+            SpeakerTurn(Long.MIN_VALUE, Long.MAX_VALUE, Int.MIN_VALUE),
+        )
+        val log = WordLogRef(1, 40)
+        val cache = FloatArray(SpeakerCacheBytes.MIN_FLOATS) { -it.toFloat() }
+        val cut = SpeakerCacheBytes.MIN_TURNS
+        for (size in listOf(0, mixed.size, cut - 1, cut, cut + 1, 2048)) {
+            val turns = List(size) { mixed[it % mixed.size] }
+            val state = template.copy(
+                source = "声/Ω \"turns\":[] \"cache\":\"\"",
+                diarizer = DiarizerState(cache, 205, turns, 2, 448_000, speechWindows = true),
+            )
+            val bytes = CheckpointState.encodeBytes(state, log)
+            assertArrayEquals(CheckpointState.encode(state, log).toString().toByteArray(), bytes)
+            val read = CheckpointState.decode(JSONObject(String(bytes, Charsets.UTF_8)), words.take(log.count))
+            assertEquals(words, read.recognition.chunks.words)
+            assertEquals(turns, checkNotNull(read.diarizer).turns)
+        }
+    }
+
+    @Test fun aDirectWriteNeedsOneUnambiguousEmptyTurnArray() {
+        val cache = FloatArray(0)
+        val turns = listOf(SpeakerTurn(1, 2, 3))
+        val inserted = SpeakerCacheBytes.fill("""{"turns":[],"cache":""}""", cache, turns)
+        assertEquals("""{"turns":[[1,2,3]],"cache":""}""", checkNotNull(inserted).decodeToString())
+        assertEquals(null, SpeakerCacheBytes.fill("""{"cache":""}""", cache, turns))
+        val twice = """{"turns":[],"cache":"","sub":{"turns":[]}}"""
+        assertEquals(null, SpeakerCacheBytes.fill(twice, cache, turns))
     }
 
     @Test fun encodingWritesExactlyTheVersionTwoMembers() {

@@ -361,22 +361,24 @@ data class CheckpointState(
          * Batch checkpoints without a committed prefix omit `origin` and `committedPrefix` to keep the v2 key set.
          */
         fun encode(state: CheckpointState, log: WordLogRef = WordLogRef.EMPTY): JSONObject =
-            encode(state, log, includeCache = true)
+            encode(state, log, state.diarizer?.let(::json))
 
-        /** The same UTF-8 bytes as [encode], without a large intermediate Base64 string on speaker jobs. */
+        /** The same bytes as [encode], without a large Base64 string or a JSON object for every speaker turn. */
         fun encodeBytes(state: CheckpointState, log: WordLogRef = WordLogRef.EMPTY): ByteArray {
-            val cache = state.diarizer?.cache
-            if (cache != null && cache.size >= SpeakerCacheBytes.MIN_FLOATS) {
-                val template = encode(state, log, includeCache = false).toString()
-                SpeakerCacheBytes.fill(template, cache)?.let { return it }
+            val speakers = state.diarizer
+            if (speakers != null && speakers.cache.size >= SpeakerCacheBytes.MIN_FLOATS) {
+                val direct = speakers.turns.takeIf { it.size >= SpeakerCacheBytes.MIN_TURNS }
+                val data = json(speakers, cache = "", includeTurns = direct == null)
+                val template = encode(state, log, data).toString()
+                SpeakerCacheBytes.fill(template, speakers.cache, direct.orEmpty())?.let { return it }
             }
             return encode(state, log).toString().toByteArray(Charsets.UTF_8)
         }
 
-        private fun encode(state: CheckpointState, log: WordLogRef, includeCache: Boolean): JSONObject = JSONObject()
+        private fun encode(state: CheckpointState, log: WordLogRef, diarizer: JSONObject?): JSONObject = JSONObject()
             .put("recognition", json(state.recognition, log.count))
             .put("encoder", state.encoder?.let(::json))
-            .put("diarizer", state.diarizer?.let { json(it, includeCache) })
+            .put("diarizer", diarizer)
             .put("speakerPrefix", state.speakerPrefix)
             .put("speakerFailure", state.speakerFailure)
             .put("clipSamples", state.clipSamples)
@@ -517,15 +519,19 @@ data class CheckpointState(
             )
         }
 
-        fun json(diarizer: DiarizerState): JSONObject = json(diarizer, includeCache = true)
+        fun json(diarizer: DiarizerState): JSONObject =
+            json(diarizer, CheckpointData.floats(diarizer.cache), includeTurns = true)
 
-        private fun json(diarizer: DiarizerState, includeCache: Boolean): JSONObject = JSONObject()
-            .put("cache", if (includeCache) CheckpointData.floats(diarizer.cache) else "")
+        private fun json(diarizer: DiarizerState, cache: String, includeTurns: Boolean): JSONObject = JSONObject()
+            .put("cache", cache)
             .put("elapsedMs", diarizer.elapsedMs)
             .put("threads", diarizer.threads)
             .put("trackSamples", diarizer.trackSamples)
             .put("speechWindows", if (diarizer.trackSamples != null && diarizer.speechWindows) true else null)
-            .put("turns", JSONArray(diarizer.turns.map { JSONArray(listOf(it.startMs, it.endMs, it.speaker)) }))
+            .put("turns", if (includeTurns) turnsJson(diarizer.turns) else JSONArray())
+
+        private fun turnsJson(turns: List<SpeakerTurn>) =
+            JSONArray(turns.map { JSONArray(listOf(it.startMs, it.endMs, it.speaker)) })
 
         fun voiceClips(json: JSONObject): Map<String, List<PrintWindow>> = json.keys().asSequence().associateWith { id ->
             val list = json.getJSONArray(id)
