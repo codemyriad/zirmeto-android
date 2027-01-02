@@ -147,4 +147,24 @@ class TrackSpeakersTest {
         speakers.window(0, 60)
         assertEquals(3, calls.made.size)
     }
+
+    @Test
+    fun aCoveredPhraseNeedsOnlyItsOwnTurns() {
+        val calls = Calls(trackSamples = 24 * rate)
+        val stream = object : StreamingDiarizer by calls {
+            override val turns: List<SpeakerTurn> get() = error("No full history for a phrase")
+
+            override fun turnsBetween(startMs: Long, endMs: Long): List<SpeakerTurn> {
+                assertEquals(3_000L, startMs)
+                assertEquals(8_000L, endMs)
+                return listOf(SpeakerTurn(0, 2_000, 2), SpeakerTurn(1_500, 5_000, 1))
+            }
+        }
+        val speakers = TrackSpeakers(track(30, 3L to 8L), stream)
+        assertEquals(
+            listOf(SpeakerTurn(0, 2_000, 2), SpeakerTurn(1_500, 5_000, 1)),
+            speakers.window(3, 8),
+        )
+        assertTrue(calls.made.isEmpty())
+    }
 }

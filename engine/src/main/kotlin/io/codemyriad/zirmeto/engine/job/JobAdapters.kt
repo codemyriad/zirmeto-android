@@ -186,6 +186,7 @@ class SortformerDiarizers(
 
 private class SortformerSeam(private val stream: SortformerStream) : StreamingDiarizer {
     override val turns: List<SpeakerTurn> get() = stream.turns
+    override fun turnsBetween(startMs: Long, endMs: Long): List<SpeakerTurn> = stream.turnsBetween(startMs, endMs)
     override val elapsedMs: Long get() = stream.elapsedMs
     override val reportedThreads: Int? get() = stream.reportedThreads
 

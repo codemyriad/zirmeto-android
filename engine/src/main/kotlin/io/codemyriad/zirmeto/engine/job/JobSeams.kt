@@ -10,6 +10,7 @@ import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.speakers.PrintWindow
 import io.codemyriad.zirmeto.core.speakers.SpeakerBudget
 import io.codemyriad.zirmeto.core.speakers.SpeakerTurn
+import io.codemyriad.zirmeto.core.speakers.TurnHistory
 import io.codemyriad.zirmeto.engine.asr.Parakeet
 import io.codemyriad.zirmeto.engine.decode.OpusImport
 import kotlinx.coroutines.Job
@@ -102,6 +103,9 @@ fun interface RecognizerFactory {
 interface StreamingDiarizer : AutoCloseable {
     /** Every turn found so far, on the recording clock. */
     val turns: List<SpeakerTurn>
+
+    /** Turns inside this span, clipped to it and relative to its start. The native stream can skip older windows. */
+    fun turnsBetween(startMs: Long, endMs: Long): List<SpeakerTurn> = TurnHistory(turns).between(startMs, endMs)
 
     /** Milliseconds spent in native diarization (`SpeakerAttribution.record`). */
     val elapsedMs: Long
