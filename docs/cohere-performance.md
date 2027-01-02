@@ -248,6 +248,27 @@ provenance in a second app. Exercise low storage, download verification and
 optional Parakeet install, cancellation, selection and removal. These device
 checks and Play Console confirmation remain untested in this local build.
 
+## Finding the speakers of a phrase in a long conversation
+
+A phrase can start in one speaker window and end in the next. At each
+window boundary the history trims any earlier turn that crosses that
+boundary. All the turns kept from older windows now end at or before
+the boundary. The reader remembers how many there were at the last two
+cuts. When a phrase starts after either cut, it skips the corresponding
+prefix and clips the remaining turns to the phrase.
+
+This works with simultaneous voices and unordered turns in the same
+window. A rewind discards any cuts that are now too late. A query before
+both cuts or against a newly restored history checks the full list.
+Saved checkpoints still contain an independent snapshot of all the
+turns. The cut positions stay in memory only.
+
+To check the cost separately from inference, replay identical speaker
+windows and five-second phrases in each order. Compare all returned
+intervals and speaker assignments, including a phrase on a cut, an
+overlap and a resume. Keep time spent looking up turns separate from
+the speaker model and checkpoint writes.
+
 ## Continuous meeting speech and speakers
 
 Use the AMI Meeting Corpus mixed-headset recordings EN2001a and ES2002a.

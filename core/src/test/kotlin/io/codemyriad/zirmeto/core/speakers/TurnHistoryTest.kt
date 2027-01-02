@@ -59,4 +59,46 @@ class TurnHistoryTest {
         assertEquals(emptyList<SpeakerTurn>(), history.between(26_000, 26_000))
         assertEquals(turns, history.turns)
     }
+
+    @Test fun aPhraseAcrossTheLastWindowKeepsEvenAnOutOfOrderReply() {
+        val history = TurnHistory(listOf(SpeakerTurn(0, 3_000, 0)))
+        history.add(listOf(SpeakerTurn(600, 1_000, 1), SpeakerTurn(0, 900, 2)), 3_000, overlapping = false)
+        val before = history.turns
+        history.add(listOf(SpeakerTurn(0, 500, 3)), 4_000, overlapping = false)
+        assertEquals(
+            listOf(SpeakerTurn(0, 200, 1), SpeakerTurn(0, 100, 2), SpeakerTurn(200, 400, 3)),
+            history.between(3_800, 4_200),
+        )
+        assertEquals(listOf(SpeakerTurn(0, 500, 3)), history.between(4_000, 4_500))
+        assertEquals(before, history.between(0, 4_000))
+        assertEquals(3, before.size)
+    }
+
+    @Test fun aRewindDropsLaterCutsAndLeavesSnapshotsAlone() {
+        val history = TurnHistory()
+        repeat(5) { history.add(listOf(SpeakerTurn(0, 2_000, it)), it * 2_000L, overlapping = false) }
+        val snapshot = history.turns
+        history.add(emptyList(), 2_500, overlapping = false)
+        history.add(listOf(SpeakerTurn(0, 1_500, 5)), 3_000, overlapping = true)
+        val expected = listOf(SpeakerTurn(0, 2_000, 0), SpeakerTurn(2_000, 2_500, 1), SpeakerTurn(4_000, 4_500, 5))
+        assertEquals(expected, history.turns)
+        assertEquals(expected, history.between(0, 9_000))
+        assertEquals(listOf(SpeakerTurn(0, 500, 5)), history.between(4_000, 8_000))
+        assertEquals(emptyList<SpeakerTurn>(), history.between(8_000, 9_000))
+        assertEquals(SpeakerTurn(8_000, 10_000, 4), snapshot.last())
+    }
+
+    @Test fun replacingTheLastWindowCanShortenTheOneBeforeIt() {
+        val history = TurnHistory()
+        history.add(listOf(SpeakerTurn(0, 3_000, 0)), 1_000, overlapping = false)
+        history.add(listOf(SpeakerTurn(0, 4_000, 1)), 4_000, overlapping = false)
+        history.add(listOf(SpeakerTurn(0, 3_000, 2)), 8_000, overlapping = false)
+        history.add(listOf(SpeakerTurn(0, 4_000, 3)), 5_000, overlapping = true)
+        assertEquals(
+            listOf(SpeakerTurn(0, 500, 1), SpeakerTurn(500, 1_000, 3)),
+            history.between(5_500, 6_500),
+        )
+        assertEquals(listOf(SpeakerTurn(0, 1_000, 3)), history.between(8_000, 9_000))
+        assertEquals(history.turns, TurnHistory(history.turns).between(0, 11_000))
+    }
 }

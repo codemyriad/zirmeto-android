@@ -24,11 +24,7 @@ class TrackSpeakers(private val track: SpeechTrack, private val diarizer: Stream
             checkActive()
             step()
         }
-        return diarizer.turns.mapNotNull { turn ->
-            val from = maxOf(turn.startMs - startMs, 0)
-            val to = minOf(turn.endMs - startMs, audio.durationMs)
-            if (to > from) SpeakerTurn(from, to, turn.speaker) else null
-        }
+        return diarizer.turnsBetween(startMs, startMs + audio.durationMs)
     }
 
     private fun step() {

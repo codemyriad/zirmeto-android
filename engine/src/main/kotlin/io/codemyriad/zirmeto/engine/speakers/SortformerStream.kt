@@ -104,6 +104,8 @@ class SortformerStream(
 
     val turns: List<SpeakerTurn> get() = history.turns
 
+    fun turnsBetween(startMs: Long, endMs: Long): List<SpeakerTurn> = history.between(startMs, endMs)
+
     /**
      * The turns of one window, relative to its start. A full window that overlaps the one before is a little longer than
      * one model call, so the model skips the first 0.81 s. The turns there are those of the window before.
