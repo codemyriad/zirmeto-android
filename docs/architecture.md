@@ -764,6 +764,8 @@ The ports are interfaces in the `job/` package of `:engine`. `:app` implements t
 
 The job seals the document itself. Under `withNoteLockBlocking`, it reads the existing document and the title. It writes `sealTarget` with `ZirmetoDocument.create`, which makes sure that the file is correct. Then it does an fsync of the file, writes or discards the pending prints, and calls `markSealedBlocking`. `:app` does not implement a `sealBlocking` for the job (section 4.3).
 
+When scanning or reading packets, `OggOpus.Reader` checks the four capture bytes directly and reuses space for one page. It grows the buffer only when needed, up to 65,307 bytes. The checksum covers the current page length. Assembled packets and pages returned by `page()` have independent storage.
+
 The audio check still covers the source, the packets being copied and the saved file on disk. For each pass, `OggOpus.Hasher` collects up to 8 KiB of packet records before sending them to SHA-256. A longer packet goes straight to the digest after its type and little-endian length. The normalized header, audio bytes, order, packet count and sample count are unchanged.
 
 `existingDocumentBlocking` gives the document in its current state. The job adds a variant only to an `OK` document. For a STALE_AUDIO, INVALID_METADATA or UNREADABLE document (the list of features.md section 6), the job seals a new document over the same audio. First, it copies the audio, packet for packet, into `work/audio.opus.part` without the `CASSINI_*` and `ZIRMETO_*` tags, so that no old transcript body stays. The names of such a document do not go into the new document.
