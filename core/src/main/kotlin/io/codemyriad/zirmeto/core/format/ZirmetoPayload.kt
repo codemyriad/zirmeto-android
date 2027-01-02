@@ -52,17 +52,40 @@ object ZirmetoPayload {
 
     fun encode(prefix: String, mime: String, text: String): Pair<JSONObject, List<String>> {
         json(text)
+        return compress(prefix, mime, text)
+    }
+
+    /** Only for a new transcript. Its writer supplies the object shape, quoted strings and integer times. */
+    internal fun encodeWords(prefix: String, transcript: Transcript): Pair<JSONObject, List<String>> {
+        val text = transcript.json()
+        JsonBoundary(text).check()
+        return compress(prefix, WORD_MIME, text)
+    }
+
+    private fun compress(prefix: String, mime: String, text: String): Pair<JSONObject, List<String>> {
         val raw = text.toByteArray(Charsets.UTF_8)
         require(raw.size <= MAX_RAW)
         val out = ByteArrayOutputStream()
         GZIPOutputStream(out).use { it.write(raw) }
         val compressed = out.toByteArray()
         val chunks = Base64.getUrlEncoder().withoutPadding().encodeToString(compressed).chunked(4096)
-        val ref = JSONObject().put("prefix", prefix).put("mime", mime).put("encoding", ENCODING)
-            .put("chunkCount", chunks.size).put("sha256", sha(raw)).put("rawBytes", raw.size).put("gzipBytes", compressed.size)
-        val tags = mutableListOf("${prefix}MIME=$mime", "${prefix}ENCODING=$ENCODING",
-            "${prefix}CHUNK_COUNT=${chunks.size}", "${prefix}SHA256=${sha(raw)}",
-            "${prefix}RAW_BYTES=${raw.size}", "${prefix}GZIP_BYTES=${compressed.size}")
+        val checksum = sha(raw)
+        val ref = JSONObject()
+            .put("prefix", prefix)
+            .put("mime", mime)
+            .put("encoding", ENCODING)
+            .put("chunkCount", chunks.size)
+            .put("sha256", checksum)
+            .put("rawBytes", raw.size)
+            .put("gzipBytes", compressed.size)
+        val tags = mutableListOf(
+            "${prefix}MIME=$mime",
+            "${prefix}ENCODING=$ENCODING",
+            "${prefix}CHUNK_COUNT=${chunks.size}",
+            "${prefix}SHA256=$checksum",
+            "${prefix}RAW_BYTES=${raw.size}",
+            "${prefix}GZIP_BYTES=${compressed.size}",
+        )
         chunks.forEachIndexed { i, chunk -> tags += "$prefix${i.toString().padStart(3, '0')}=$chunk" }
         return ref to tags
     }

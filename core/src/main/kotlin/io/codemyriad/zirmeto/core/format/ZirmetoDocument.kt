@@ -801,7 +801,7 @@ data class ZirmetoDocument(
             val id = if (descriptors.length() == 0) "words" else "words-${UUID.randomUUID().toString().take(8)}"
             for (i in 0 until descriptors.length()) descriptors.getJSONObject(i).put("default", false)
             val prefix = "${WRITE_PREFIX}TX_${id.uppercase(Locale.ROOT).replace('-', '_')}_PAYLOAD_"
-            val (ref, bodyTags) = ZirmetoPayload.encode(prefix, ZirmetoPayload.WORD_MIME, transcript.json())
+            val (ref, bodyTags) = ZirmetoPayload.encodeWords(prefix, transcript)
             descriptors.put(JSONObject().put("id", id).put("format", "cassini.words.v1").put("default", true)
                 .put("language", transcript.language).put("wordCount", transcript.words.size).put("createdAtUtc", now).put("payloadRef", ref))
             val speakers = manifest.getJSONArray("speakers")
