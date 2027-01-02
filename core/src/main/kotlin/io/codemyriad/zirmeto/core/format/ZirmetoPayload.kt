@@ -17,12 +17,27 @@ object ZirmetoPayload {
     const val WORD_MIME = "application/vnd.cassini.transcript-words+json"
     const val ENCODING = "base64url+gzip+utf8json"
     const val MAX_RAW = 16 * 1024 * 1024
+
+    // Each timed word has two numbers. Compile the grammar once, independently of the payload.
+    private val numberPattern = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+    private val hexEscape = Regex("[0-9a-fA-F]{4}")
+    private val literals = listOf("null", "true", "false")
+
     fun utf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
         .decode(ByteBuffer.wrap(bytes)).toString()
     fun sha(bytes: ByteArray) = OggOpus.hex(MessageDigest.getInstance("SHA-256").digest(bytes))
     fun json(text: String): JSONObject { JsonBoundary(text).check(); return JSONObject(text) }
-    fun decode(chunks: List<String>, rawBytes: Long, gzipBytes: Long, sha256: String): String {
+
+    /** Preserve the exact text of a version and use its parsed value for this read only. */
+    internal class CheckedJson(val text: String) {
+        val value = json(text)
+    }
+
+    fun decode(chunks: List<String>, rawBytes: Long, gzipBytes: Long, sha256: String): String =
+        decodeJson(chunks, rawBytes, gzipBytes, sha256).text
+
+    internal fun decodeJson(chunks: List<String>, rawBytes: Long, gzipBytes: Long, sha256: String): CheckedJson {
         require(rawBytes in 0..MAX_RAW.toLong() && gzipBytes in 18..MAX_RAW.toLong())
         require(sha256.matches(Regex("[0-9a-f]{64}")))
         val encoded = chunks.joinToString("").filterNot { it in " \t\r\n" }
@@ -32,8 +47,9 @@ object ZirmetoPayload {
         require(compressed.size.toLong() == gzipBytes)
         val raw = gunzip(compressed, rawBytes.toInt())
         require(raw.size.toLong() == rawBytes && sha(raw) == sha256)
-        return utf8(raw).also { json(it) }
+        return CheckedJson(utf8(raw))
     }
+
     fun encode(prefix: String, mime: String, text: String): Pair<JSONObject, List<String>> {
         json(text)
         val raw = text.toByteArray(Charsets.UTF_8)
@@ -99,7 +115,7 @@ object ZirmetoPayload {
                     require(p < text.length)
                     when (text[p++]) {
                         '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
-                        'u' -> { require(p + 4 <= text.length && text.substring(p, p + 4).matches(Regex("[0-9a-fA-F]{4}"))); p += 4 }
+                        'u' -> { require(p + 4 <= text.length && text.substring(p, p + 4).matches(hexEscape)); p += 4 }
                         else -> error("Invalid JSON escape")
                     }
                 }
@@ -119,7 +135,7 @@ object ZirmetoPayload {
                     val start = p
                     while (p < text.length && text[p] !in " \r\n\t,]}:") p++
                     val token = text.substring(start, p)
-                    require(token in listOf("null", "true", "false") || token.matches(Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")))
+                    require(token in literals || token.matches(numberPattern))
                 }
             }
         }

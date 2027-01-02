@@ -42,8 +42,11 @@ data class Transcript(val words: List<Word>, val language: String = "") {
         fun knownLanguage(tag: String?): String? =
             tag?.takeUnless { it.isEmpty() || it.equals(UNDETERMINED, ignoreCase = true) }
 
-        fun fromJson(json: String, allowPhrases: Boolean = false): Transcript {
-            val body = ZirmetoPayload.json(json)
+        fun fromJson(json: String, allowPhrases: Boolean = false): Transcript =
+            fromChecked(ZirmetoPayload.CheckedJson(json), allowPhrases)
+
+        internal fun fromChecked(payload: ZirmetoPayload.CheckedJson, allowPhrases: Boolean): Transcript {
+            val body = payload.value
             requireUser(body.getString("format") == "cassini.words.v1", Failure.TIMINGS)
             require(body.get("format") is String)
             require(!body.has("items") || body.isNull("items") || body.get("items") is JSONArray)
