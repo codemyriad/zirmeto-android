@@ -48,15 +48,27 @@ class PortableDocumentTest {
             Word("声/1", 0, 1000, "A \n\"quote\""),
             Word("spk_3", 1101, 39600000, "</\t\\\u0000\u2028👩🏿‍💻"),
         )
-        for (tag in listOf("", "it")) {
-            for (count in 0..words.size) {
-                val body = Transcript(words.take(count), tag)
-                val expected = androidWordBody(body.words, tag)
-                val actual = body.json()
-                assertEquals(expected, actual)
-                assertArrayEquals(expected.toByteArray(), actual.toByteArray())
-                assertTrue(actual.toByteArray().size <= WordBodyBudget.bytes(body.words, tag))
-            }
+        for (tag in listOf("", "it", "a\"b/c")) {
+            for (count in 0..words.size) checkWordBody(Transcript(words.take(count), tag))
+        }
+        val values = (0..255).map { it.toChar().toString() } +
+            listOf("", "</", "\u2028", "\u2029", "\uD800", "\uDC00", "\uDBFF\uDFFF", "a\tb\r\n")
+        val edges = values.map { Word(it, Long.MIN_VALUE, Long.MAX_VALUE, it) }
+        checkWordBody(Transcript(edges))
+        checkWordBody(Transcript(edges.asReversed(), "a\"b/c"))
+    }
+
+    // Only the device suite can verify that the platform selects the direct writer.
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+    private fun checkWordBody(body: Transcript) {
+        val expected = androidWordBody(body.words, body.language)
+        val actual = body.json()
+        assertEquals(expected, actual)
+        assertArrayEquals(expected.toByteArray(), actual.toByteArray())
+        assertTrue(actual.toByteArray().size <= WordBodyBudget.bytes(body.words, body.language))
+        if (body.words.size >= 2) {
+            assertTrue(Transcript.sameLayout)
+            assertEquals(expected, body.writeWords())
         }
     }
 

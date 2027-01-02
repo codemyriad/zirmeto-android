@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordBodyWriterTest {
@@ -25,6 +26,26 @@ class WordBodyWriterTest {
         val actual = body.json()
         assertEquals(expected, actual)
         assertArrayEquals(expected.toByteArray(), actual.toByteArray())
+        if (body.words.size >= 2) checkDirectWriter(body, expected)
+    }
+
+    private fun checkDirectWriter(body: Transcript, expected: String) {
+        val direct = body.writeWords()
+        val decoded = ZirmetoPayload.json(direct)
+        assertTrue(JSONObject(expected).similar(decoded))
+        if (body.language.isNotEmpty()) {
+            assertTrue(direct.contains("\"language\": " + JSONObject.quote(body.language) + ",\n"))
+        }
+        val items = decoded.getJSONArray("items")
+        for ((index, word) in body.words.withIndex()) {
+            val item = items.getJSONObject(index)
+            assertEquals(word.speaker, item.getString("speaker"))
+            assertEquals(word.startMs, item.getLong("startMs"))
+            assertEquals(word.endMs, item.getLong("endMs"))
+            assertEquals(word.text, item.getString("text"))
+            assertTrue(direct.contains("\"speaker\": " + JSONObject.quote(word.speaker) + ",\n"))
+            assertTrue(direct.contains("\"text\": " + JSONObject.quote(word.text) + "\n"))
+        }
     }
 
     @Test fun writesThePlatformBytesForEachArrayShapeAndBothLanguageLayouts() {
@@ -48,5 +69,6 @@ class WordBodyWriterTest {
         }
         checkBody(Transcript(words))
         checkBody(Transcript(words.asReversed(), "und"))
+        checkBody(Transcript(words, "a\"b/c"))
     }
 }

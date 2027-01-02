@@ -25,7 +25,8 @@ data class TimedWord(val word: Word, val capMs: Long = 0) {
 data class Transcript(val words: List<Word>, val language: String = "") {
     fun json(): String = if (words.size >= 2 && sameLayout) writeWords() else objectJson()
 
-    private fun writeWords(): String = buildString(minOf(words.size, PREALLOC_LIMIT) * ITEM_CHARS) {
+    // Internal so the host tests can exercise Android's layout even when their JSON library differs.
+    internal fun writeWords(): String = buildString(minOf(words.size, PREALLOC_LIMIT) * ITEM_CHARS) {
         append("{\n  \"format\": \"cassini.words.v1\"")
         if (language.isNotEmpty()) {
             append(",\n  \"language\": ")
@@ -71,7 +72,7 @@ data class Transcript(val words: List<Word>, val language: String = "") {
 
         // Android and the host JSON library can order fields and indent arrays differently.
         // Leave singletons to the library and write larger bodies directly only for a matching layout.
-        private val sameLayout by lazy {
+        internal val sameLayout by lazy {
             val sample = listOf(Word("a", 0, 1, "A"), Word("b", 1, 2, "B"))
             listOf("", "en").all { tag ->
                 val body = Transcript(sample, tag)
