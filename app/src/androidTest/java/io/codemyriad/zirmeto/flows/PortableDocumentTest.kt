@@ -51,22 +51,26 @@ class PortableDocumentTest {
         for (tag in listOf("", "it")) {
             for (count in 0..words.size) {
                 val body = Transcript(words.take(count), tag)
-                val items = JSONArray()
-                for (word in body.words) {
-                    items.put(
-                        JSONObject().put("speaker", word.speaker)
-                            .put("startMs", word.startMs).put("endMs", word.endMs).put("text", word.text),
-                    )
-                }
-                val expected = JSONObject().put("format", "cassini.words.v1")
-                    .apply { if (tag.isNotEmpty()) put("language", tag) }
-                    .put("wordCount", count).put("items", items).toString(2)
+                val expected = androidWordBody(body.words, tag)
                 val actual = body.json()
                 assertEquals(expected, actual)
                 assertArrayEquals(expected.toByteArray(), actual.toByteArray())
                 assertTrue(actual.toByteArray().size <= WordBodyBudget.bytes(body.words, tag))
             }
         }
+    }
+
+    private fun androidWordBody(words: List<Word>, tag: String): String {
+        val items = JSONArray()
+        for (word in words) {
+            items.put(
+                JSONObject().put("speaker", word.speaker)
+                    .put("startMs", word.startMs).put("endMs", word.endMs).put("text", word.text),
+            )
+        }
+        return JSONObject().put("format", "cassini.words.v1")
+            .apply { if (tag.isNotEmpty()) put("language", tag) }
+            .put("wordCount", words.size).put("items", items).toString(2)
     }
 
     @Test fun theEncoderCapabilityHasAClearOutcome() {
