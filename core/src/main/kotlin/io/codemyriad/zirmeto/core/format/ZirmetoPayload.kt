@@ -105,13 +105,19 @@ object ZirmetoPayload {
         fun check() { value(0); space(); require(p == text.length) }
         fun space() { while (p < text.length && text[p] in " \r\n\t") p++ }
         fun take(c: Char): Boolean { space(); if (p < text.length && text[p] == c) { p++; return true }; return false }
-        fun string(): String {
+        private fun string(key: Boolean): String {
             space(); require(p < text.length && text[p] == '"'); val start = p++
+            var escaped = false
             while (p < text.length) {
                 val c = text[p++]
                 require(c.code >= 32)
-                if (c == '"') return JSONTokener(text.substring(start, p)).nextValue() as String
+                if (c == '"') {
+                    // Duplicate checks need the decoded key. Plain values just need their boundary.
+                    if (escaped) return JSONTokener(text.substring(start, p)).nextValue() as String
+                    return if (key) text.substring(start + 1, p - 1) else ""
+                }
                 if (c == '\\') {
+                    escaped = true
                     require(p < text.length)
                     when (text[p++]) {
                         '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
@@ -122,21 +128,47 @@ object ZirmetoPayload {
             }
             error("Unterminated JSON string")
         }
+
+        private fun endOfScalar() = p == text.length || text[p] in " \r\n\t,]}:"
+
+        private fun scalar() {
+            // Timestamps and counts normally consist of a single zero or digits without a leading zero.
+            val start = p
+            if (text[p] == '0') {
+                p++
+            } else {
+                while (p < text.length && text[p] in '0'..'9') p++
+            }
+            if (p > start && endOfScalar()) return
+
+            // Check the whole token, including any numeric prefix, for all other forms.
+            while (!endOfScalar()) p++
+            val token = text.substring(start, p)
+            require(token in literals || token.matches(numberPattern))
+        }
+
         fun value(depth: Int) {
             require(depth <= 64); space(); require(p < text.length)
             when (text[p]) {
-                '{' -> { p++; val keys = mutableSetOf<String>(); if (take('}')) return
-                    do { require(keys.add(string())); require(take(':')); value(depth + 1) } while (take(','))
-                    require(take('}')) }
-                '[' -> { p++; if (take(']')) return
-                    do { value(depth + 1) } while (take(',')); require(take(']')) }
-                '"' -> string()
-                else -> {
-                    val start = p
-                    while (p < text.length && text[p] !in " \r\n\t,]}:") p++
-                    val token = text.substring(start, p)
-                    require(token in literals || token.matches(numberPattern))
+                '{' -> {
+                    p++
+                    val keys = mutableSetOf<String>()
+                    if (take('}')) return
+                    do {
+                        require(keys.add(string(key = true)))
+                        require(take(':'))
+                        value(depth + 1)
+                    } while (take(','))
+                    require(take('}'))
                 }
+                '[' -> {
+                    p++
+                    if (take(']')) return
+                    do { value(depth + 1) } while (take(','))
+                    require(take(']'))
+                }
+                '"' -> string(key = false)
+                else -> scalar()
             }
         }
     }
