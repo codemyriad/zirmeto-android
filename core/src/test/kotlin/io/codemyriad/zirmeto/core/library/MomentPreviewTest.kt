@@ -1,5 +1,6 @@
 package io.codemyriad.zirmeto.core.library
 
+import io.codemyriad.zirmeto.core.export.ReadingMember
 import io.codemyriad.zirmeto.core.export.ReadingTurns
 import io.codemyriad.zirmeto.core.format.Word
 import org.junit.Assert.assertEquals
@@ -14,6 +15,50 @@ import java.lang.management.ManagementFactory
  * #6 (zero-duration words), #10 (inline chip closing and speaker labels), and #17 (CPU time, not wall clock).
  */
 class MomentPreviewTest {
+    @Test fun aMarkInTheMiddleOfAReplyRestartsItsLabelAndEndsAtTheParagraph() {
+        val words = mutableListOf(
+            Word("a", 0, 100, "Start"),
+            Word("b", 100, 200, "I"),
+            Word("b", 200, 300, "agree"),
+            Word("a", 300, 400, "Thanks"),
+            Word("a", 400, 500, "Later"),
+        )
+        val reply = mutableListOf(1, 2)
+        val reading = ReadingTurns.of(words)
+        val row = reading.rows.first()
+        val paragraph = row.copy(
+            key = 0,
+            members = listOf(ReadingMember(listOf(0)), ReadingMember(reply, "b"), ReadingMember(listOf(3))),
+        )
+        val following = row.copy(key = 4, members = listOf(ReadingMember(listOf(4))))
+        val shown = reading.copy(rows = listOf(paragraph, following))
+        val index = MomentPreviewIndex.build(shown, mapOf("a" to "Ada", "b" to "Ben"))
+
+        // A later edit to either input list must leave this preview unchanged.
+        reply.clear()
+        words.clear()
+        assertEquals("Start (Ben: I agree) Thanks", index.at(0)?.text)
+        assertEquals("(Ben: I agree) Thanks", index.at(100)?.text)
+        assertEquals(MomentPreview("b", "Ben", "(Ben: agree) Thanks"), index.at(200))
+        assertEquals("Thanks", index.at(300)?.text)
+        assertEquals("Later", index.at(400)?.text)
+    }
+
+    @Test fun theReplyClosesAtTheCharacterBudgetIncludingWhenTheMarkIsInsideIt() {
+        val middle = "🌱".repeat(55)
+        val words = listOf(
+            Word("b", 0, 100, "I"),
+            Word("b", 100, 200, middle),
+            Word("b", 200, 300, "agree"),
+        )
+        val reading = ReadingTurns.of(words)
+        val row = reading.rows.first().copy(members = listOf(ReadingMember(words.indices.toList(), "b")))
+        val index = MomentPreviewIndex.build(reading.copy(rows = listOf(row)), mapOf("b" to "Ben"))
+        assertEquals("(Ben: I $middle)", index.at(0)?.text)
+        assertEquals("(Ben: $middle)", index.at(100)?.text)
+        assertEquals("(Ben: agree)", index.at(200)?.text)
+    }
+
     @Test fun reusingRepairedParagraphsKeepsTheOriginalTimeOfTheNextWord() {
         val words = listOf(
             Word("a", 0, 4_000, "Held."),
