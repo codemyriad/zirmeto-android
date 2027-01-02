@@ -23,7 +23,37 @@ data class TimedWord(val word: Word, val capMs: Long = 0) {
  * [UNDETERMINED]. Empty only where no run is known yet (decoded windows, a body that has no tag).
  */
 data class Transcript(val words: List<Word>, val language: String = "") {
-    fun json(): String = JSONObject()
+    fun json(): String = if (words.size >= 2 && sameLayout) writeWords() else objectJson()
+
+    private fun writeWords(): String = buildString(minOf(words.size, PREALLOC_LIMIT) * ITEM_CHARS) {
+        append("{\n  \"format\": \"cassini.words.v1\"")
+        if (language.isNotEmpty()) {
+            append(",\n  \"language\": ")
+            appendQuoted(language)
+        }
+        append(",\n  \"wordCount\": ").append(words.size).append(",\n  \"items\": [\n")
+        words.forEachIndexed { index, word ->
+            if (index != 0) append(",\n")
+            append("    {\n      \"speaker\": ")
+            appendQuoted(word.speaker)
+            append(",\n      \"startMs\": ").append(word.startMs)
+            append(",\n      \"endMs\": ").append(word.endMs)
+            append(",\n      \"text\": ")
+            appendQuoted(word.text)
+            append("\n    }")
+        }
+        append("\n  ]\n}")
+    }
+
+    private fun StringBuilder.appendQuoted(value: String) {
+        if (value.any { it !in ' '..'~' || it in "\"\\/" }) {
+            append(JSONObject.quote(value))
+        } else {
+            append('"').append(value).append('"')
+        }
+    }
+
+    private fun objectJson(): String = JSONObject()
         .put("format", "cassini.words.v1")
         .apply { if (language.isNotEmpty()) put("language", language) }
         .put("wordCount", words.size)
@@ -35,6 +65,20 @@ data class Transcript(val words: List<Word>, val language: String = "") {
         }).toString(2)
 
     companion object {
+        // Initial capacity only. WordBodyBudget and the payload codec enforce the actual size limits.
+        private const val ITEM_CHARS = 112
+        private const val PREALLOC_LIMIT = ZirmetoPayload.MAX_RAW / ITEM_CHARS
+
+        // Android and the host JSON library can order fields and indent arrays differently.
+        // Leave singletons to the library and write larger bodies directly only for a matching layout.
+        private val sameLayout by lazy {
+            val sample = listOf(Word("a", 0, 1, "A"), Word("b", 1, 2, "B"))
+            listOf("", "en").all { tag ->
+                val body = Transcript(sample, tag)
+                body.writeWords() == body.objectJson()
+            }
+        }
+
         /** BCP-47 "undetermined": a recognizer run that does not identify the language (Parakeet), D53.2. */
         const val UNDETERMINED = "und"
 

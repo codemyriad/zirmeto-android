@@ -13,13 +13,16 @@ import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.format.WordBodyBudget
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.engine.capture.CaptureFactory
 import io.codemyriad.zirmeto.engine.opus.StreamingOpusEncoder
 import io.codemyriad.zirmeto.notices.OpusLibrary
 import io.codemyriad.zirmeto.test.CiSmoke
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,6 +40,34 @@ import kotlin.math.roundToInt
 @CiSmoke
 class PortableDocumentTest {
     private val context get() = Background.context
+
+    @Test fun theWordBodyMatchesAndroidJsonBytes() {
+        // The JVM has a different org.json. Exercise the Android layout and quoting on every CI image.
+        val words = listOf(
+            Word("Alice", 988, 1100, "Caffè"),
+            Word("声/1", 0, 1000, "A \n\"quote\""),
+            Word("spk_3", 1101, 39600000, "</\t\\\u0000\u2028👩🏿‍💻"),
+        )
+        for (tag in listOf("", "it")) {
+            for (count in 0..words.size) {
+                val body = Transcript(words.take(count), tag)
+                val items = JSONArray()
+                for (word in body.words) {
+                    items.put(
+                        JSONObject().put("speaker", word.speaker)
+                            .put("startMs", word.startMs).put("endMs", word.endMs).put("text", word.text),
+                    )
+                }
+                val expected = JSONObject().put("format", "cassini.words.v1")
+                    .apply { if (tag.isNotEmpty()) put("language", tag) }
+                    .put("wordCount", count).put("items", items).toString(2)
+                val actual = body.json()
+                assertEquals(expected, actual)
+                assertArrayEquals(expected.toByteArray(), actual.toByteArray())
+                assertTrue(actual.toByteArray().size <= WordBodyBudget.bytes(body.words, tag))
+            }
+        }
+    }
 
     @Test fun theEncoderCapabilityHasAClearOutcome() {
         val native = OpusLibrary.loads()
