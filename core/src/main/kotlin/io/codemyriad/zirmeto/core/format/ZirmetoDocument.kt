@@ -120,7 +120,7 @@ data class ZirmetoDocument(
                 require(tags[family + "PAYLOAD_MIME"] == ZirmetoPayload.MIME)
                 require(tags[family + "PAYLOAD_SCHEMA"] == SCHEMA)
                 val ref = manifestRef(tags, family + "PAYLOAD_")
-                ZirmetoPayload.json(payload(tags, ref)).also { validateManifest(it, family) }
+                payload(tags, ref).value.also { validateManifest(it, family) }
             } catch (error: Exception) {
                 return ZirmetoDocument(
                     DocumentState.INVALID_METADATA.code,
@@ -173,7 +173,7 @@ data class ZirmetoDocument(
                 require(descriptor.getString("format") == "cassini.words.v1")
                 require(ref.getString("mime") == ZirmetoPayload.WORD_MIME)
                 val body = payload(tags, ref)
-                Variant(id, descriptor, body, Transcript.fromJson(body, allowPhrases = true))
+                Variant(id, descriptor, body.text, Transcript.fromChecked(body, allowPhrases = true))
             } catch (error: Exception) {
                 Variant(id, descriptor, null, null, error.message ?: "Unavailable transcript")
             }
@@ -302,12 +302,17 @@ data class ZirmetoDocument(
                     ref.put(key, if (key in listOf("chunkCount", "rawBytes", "gzipBytes")) decimal(tag) else tag)
                 }
             }
-        private fun payload(tags: Map<String, String>, ref: JSONObject): String {
+        private fun payload(tags: Map<String, String>, ref: JSONObject): ZirmetoPayload.CheckedJson {
             require(ref.getString("encoding") == ZirmetoPayload.ENCODING)
             val prefix = ref.getString("prefix").uppercase(Locale.ROOT)
             val count = number(ref, "chunkCount"); require(count in 1..4096)
             val chunks = (0 until count.toInt()).map { tags[prefix + it.toString().padStart(3, '0')] ?: error("Missing chunk $prefix$it") }
-            return ZirmetoPayload.decode(chunks, number(ref, "rawBytes"), number(ref, "gzipBytes"), ref.getString("sha256"))
+            return ZirmetoPayload.decodeJson(
+                chunks,
+                number(ref, "rawBytes"),
+                number(ref, "gzipBytes"),
+                ref.getString("sha256"),
+            )
         }
         fun readComments(packet: ByteArray): List<String> {
             require(packet.size <= OggOpus.MAX_HEADER_BYTES)
