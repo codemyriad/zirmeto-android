@@ -69,6 +69,9 @@ class Script {
     /** Runs inside the "native" speaker call of the window starting at the given millisecond. */
     @Volatile var beforeSpeakers: (Long) -> Unit = {}
 
+    /** Runs inside the speaker call on a whole track. The argument is its starting sample. */
+    @Volatile var beforeTrackSpeakers: (Long) -> Unit = {}
+
     /** Runs inside the "native" print extraction; the argument counts the calls from 1. */
     @Volatile var beforePrints: (Int) -> Unit = {}
 
@@ -176,6 +179,7 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
         private set
 
     override fun processTrack(audio: PcmAudio, startSample: Long, keep: Int) {
+        script.beforeTrackSpeakers(startSample)
         find(PcmAudio(audio.samples.copyOf(keep), audio.sampleRate), startSample * 1000 / audio.sampleRate, false)
         trackSamples = startSample + keep
     }
@@ -183,7 +187,11 @@ class FakeDiarizer(restored: DiarizerState?, private val script: Script) : Strea
     override fun checkpoint() =
         DiarizerState(floatArrayOf(1f, 2f, 3f), elapsedMs, turns, reportedThreads, trackSamples, speechWindows)
 
+    var closeCount = 0
+        private set
+
     override fun close() {
+        closeCount++
         closed = true
     }
 

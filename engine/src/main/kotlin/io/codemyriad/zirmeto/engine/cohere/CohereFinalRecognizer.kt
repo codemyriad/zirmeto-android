@@ -120,6 +120,7 @@ class CohereFinalRecognizer(
     private var finalizedWords: List<Word> = emptyList()
     private var detectedLanguage: String = Transcript.UNDETERMINED
     private var completedGroups = 0
+    private var mayLoadSpeakers = restored == null
     private var closedLiveSpans = baseGroups
 
     /** The words of a finished recording. Opened with the first span to publish, or at [finish]. */
@@ -246,6 +247,13 @@ class CohereFinalRecognizer(
             // The old whole-call margin also covers jobs without a speaker position.
             position > span.endSample + SpeakerBudget.TRACK_CALL_SAMPLES ||
                 (position > span.endSample && callbacks.speakersReady(completedGroups - baseGroups))
+        }
+        // Open the speaker model while we read towards its first complete window. The caller still
+        // controls when there is enough audio to identify speakers, assign words and save the result.
+        if (mayLoadSpeakers && completedGroups == 0 && session.decoding) {
+            mayLoadSpeakers = false
+            callbacks.checkReplayActive()
+            callbacks.loadSpeakers()
         }
     }
 

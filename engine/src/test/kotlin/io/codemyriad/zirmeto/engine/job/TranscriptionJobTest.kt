@@ -375,6 +375,187 @@ class TranscriptionJobTest {
         assertEquals(cohereResult(before), cohereResult(h))
     }
 
+    @Test fun cohereCanLoadTheModelBeforeTheFirstFullSpeakerWindow() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        for (together in listOf(false, true)) {
+            val h = cohereNote().also { it.together = together }
+            val calls = mutableListOf<Long>()
+            h.script.beforeTrackSpeakers = { calls += it }
+            val result = holdFirstDecode(h) {
+                if (together) assertTrue(h.modelLoaded.await(10, TimeUnit.SECONDS))
+                assertEquals(if (together) 1 else 0, h.script.diarizers.size)
+                assertTrue(calls.isEmpty())
+                assertTrue(h.storage.saved.isEmpty())
+            }
+            assertEquals(JobOutcome.Done, result)
+            assertEquals(if (together) 1L else 0L, h.script.besideWords.get())
+            assertEquals(1, h.script.diarizers.single().closeCount)
+            assertEquals(listOf(0L, 24L, 48L, 72L, 96L).map { it * Limits.ASR_RATE }, calls)
+            val positions = expected.storage.saved.map { it.diarizer!!.trackSamples }
+            assertEquals(positions, h.storage.saved.map { it.diarizer!!.trackSamples })
+            assertEquals(cohereResult(expected), cohereResult(h))
+        }
+    }
+
+    @Test fun aPolicyReadFailureStillLetsTheFirstWindowIdentifySpeakers() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        // Check the caller and the worker independently. A later policy read can succeed.
+        for (failAt in listOf(1L, 2L)) {
+            val h = cohereNote().also { it.together = true }
+            val checks = AtomicLong()
+            val tried = CountDownLatch(1)
+            h.beforeSpeakerPolicy = {
+                if (checks.incrementAndGet() == failAt) {
+                    tried.countDown()
+                    error("power status temporarily unavailable")
+                }
+            }
+            val result = holdFirstDecode(h) {
+                assertTrue(tried.await(10, TimeUnit.SECONDS))
+                assertTrue(h.script.diarizers.isEmpty())
+                assertTrue(h.storage.saved.isEmpty())
+            }
+            assertEquals(JobOutcome.Done, result)
+            assertEquals(failAt + 1, checks.get())
+            assertEquals(1L, h.script.besideWords.get())
+            assertEquals(1, h.script.diarizers.single().closeCount)
+            assertFalse(h.storage.saved.first().speakerFailure)
+            assertEquals(cohereResult(expected), cohereResult(h))
+        }
+    }
+
+    @Test fun aPersistentPolicyErrorLeavesTheWordsAndTheUsualFallback() = runBlocking {
+        val h = cohereNote().also { it.together = true }
+        val checks = AtomicLong()
+        h.beforeSpeakerPolicy = {
+            checks.incrementAndGet()
+            error("power status unavailable")
+        }
+        val result = holdFirstDecode(h) {
+            assertEquals(1L, checks.get())
+            assertTrue(h.storage.saved.isEmpty())
+        }
+        assertEquals(JobOutcome.Done, result)
+        assertEquals(2L, checks.get())
+        assertTrue(h.script.diarizers.isEmpty())
+        assertTrue(h.storage.saved.first().speakerFailure)
+        assertTrue(h.storage.saved.first().recognition.chunks.words.isNotEmpty())
+    }
+
+    @Test fun aTransientLoadFailureStillLetsTheFirstWindowIdentifySpeakers() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        for (allowOverlap in listOf(false, true)) {
+            val h = cohereNote().also { it.together = true }
+            val tried = CountDownLatch(1)
+            h.beforeSpeakerOpen = {
+                if (h.script.besideWords.get() == 1L) {
+                    h.together = allowOverlap
+                    tried.countDown()
+                    error("speaker model temporarily unavailable")
+                }
+            }
+            val result = holdFirstDecode(h) {
+                assertTrue(tried.await(10, TimeUnit.SECONDS))
+                assertTrue(h.storage.saved.isEmpty())
+            }
+            assertEquals(JobOutcome.Done, result)
+            assertEquals(if (allowOverlap) 2L else 1L, h.script.besideWords.get())
+            assertEquals(1, h.script.diarizers.single().closeCount)
+            assertFalse(h.storage.saved.first().speakerFailure)
+            assertEquals(cohereResult(expected), cohereResult(h))
+        }
+    }
+
+    @Test fun aFailedModelLoadUsesTheUsualFallbackOnlyWhenTheWordsArrive() = runBlocking {
+        val h = cohereNote().also { it.together = true }
+        val tried = CountDownLatch(1)
+        h.beforeSpeakerOpen = {
+            tried.countDown()
+            error("cannot load speaker model")
+        }
+        val result = holdFirstDecode(h) {
+            assertTrue(tried.await(10, TimeUnit.SECONDS))
+            assertTrue(h.storage.saved.isEmpty())
+        }
+        assertEquals(JobOutcome.Done, result)
+        assertEquals(2L, h.script.besideWords.get())
+        assertTrue(h.script.diarizers.isEmpty())
+        assertTrue(h.storage.saved.first().speakerFailure)
+        assertTrue(h.storage.saved.first().recognition.chunks.words.isNotEmpty())
+    }
+
+    @Test fun aStopBeforeWordsClosesEvenAModelThatFinishesLoadingAfterCancellation() = runBlocking {
+        for (late in listOf(false, true)) {
+            val h = cohereNote().also { it.together = true }
+            val started = CountDownLatch(1)
+            val block = CountDownLatch(1)
+            h.beforeSpeakerOpen = {
+                started.countDown()
+                if (late) {
+                    try {
+                        check(block.await(10, TimeUnit.SECONDS))
+                    } catch (_: InterruptedException) {
+                        // Model creation returns a handle despite the caller cancelling the Future.
+                    }
+                }
+            }
+            val outcome = holdFirstDecode(h) { job ->
+                assertTrue(started.await(10, TimeUnit.SECONDS))
+                if (!late) assertTrue(h.modelLoaded.await(10, TimeUnit.SECONDS))
+                job.stop()
+            }
+            assertEquals(JobOutcome.Paused(PauseReason.USER), outcome)
+            assertEquals(1, h.script.diarizers.single().closeCount)
+            assertTrue(h.storage.saved.isEmpty())
+            assertFalse(NativeBudget.isHeld)
+        }
+    }
+
+    @Test fun cancellationAndMemoryFailureWhileLoadingDoNotLoseAStopOrSaveAPrefix() = runBlocking {
+        val memory = JobOutcome.Paused(PauseReason.MEMORY)
+        for (expected in listOf(JobOutcome.Cancelled, memory)) {
+            val h = cohereNote().also { it.together = true }
+            val tried = CountDownLatch(1)
+            h.beforeSpeakerOpen = {
+                tried.countDown()
+                if (expected == memory) throw OutOfMemoryError("speaker model")
+                throw UserFacingException(Failure.CANCELLED)
+            }
+            val result = holdFirstDecode(h) { assertTrue(tried.await(10, TimeUnit.SECONDS)) }
+            assertEquals(expected, result)
+            assertTrue(h.script.diarizers.isEmpty())
+            assertTrue(h.storage.saved.isEmpty())
+            assertFalse(NativeBudget.isHeld)
+        }
+    }
+
+    /** At 24 seconds the first word decode is still running and there is too little audio for a speaker call. */
+    private suspend fun holdFirstDecode(h: Harness, beforeRelease: (TranscriptionJob) -> Unit): JobOutcome {
+        val waiting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val runtime = FakeTranscribe(onRun = {
+            waiting.countDown()
+            assertTrue(release.await(10, TimeUnit.SECONDS))
+        })
+        return try {
+            runCohere(h, runtime, ahead = true) { at, job ->
+                if (at == 20L * Limits.ASR_RATE) assertTrue(waiting.await(10, TimeUnit.SECONDS))
+                if (at == 24L * Limits.ASR_RATE) {
+                    try {
+                        beforeRelease(job)
+                    } finally {
+                        release.countDown()
+                    }
+                }
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test fun theFirstSpeakerStepSufficesToPauseAtTheFirstCoherePhrase() = runBlocking {
         val expected = cohereNote()
         assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
@@ -1891,6 +2072,12 @@ class TranscriptionJobTest {
         val audio = File(noteDir, source)
         val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val script = Script()
+        val modelLoaded = CountDownLatch(1)
+
+        @Volatile var beforeSpeakerPolicy: () -> Unit = {}
+
+        @Volatile var beforeSpeakerOpen: () -> Unit = {}
+
         var recognizerFactory: RecognizerFactory? = null
         var audioOverride: AudioSource? = null
         val importChoices = mutableListOf<Boolean>()
@@ -1906,14 +2093,19 @@ class TranscriptionJobTest {
                     ?: FakeRecognizer(restored, callbacks, script).also { script.recognizers += it }
             },
             diarizers = object : DiarizerFactory {
-                override val duringWords get() = together
+                override val duringWords: Boolean
+                    get() {
+                        beforeSpeakerPolicy()
+                        return together
+                    }
 
                 override fun open(restored: DiarizerState?) =
                     FakeDiarizer(restored, script).also { script.diarizers += it }
 
                 override fun openBesideWords(restored: DiarizerState?): StreamingDiarizer {
                     script.besideWords.incrementAndGet()
-                    return open(restored)
+                    beforeSpeakerOpen()
+                    return open(restored).also { modelLoaded.countDown() }
                 }
             },
             prints = FakePrints(script),
