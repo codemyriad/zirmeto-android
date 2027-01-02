@@ -13,13 +13,16 @@ import io.codemyriad.zirmeto.core.audio.PcmAudio
 import io.codemyriad.zirmeto.core.format.OggOpus
 import io.codemyriad.zirmeto.core.format.Transcript
 import io.codemyriad.zirmeto.core.format.Word
+import io.codemyriad.zirmeto.core.format.WordBodyBudget
 import io.codemyriad.zirmeto.core.format.ZirmetoDocument
 import io.codemyriad.zirmeto.engine.capture.CaptureFactory
 import io.codemyriad.zirmeto.engine.opus.StreamingOpusEncoder
 import io.codemyriad.zirmeto.notices.OpusLibrary
 import io.codemyriad.zirmeto.test.CiSmoke
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,6 +40,50 @@ import kotlin.math.roundToInt
 @CiSmoke
 class PortableDocumentTest {
     private val context get() = Background.context
+
+    @Test fun theWordBodyMatchesAndroidJsonBytes() {
+        // The JVM has a different org.json. Exercise the Android layout and quoting on every CI image.
+        val words = listOf(
+            Word("Alice", 988, 1100, "Caffè"),
+            Word("声/1", 0, 1000, "A \n\"quote\""),
+            Word("spk_3", 1101, 39600000, "</\t\\\u0000\u2028👩🏿‍💻"),
+        )
+        for (tag in listOf("", "it", "a\"b/c")) {
+            for (count in 0..words.size) checkWordBody(Transcript(words.take(count), tag))
+        }
+        val values = (0..255).map { it.toChar().toString() } +
+            listOf("", "</", "\u2028", "\u2029", "\uD800", "\uDC00", "\uDBFF\uDFFF", "a\tb\r\n")
+        val edges = values.map { Word(it, Long.MIN_VALUE, Long.MAX_VALUE, it) }
+        checkWordBody(Transcript(edges))
+        checkWordBody(Transcript(edges.asReversed(), "a\"b/c"))
+    }
+
+    // Only the device suite can verify that the platform selects the direct writer.
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+    private fun checkWordBody(body: Transcript) {
+        val expected = androidWordBody(body.words, body.language)
+        val actual = body.json()
+        assertEquals(expected, actual)
+        assertArrayEquals(expected.toByteArray(), actual.toByteArray())
+        assertTrue(actual.toByteArray().size <= WordBodyBudget.bytes(body.words, body.language))
+        if (body.words.size >= 2) {
+            assertTrue(Transcript.sameLayout)
+            assertEquals(expected, body.writeWords())
+        }
+    }
+
+    private fun androidWordBody(words: List<Word>, tag: String): String {
+        val items = JSONArray()
+        for (word in words) {
+            items.put(
+                JSONObject().put("speaker", word.speaker)
+                    .put("startMs", word.startMs).put("endMs", word.endMs).put("text", word.text),
+            )
+        }
+        return JSONObject().put("format", "cassini.words.v1")
+            .apply { if (tag.isNotEmpty()) put("language", tag) }
+            .put("wordCount", words.size).put("items", items).toString(2)
+    }
 
     @Test fun theEncoderCapabilityHasAClearOutcome() {
         val native = OpusLibrary.loads()
