@@ -77,7 +77,7 @@ else
             return 1
         fi
     }
-    check_cpu cortex-a53 baseline
+    check_cpu cortex-a53 NEON
     check_cpu cortex-a76 ASIMDDP
     check_cpu max I8MM
 fi
