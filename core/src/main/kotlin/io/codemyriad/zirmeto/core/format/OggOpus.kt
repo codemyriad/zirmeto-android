@@ -148,34 +148,39 @@ object OggOpus {
         private var packets = 0
         private val partial = ByteArrayOutputStream()
         private val ready = ArrayDeque<ByteArray>()
-        private val header = ByteArray(27 + 255)
+
+        // Packet reads and scans can reuse the storage after copying the completed packets.
+        private var header = ByteArray(27 + 255)
 
         private fun fill(buffer: ByteArray, offset: Int, length: Int): Int {
             var got = 0
             while (got < length) { val n = input.read(buffer, offset + got, length - got); if (n < 0) break; got += n }
             return got
         }
-        /** The next whole page, or null at a clean end of input. */
-        fun page(): ByteArray? {
+
+        /** The next whole page, independent of later reads, or null at a clean end of input. */
+        fun page(): ByteArray? = readPage(keep = true)
+
+        internal fun advancePage(): Boolean = readPage(keep = false) != null
+
+        private fun readPage(keep: Boolean): ByteArray? {
             val got = fill(header, 0, 27)
             if (got == 0) return null
-            require(got == 27 && String(header, 0, 4, Charsets.US_ASCII) == "OggS")
+            require(got == 27 && CAPTURE_PATTERN.indices.all { header[it] == CAPTURE_PATTERN[it] })
             val count = header[26].toInt() and 255
             require(fill(header, 27, count) == count)
             var size = 0
             repeat(count) { size += header[27 + it].toInt() and 255 }
-            val page = header.copyOf(27 + count + size)
+            val pageBytes = 27 + count + size
+            val page = if (keep) {
+                header.copyOf(pageBytes)
+            } else {
+                if (header.size < pageBytes) header = header.copyOf(pageBytes)
+                header
+            }
             require(fill(page, 27 + count, size) == size)
             val flags = page[5].toInt() and 255
-            val pageSerial = u32(page, 14)
-            val pageSeq = u32(page, 18)
-            if (serial == null) { serial = pageSerial; if (flags and 2 == 0 || pageSeq != 0) valid = false }
-            if (pageSerial != serial || pageSeq != seq++ || eos || page[4] != 0.toByte()) valid = false
-            if ((flags and 1 != 0) != (partial.size() > 0)) valid = false
-            val expectedCrc = u32(page, 22)
-            for (i in 22..25) page[i] = 0
-            if (crc(page) != expectedCrc) valid = false
-            put32(page, 22, expectedCrc)
+            checkFrame(page, pageBytes, flags)
             var cursor = 27 + count
             repeat(count) { i ->
                 val length = page[27 + i].toInt() and 255
@@ -191,9 +196,22 @@ object OggOpus {
             if (flags and 4 != 0) { eos = true; finalGranule = granule }
             return page
         }
+
+        private fun checkFrame(page: ByteArray, pageBytes: Int, flags: Int) {
+            val pageSerial = u32(page, 14)
+            val pageSeq = u32(page, 18)
+            if (serial == null) { serial = pageSerial; if (flags and 2 == 0 || pageSeq != 0) valid = false }
+            if (pageSerial != serial || pageSeq != seq++ || eos || page[4] != 0.toByte()) valid = false
+            if ((flags and 1 != 0) != (partial.size() > 0)) valid = false
+            val expectedCrc = u32(page, 22)
+            for (i in 22..25) page[i] = 0
+            if (crc(page, pageBytes) != expectedCrc) valid = false
+            put32(page, 22, expectedCrc)
+        }
+
         /** The next whole packet, or null once the input ends. */
         fun packet(): ByteArray? {
-            while (ready.isEmpty()) page() ?: return null
+            while (ready.isEmpty()) if (!advancePage()) return null
             return ready.removeFirst()
         }
 
@@ -248,7 +266,7 @@ object OggOpus {
                 usable = usable && hasher?.offer(packet) == true
             }
             times.page(reader, hasher?.samples ?: 0L)
-        } while (reader.page() != null)
+        } while (reader.advancePage())
         val digest = if (usable && reader.complete) try { hasher!!.finish(reader.finalGranule) } catch (_: Exception) { null } else null
         return Info(
             head,
@@ -410,7 +428,13 @@ object OggOpus {
         repeat(8) { value = (value shl 1) xor if (value < 0) 0x04c11db7 else 0 }
         value
     }
-    fun crc(bytes: ByteArray): Int { var c = 0; bytes.forEach { c = (c shl 8) xor table[((c ushr 24) xor (it.toInt() and 255)) and 255] }; return c }
+    fun crc(bytes: ByteArray): Int = crc(bytes, bytes.size)
+
+    private fun crc(bytes: ByteArray, size: Int): Int {
+        var c = 0
+        for (i in 0 until size) c = (c shl 8) xor table[((c ushr 24) xor (bytes[i].toInt() and 255)) and 255]
+        return c
+    }
     fun u16(b: ByteArray, p: Int) = (b[p].toInt() and 255) or ((b[p + 1].toInt() and 255) shl 8)
     fun u32(b: ByteArray, p: Int): Int { var v = 0; repeat(4) { v = v or ((b[p + it].toInt() and 255) shl (8 * it)) }; return v }
     fun i64(b: ByteArray, p: Int): Long { var v = 0L; repeat(8) { v = v or ((b[p + it].toLong() and 255) shl (8 * it)) }; return v }
