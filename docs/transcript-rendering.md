@@ -15,6 +15,19 @@ are stably ordered by start. Seeking always uses unchanged word starts. Pass `en
 only for an artifact whose provenance explicitly sets that flag; measured ends then remain intact.
 `lowConfidenceWords` can carry canonical confidence flags without changing the portable word schema.
 
+A terminal word can include punctuation stored in later tokens of the same block.
+Classify the word starts once. A letter or digit establishes a word, and the original
+Unicode expression covers the remaining cases, including fractions. A token ending
+in a letter or digit cannot end with terminal punctuation. For other endings use
+the full punctuation rule, including closing quotes and final line breaks.
+
+The display budget is at least one second. If no terminal word spans more than
+that, keep the separate display list and skip the meeting and speaker medians.
+Measure each span from the earliest start to the latest end among its tokens,
+since file order can differ from time order. When a budget is needed, exclude
+every terminal word from the sample, including the short ones. Each candidate
+has exactly one word start, so excluding its first index suffices.
+
 Rows are reading paragraphs, with inline interjection members and competing speaker IDs in `over`.
 Runs include the chip speakers as well as the host speakers, for statistics without paragraph-count
 inflation. All indices remain usable even when a row owns nonconsecutive canonical words.

@@ -231,27 +231,53 @@ object ReadingTurns {
         return merged
     }
 
-    // candidateRuns and budgetsBySpeaker over canonical one-word atoms.
-    @Suppress("CyclomaticComplexMethod")
-    private fun repair(words: List<Word>, blocks: List<Block>): List<Word> {
+    // A word atom includes every following punctuation token up to the next word in the block.
+    private fun terminalAtoms(words: List<Word>, blocks: List<Block>, startsWord: BooleanArray): List<List<Int>> {
         val candidates = ArrayList<List<Int>>()
         for (block in blocks) {
+            val indices = block.indices
             var index = 0
-            while (index < block.indices.size) {
-                if (!wordLike.containsMatchIn(words[block.indices[index]].text)) {
+            while (index < indices.size) {
+                val first = indices[index]
+                if (!startsWord[first]) {
                     index++
                     continue
                 }
                 var end = index + 1
-                while (end < block.indices.size && !wordLike.containsMatchIn(words[block.indices[end]].text)) end++
-                val indices = block.indices.subList(index, end)
-                if (terminal.containsMatchIn(indices.joinToString("") { words[it].text })) candidates += indices
+                while (end < indices.size && !startsWord[indices[end]]) end++
+                val text = if (end == index + 1) {
+                    words[first].text
+                } else {
+                    indices.subList(index, end).joinToString("") { words[it].text }
+                }
+                if (text.lastOrNull()?.isLetterOrDigit() != true && terminal.containsMatchIn(text)) {
+                    candidates += indices.subList(index, end)
+                }
                 index = end
             }
         }
-        val excluded = candidates.flatten().toHashSet()
+        return candidates
+    }
+
+    // candidateRuns and budgetsBySpeaker over canonical one-word atoms.
+    private fun repair(words: List<Word>, blocks: List<Block>): List<Word> {
+        val startsWord = BooleanArray(words.size) {
+            val text = words[it].text
+            // The regex also covers supplementary characters and numbers such as fractions.
+            text.any(Char::isLetterOrDigit) || wordLike.containsMatchIn(text)
+        }
+        val candidates = terminalAtoms(words, blocks, startsWord)
+        val effective = words.toMutableList()
+        // Every speaker gets at least this much time. Check the full span, even for out-of-order words.
+        val needsBudget = candidates.any { atom ->
+            atom.maxOf { words[it].endMs } - atom.minOf { words[it].startMs } > FINAL_WORD_MS.toLong()
+        }
+        if (!needsBudget) return effective
+
+        // Short terminal words still stay out of the samples when a longer word needs repair.
+        val excluded = candidates.mapTo(HashSet()) { it.first() }
         val durations = words.indices.filter {
-            it !in excluded && wordLike.containsMatchIn(words[it].text) && words[it].endMs > words[it].startMs
+            startsWord[it] && it !in excluded && words[it].endMs > words[it].startMs
         }.groupBy { words[it].speaker }
             .mapValues { (_, indices) -> indices.map { words[it].endMs - words[it].startMs } }
         fun median(values: List<Long>): Double {
@@ -265,7 +291,6 @@ object ReadingTurns {
             maxOf(FINAL_WORD_MS, MEDIAN_FACTOR * reference).toLong()
         }
         val fallback = maxOf(FINAL_WORD_MS, MEDIAN_FACTOR * meeting).toLong()
-        val effective = words.toMutableList()
         for (candidate in candidates) {
             val first = candidate.first()
             val budget = budgets[words[first].speaker] ?: fallback

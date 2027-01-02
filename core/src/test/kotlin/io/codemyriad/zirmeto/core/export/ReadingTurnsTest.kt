@@ -75,6 +75,51 @@ class ReadingTurnsTest {
         assertEquals(21200L, ReadingTurns.of(reference + candidate + own).words[8].endMs)
     }
 
+    @Test fun splitPunctuationUsesTheFullSpanEvenWhenTimesGoBackwards() {
+        val words = listOf(
+            Word("a", 1800, 2100, "答"),
+            Word("a", 900, 1300, "。"),
+            Word("a", 2000, 2050, "”\n"),
+        )
+        val repaired = ReadingTurns.of(words)
+        assertEquals(listOf(1900L, 1300L, 2000L), repaired.words.map { it.endMs })
+        assertEquals(listOf(2100L, 1300L, 2050L), words.map { it.endMs })
+        assertEquals(repaired.runs, ReadingTurns.wholeRuns(words))
+    }
+
+    @Test fun wordStartsIncludeUnicodeNumbersAndSupplementaryLetters() {
+        for (text in listOf("Ⅷ", "⅔", "𐐀", "٧", "東京", "café", "e\u0301")) {
+            val words = listOf(Word("a", 0, 4000, "$text?"))
+            assertEquals(text, 1000L, ReadingTurns.of(words).words.single().endMs)
+        }
+        for (text in listOf("end.x", "end!7", "end?字", "…", "🙂!", "")) {
+            val words = listOf(Word("a", 0, 4000, text))
+            assertEquals(text, 4000L, ReadingTurns.of(words).words.single().endMs)
+        }
+    }
+
+    @Test fun aLongWordStillExcludesAllShortTerminalWordsFromItsBudget() {
+        val samples = (0..7).map { Word("a", it * 1000L, it * 1000L + 600, "reference") }
+        val short = (8..16).map { Word("a", it * 1000L, it * 1000L + 100, "yes,") }
+        val long = Word("a", 17000, 22000, "done.")
+        val repaired = ReadingTurns.of(samples + short + long).words
+        assertEquals(samples + short, repaired.dropLast(1))
+        assertEquals(19400L, repaired.last().endMs)
+    }
+
+    @Test fun shortAtomsKeepTheirTimesAndPunctuationStaysInsideItsOwnSpeakerBlock() {
+        val words = mutableListOf(
+            Word("a", 0, 500, "first"),
+            Word("a", 700, 1000, "!"),
+            Word("a", 1000, 4000, "second"),
+            Word("b", 4100, 4150, "."),
+        )
+        val reading = ReadingTurns.of(words)
+        assertEquals(words, reading.words)
+        words.clear()
+        assertEquals(listOf(500L, 1000L, 4000L, 4150L), reading.words.map { it.endMs })
+    }
+
     @Test fun crosstalkExcludesChipWordsFromHostAndKeepsChipJudgement() {
         val words = Transcript.fromJson(resource("acknowledgment.words.json")).words
         val chip = setOf(7, 8)
