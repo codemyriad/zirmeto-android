@@ -439,7 +439,7 @@ class TranscriptionJob(
         }
         run.speakerFailure = resumed?.speakerFailure ?: !models.ready(ModelPart.SPEAKERS)
         run.previousSaved = resumed?.doneMs ?: -1L
-        run.diarizer = resumed?.diarizer?.let(::newDiarizer)
+        resumed?.diarizer?.let { restoreSpeakers(run, it) }
         val restored = resumed?.let {
             JobEvent.Restored(it.doneMs, it.durationMs, it.recognition.chunks.words, it.elapsedMs)
         }
@@ -448,6 +448,33 @@ class TranscriptionJob(
         val matching = run.printsReady && (speakers || run.diarizer != null)
         val lowMemory = run.prepared.lowMemory
         emit(JobEvent.Started(run.initialTotalMs, restored, speakers, run.printsReady, lowMemory, matching))
+    }
+
+    /** A resume must restore this exact state, even if it ends without decoding another word. */
+    private fun restoreSpeakers(run: Run, saved: DiarizerState) {
+        if (speechModel != SpeechModel.COHERE_NANO || run.speakerFailure || run.prepared.lowMemory) {
+            run.diarizer = newDiarizer(saved)
+            return
+        }
+        val factory = engines.diarizers
+        if (!factory.duringWords) {
+            run.diarizer = factory.open(saved)
+            return
+        }
+        val started = bestEffort("Could not start speaker restore", false) {
+            val worker = SpeakerWorker().also { run.speakerWorker = it }
+            worker.load { factory.openBesideWords(saved) }
+            true
+        }
+        if (!started) run.diarizer = factory.openBesideWords(saved)
+    }
+
+    /** Join outside the fallback for a failed speaker window. A bad checkpoint must still fail the resume. */
+    private fun awaitSpeakerRestore(run: Run) {
+        if (run.diarizer != null || run.resumed?.diarizer == null) return
+        val worker = checkNotNull(run.speakerWorker)
+        worker.take()
+        run.diarizer = checkNotNull(worker.takeLoaded())
     }
 
     private fun callbacks(run: Run, worker: Job, onCheckpoint: () -> Unit): Recognizer.Callbacks {
@@ -466,13 +493,16 @@ class TranscriptionJob(
             },
             onProgress = { progress ->
                 checkActive()
+                awaitSpeakerRestore(run)
                 checkProgress(progress.words)
                 emit(JobEvent.WindowDone(progress.doneMs, progress.totalMs, progress.words))
             },
             onCheckpoint = onCheckpoint,
             onTrack = { run.track = it },
             speakersReady = { index ->
-                run.speakerFailure || checkNotNull(run.track).hasSpeakerAudio(index, run.diarizer?.trackSamples)
+                // Until the worker joins, use the same cursor it is restoring.
+                val position = run.diarizer?.trackSamples ?: run.resumed?.diarizer?.trackSamples
+                run.speakerFailure || checkNotNull(run.track).hasSpeakerAudio(index, position)
             },
             onAudio = { audio, startMs -> startSpeakers(run, audio, startMs) },
             loadSpeakers = { bestEffort("Could not start speaker setup", Unit) { loadSpeakers(run) } },
@@ -585,6 +615,8 @@ class TranscriptionJob(
      */
     private fun onWindow(run: Run, chunk: PcmAudio, startMs: Long, words: Transcript): Transcript {
         checkActive()
+        awaitSpeakerRestore(run)
+        checkActive()
         if (run.speakerFailure) return oneVoice(run, words)
         return try {
             emit(JobEvent.StageChanged(Stage.SPEAKERS, startMs, startMs + chunk.durationMs))
@@ -667,6 +699,7 @@ class TranscriptionJob(
 
     /** Step 4e: the clips and the encoded audio are fsynced before the checkpoint that counts them is written. */
     private fun saveCheckpoint(run: Run, recognizer: Recognizer) {
+        awaitSpeakerRestore(run)
         writing { env.syncFile(run.files.clips) { run.clips.sync() } }
         val audio = run.prepared.audioFile
         val signature = CheckpointState.signature(audio)

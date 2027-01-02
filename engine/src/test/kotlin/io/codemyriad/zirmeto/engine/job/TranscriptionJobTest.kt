@@ -621,7 +621,7 @@ class TranscriptionJobTest {
         }
     }
 
-    @Test fun stoppingDuringCohereReplayKeepsThePreviousCheckpoint() = runBlocking {
+    private suspend fun pausedCohereNote(): Harness {
         val h = cohereNote()
         val second = CountDownLatch(2)
         val first = runCohere(h, FakeTranscribe(onRun = second::countDown), ahead = true) { at, job ->
@@ -629,6 +629,120 @@ class TranscriptionJobTest {
             if (at == COHERE_GATE + COHERE_BLOCK) job.stop()
         }
         assertEquals(JobOutcome.Paused(PauseReason.USER), first)
+        return h
+    }
+
+    @Test fun resumingCohereCanDecodeWhileItRestoresTheSavedSpeakers() = runBlocking {
+        val expected = cohereNote()
+        assertEquals(JobOutcome.Done, runCohere(expected, FakeTranscribe(), ahead = false))
+        val h = pausedCohereNote()
+        val saved = h.storage.saved.size
+        val opening = CountDownLatch(1)
+        val decoded = CountDownLatch(1)
+        h.together = true
+        h.beforeSpeakerOpen = {
+            opening.countDown()
+            assertTrue(decoded.await(10, TimeUnit.SECONDS))
+            assertEquals(saved, h.storage.saved.size)
+        }
+        val model = FakeTranscribe(onRun = {
+            assertTrue(opening.await(10, TimeUnit.SECONDS))
+            decoded.countDown()
+        })
+        assertEquals(JobOutcome.Done, runCohere(h, model, ahead = true))
+        assertEquals(1L, h.script.besideWords.get())
+        assertEquals(listOf(1, 1), h.script.diarizers.map { it.closeCount })
+        assertEquals(cohereResult(expected), cohereResult(h))
+    }
+
+    @Test fun aSerialOrLowMemoryResumeRestoresTheSpeakerStateBeforeReplay() = runBlocking {
+        for (together in listOf(false, true)) {
+            val h = pausedCohereNote()
+            h.together = together
+            h.lowMemory = together
+            val result = runCohere(h, FakeTranscribe(), ahead = true) { at, _ ->
+                if (at == 0L) assertEquals(2, h.script.diarizers.size)
+            }
+            assertEquals(JobOutcome.Done, result)
+            assertEquals(if (together) 1L else 0L, h.script.besideWords.get())
+            assertEquals(listOf(1, 1), h.script.diarizers.map { it.closeCount })
+        }
+    }
+
+    @Test fun aFailedSpeakerRestoreNeverReplacesTheCheckpointWithOneVoice() = runBlocking {
+        val h = pausedCohereNote()
+        h.together = true
+        val saved = checkNotNull(h.storage.checkpointJson)
+        val count = h.storage.saved.size
+        val memory = JobOutcome.Paused(PauseReason.MEMORY)
+        val failed = JobOutcome.Failed(JobFailure.Processing(Failure.UNKNOWN))
+        for (expected in listOf(failed, memory, JobOutcome.Cancelled)) {
+            h.beforeSpeakerOpen = {
+                if (expected == memory) throw OutOfMemoryError("speaker state")
+                if (expected == failed) error("bad speaker state")
+                throw UserFacingException(Failure.CANCELLED)
+            }
+            assertEquals(expected, runCohere(h, FakeTranscribe(), ahead = true))
+            assertEquals(saved, h.storage.checkpointJson)
+            assertEquals(count, h.storage.saved.size)
+            assertTrue(h.storage.adoptions.isEmpty())
+            assertFalse(NativeBudget.isHeld)
+        }
+        h.beforeSpeakerOpen = {}
+        assertEquals(JobOutcome.Done, runCohere(h, FakeTranscribe(), ahead = true))
+        assertFalse(h.storage.saved.last().speakerFailure)
+    }
+
+    @Test fun stoppingDuringRestoreClosesALateSpeakerModelAndKeepsTheSavedWords() = runBlocking {
+        val h = pausedCohereNote()
+        h.together = true
+        val saved = checkNotNull(h.storage.checkpointJson)
+        val opened = CountDownLatch(1)
+        val blocked = CountDownLatch(1)
+        h.beforeSpeakerOpen = {
+            opened.countDown()
+            try {
+                check(blocked.await(10, TimeUnit.SECONDS))
+            } catch (_: InterruptedException) {
+                // A native restore can still return a handle while the job is closing.
+            }
+        }
+        val result = runCohere(h, FakeTranscribe(), ahead = true) { at, job ->
+            if (at == COHERE_BLOCK) {
+                assertTrue(opened.await(10, TimeUnit.SECONDS))
+                job.stop()
+            }
+        }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), result)
+        assertEquals(saved, h.storage.checkpointJson)
+        assertEquals(listOf(1, 1), h.script.diarizers.map { it.closeCount })
+        assertFalse(NativeBudget.isHeld)
+    }
+
+    @Test fun aResumeWithNoFurtherPhrasesKeepsTheFinalSpeakerState() = runBlocking {
+        val h = cohereNote()
+        var active: TranscriptionJob? = null
+        h.storage.onCheckpoint = { state ->
+            if (state.recognition.cohere?.finished == true) checkNotNull(active).stop()
+        }
+        val result = runCohere(h, FakeTranscribe(), ahead = false) { _, job -> active = job }
+        assertEquals(JobOutcome.Paused(PauseReason.USER), result)
+        val saved = checkNotNull(h.storage.saved.last().diarizer)
+        h.storage.onCheckpoint = {}
+        h.together = true
+        val model = FakeTranscribe()
+        assertEquals(JobOutcome.Done, runCohere(h, model, ahead = true))
+        assertTrue(model.runs.isEmpty())
+        val latest = checkNotNull(h.storage.saved.last().diarizer)
+        assertEquals(saved.turns, latest.turns)
+        assertEquals(saved.trackSamples, latest.trackSamples)
+        assertTrue(saved.cache.contentEquals(latest.cache))
+        assertTrue(h.provenance().has("x-speakerDiarization"))
+        assertEquals(listOf(1, 1), h.script.diarizers.map { it.closeCount })
+    }
+
+    @Test fun stoppingDuringCohereReplayKeepsThePreviousCheckpoint() = runBlocking {
+        val h = pausedCohereNote()
         val saved = checkNotNull(h.storage.checkpointJson)
         val count = h.storage.saved.size
         val replay = FakeTranscribe()
@@ -2076,6 +2190,8 @@ class TranscriptionJobTest {
 
         @Volatile var beforeSpeakerPolicy: () -> Unit = {}
 
+        @Volatile var lowMemory = false
+
         @Volatile var beforeSpeakerOpen: () -> Unit = {}
 
         var recognizerFactory: RecognizerFactory? = null
@@ -2144,6 +2260,7 @@ class TranscriptionJobTest {
                 inference = inference,
                 io = Dispatchers.IO,
                 nanoTime = { clock.addAndGet(1_000_000L) },
+                lowMemory = { lowMemory },
                 speakerPrefix = { runPrefix },
                 warn = { _, _ -> },
                 syncFile = { file, sync ->
