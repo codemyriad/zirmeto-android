@@ -52,6 +52,8 @@ object OggOpus {
         fun digest(): String = audioDigest ?: throw IllegalArgumentException("Opus audio cannot be verified")
     }
 
+    private const val DIGEST_BUFFER_BYTES = 8 * 1024
+    private const val PACKET_PREFIX_BYTES = 1 + Long.SIZE_BYTES
     private const val PRE_SKIP_ALIGNMENT = 3
     private const val PACKET_CODE_MASK = 0x03
     private const val EXPLICIT_FRAME_COUNT = 3
@@ -59,6 +61,8 @@ object OggOpus {
 
     private class Hasher(head: ByteArray) {
         private val hash = MessageDigest.getInstance("SHA-256")
+        private val buffer = ByteArray(DIGEST_BUFFER_BYTES)
+        private var used = 0
         private val preSkip = u16(head, 10)
 
         // Android rounds the initial skip down unless the number of 48 kHz samples is divisible by three.
@@ -72,9 +76,29 @@ object OggOpus {
             hash.update("org.cassini.opus-packets/1\u0000".toByteArray(Charsets.US_ASCII))
             packet('H', head.copyOf().also { for (i in 12..15) it[i] = 0 })
         }
+
+        /** Collect complete packet records between updates to the platform digest. */
         private fun packet(marker: Char, bytes: ByteArray) {
-            hash.update(marker.code.toByte()); hash.update(le64(bytes.size.toLong())); hash.update(bytes)
+            if (bytes.size > buffer.size - used - PACKET_PREFIX_BYTES) flush()
+            buffer[used++] = marker.code.toByte()
+            val length = bytes.size.toLong()
+            repeat(Long.SIZE_BYTES) { buffer[used++] = (length ushr (it * Byte.SIZE_BITS)).toByte() }
+            if (bytes.size > buffer.size - used) {
+                // A large packet follows its prefix directly, without growing the buffer.
+                flush()
+                hash.update(bytes)
+            } else {
+                bytes.copyInto(buffer, used)
+                used += bytes.size
+            }
         }
+
+        private fun flush() {
+            if (used == 0) return
+            hash.update(buffer, 0, used)
+            used = 0
+        }
+
         fun add(bytes: ByteArray) { samples += packetSamples(bytes); packet('A', bytes); count++ }
 
         /** [add], or false when the packet's length cannot be known. */
@@ -101,6 +125,7 @@ object OggOpus {
         fun finish(finalGranule: Long): String {
             val sampleCount = sampleCount(finalGranule)
             require(finalGranule >= preSkip && sampleCount >= 0)
+            flush()
             hash.update('E'.code.toByte()); hash.update(le64(count)); hash.update(le64(sampleCount))
             return hex(hash.digest())
         }
